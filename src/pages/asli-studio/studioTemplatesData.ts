@@ -11,6 +11,7 @@ import {
   type StudioTemplate,
   type VideoProjectData,
 } from "./studioTypes";
+import { createBlankEmailData } from "./email/emailTemplates";
 
 // Crisp procedural SVG Data URL sample photo (zero external broken hotlinks)
 export function createSampleStudioPhotoDataUrl(variant: "editorial" | "product" | "architecture"): string {
@@ -88,62 +89,7 @@ export function createBlankGraphicData(presetWidth = 1080, presetHeight = 1350, 
         background: { type: "solid", color: "#FFFFFF" },
       },
     ],
-    nodes: [
-      {
-        id: "nd_accent_bar",
-        artboardId: "ab_1",
-        type: "rect",
-        name: "Accent Strip",
-        x: 84,
-        y: 88,
-        width: 88,
-        height: 10,
-        rotation: 0,
-        opacity: 1,
-        fill: { type: "solid", color: "#FF5364" },
-        cornerRadius: 5,
-      },
-      {
-        id: "nd_headline",
-        artboardId: "ab_1",
-        type: "text",
-        name: "Headline",
-        x: 84,
-        y: 128,
-        width: Math.min(860, presetWidth - 168),
-        height: 160,
-        rotation: 0,
-        opacity: 1,
-        fill: { type: "solid", color: "#0F172A" },
-        text: "ASLISPACE\naslistudio",
-        fontFamily: "DM Sans",
-        fontSize: 64,
-        fontWeight: 700,
-        lineHeight: 1.08,
-        letterSpacing: -1.5,
-        textAlign: "left",
-      },
-      {
-        id: "nd_subtitle",
-        artboardId: "ab_1",
-        type: "text",
-        name: "Subheadline",
-        x: 84,
-        y: 310,
-        width: Math.min(720, presetWidth - 168),
-        height: 90,
-        rotation: 0,
-        opacity: 0.78,
-        fill: { type: "solid", color: "#334155" },
-        text: "Desain multi-artboard presisi dengan tipografi modern dan kontrol vektor lengkap.",
-        fontFamily: "DM Sans",
-        fontSize: 28,
-        fontWeight: 400,
-        lineHeight: 1.4,
-        letterSpacing: 0,
-        textAlign: "left",
-      },
-    ],
+    nodes: [],
     guides: [],
     recentColors: ["#0F172A", "#FF5364", "#334155", "#F5F7FB", "#FFFFFF", "#2563EB"],
   };
@@ -584,6 +530,8 @@ export function createDefaultDataForModule(moduleId: StudioModuleId): any {
       return createBlankPresentationData();
     case "document":
       return createBlankDocumentData();
+    case "email":
+      return createBlankEmailData();
   }
 }
 
@@ -667,6 +615,94 @@ export const BUILTIN_STUDIO_TEMPLATES: StudioTemplate[] = [
       recentColors: ["#0F172A", "#FF5364", "#F5F7FB", "#334155"],
     } as GraphicProjectData,
   },
+  {
+    id: "tpl_gfx_biometric_showcase",
+    name: "Biometric e-KYC Product Showcase",
+    module: "graphic",
+    category: "Biometrik & e-KYC",
+    description: "Template presentasi & promosi produk verifikasi biometrik e-KYC dengan kartu hasil verifikasi siap edit.",
+    accent: "#10B981",
+    dimensionsLabel: "1080 × 1350",
+    data: {
+      artboards: [
+        { id: "ab_bio", name: "Biometric Showcase", x: 100, y: 80, width: 1080, height: 1350, background: { type: "linear", color: "#0F172A", gradientFrom: "#0B1120", gradientTo: "#1E293B", gradientAngle: 150 } },
+      ],
+      nodes: [
+        { id: "b1", artboardId: "ab_bio", type: "rect", name: "Top Pill", x: 84, y: 86, width: 320, height: 48, rotation: 0, opacity: 1, fill: { type: "solid", color: "#064E3B" }, cornerRadius: 24 },
+        { id: "b2", artboardId: "ab_bio", type: "text", name: "Top Pill Text", x: 84, y: 98, width: 320, height: 26, rotation: 0, opacity: 1, fill: { type: "solid", color: "#34D399" }, text: "✓  LIVENESS & e-KYC 99.4%", fontFamily: "JetBrains Mono", fontSize: 18, fontWeight: 700, textAlign: "center" },
+        { id: "b3", artboardId: "ab_bio", type: "text", name: "Hero Title", x: 84, y: 168, width: 912, height: 230, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "Verifikasi Wajah\nInstan & Anti-Spoof", fontFamily: "Plus Jakarta Sans", fontSize: 82, fontWeight: 800, lineHeight: 1.06, letterSpacing: -2, textAlign: "left" },
+        { id: "b4", artboardId: "ab_bio", type: "text", name: "Hero Sub", x: 84, y: 382, width: 820, height: 84, rotation: 0, opacity: 0.85, fill: { type: "solid", color: "#CBD5E1" }, text: "Validasi identitas pelanggan di bawah 1 detik dengan akurasi pencocokan biometrik tingkat perbankan.", fontFamily: "DM Sans", fontSize: 28, fontWeight: 400, lineHeight: 1.4, textAlign: "left" },
+        { id: "b5", artboardId: "ab_bio", type: "rect", name: "Mockup Card", x: 84, y: 520, width: 912, height: 540, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, cornerRadius: 32, shadowEnabled: true, shadowColor: "rgba(0,0,0,0.35)", shadowBlur: 40, shadowOffsetY: 18 },
+        { id: "b6", artboardId: "ab_bio", type: "text", name: "Card Head", x: 132, y: 564, width: 520, height: 42, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" }, text: "Biometric Verification Plus", fontFamily: "Plus Jakarta Sans", fontSize: 32, fontWeight: 800, textAlign: "left" },
+        { id: "b7", artboardId: "ab_bio", type: "rect", name: "Match Pill", x: 744, y: 562, width: 204, height: 44, rotation: 0, opacity: 1, fill: { type: "solid", color: "#ECFDF5" }, cornerRadius: 22 },
+        { id: "b8", artboardId: "ab_bio", type: "text", name: "Match Label", x: 744, y: 573, width: 204, height: 24, rotation: 0, opacity: 1, fill: { type: "solid", color: "#059669" }, text: "✓  MATCH 98.4%", fontFamily: "JetBrains Mono", fontSize: 17, fontWeight: 700, textAlign: "center" },
+        { id: "b9", artboardId: "ab_bio", type: "rect", name: "Selfie Box", x: 132, y: 644, width: 224, height: 286, rotation: 0, opacity: 1, fill: { type: "solid", color: "#E0F2FE" }, cornerRadius: 24 },
+        { id: "b10", artboardId: "ab_bio", type: "text", name: "Selfie Hint", x: 132, y: 774, width: 224, height: 34, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0284C7" }, text: "SELFIE PHOTO", fontFamily: "JetBrains Mono", fontSize: 18, fontWeight: 700, textAlign: "center" },
+        { id: "b11", artboardId: "ab_bio", type: "text", name: "Row1", x: 396, y: 660, width: 540, height: 38, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" }, text: "Nama          Amalia Putri                     ✓", fontFamily: "DM Sans", fontSize: 24, fontWeight: 600, textAlign: "left" },
+        { id: "b12", artboardId: "ab_bio", type: "text", name: "Row2", x: 396, y: 734, width: 540, height: 38, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" }, text: "TTL              Jakarta, 07 Juli 1992       ✓", fontFamily: "DM Sans", fontSize: 24, fontWeight: 600, textAlign: "left" },
+        { id: "b13", artboardId: "ab_bio", type: "text", name: "Row3", x: 396, y: 808, width: 540, height: 38, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" }, text: "NIK              332919191119192020      ✓", fontFamily: "DM Sans", fontSize: 24, fontWeight: 600, textAlign: "left" },
+        { id: "b14", artboardId: "ab_bio", type: "text", name: "Row4", x: 396, y: 882, width: 540, height: 38, rotation: 0, opacity: 1, fill: { type: "solid", color: "#10B981" }, text: "Liveness     Passive Anti-Spoof        99,4%", fontFamily: "DM Sans", fontSize: 24, fontWeight: 700, textAlign: "left" },
+        { id: "b15", artboardId: "ab_bio", type: "rect", name: "Bottom CTA", x: 84, y: 1140, width: 410, height: 92, rotation: 0, opacity: 1, fill: { type: "solid", color: "#10B981" }, cornerRadius: 46 },
+        { id: "b16", artboardId: "ab_bio", type: "text", name: "CTA Text", x: 84, y: 1168, width: 410, height: 38, rotation: 0, opacity: 1, fill: { type: "solid", color: "#052E16" }, text: "Coba Demo API Biometrik →", fontFamily: "Plus Jakarta Sans", fontSize: 24, fontWeight: 800, textAlign: "center" },
+      ],
+      guides: [],
+      recentColors: ["#0F172A", "#10B981", "#FFFFFF", "#34D399", "#0284C7"],
+    } as GraphicProjectData,
+  },
+  {
+    id: "tpl_gfx_ticketing_promo",
+    name: "E-Ticketing & Boarding Pass Promo",
+    module: "graphic",
+    category: "Ticketing & Booking",
+    description: "Layout promosi aplikasi ticketing, konser & boarding pass dengan kartu tiket coral siap edit.",
+    accent: "#F45B3C",
+    dimensionsLabel: "1080 × 1350",
+    data: {
+      artboards: [
+        { id: "ab_tkt", name: "Ticketing Promo", x: 100, y: 80, width: 1080, height: 1350, background: { type: "solid", color: "#F8FAFC" } },
+      ],
+      nodes: [
+        { id: "t1", artboardId: "ab_tkt", type: "text", name: "Eyebrow", x: 84, y: 84, width: 600, height: 36, rotation: 0, opacity: 1, fill: { type: "solid", color: "#F45B3C" }, text: "SMART TICKETING PLATFORM", fontFamily: "JetBrains Mono", fontSize: 22, fontWeight: 700, letterSpacing: 3, textAlign: "left" },
+        { id: "t2", artboardId: "ab_tkt", type: "text", name: "Headline", x: 84, y: 140, width: 912, height: 220, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" }, text: "Pesan Tiket & Check-In\nCukup 3 Detik.", fontFamily: "Plus Jakarta Sans", fontSize: 80, fontWeight: 800, lineHeight: 1.06, letterSpacing: -2, textAlign: "left" },
+        { id: "t3", artboardId: "ab_tkt", type: "rect", name: "Pass Top", x: 120, y: 420, width: 840, height: 380, rotation: 0, opacity: 1, fill: { type: "linear", color: "#F45B3C", gradientFrom: "#F96846", gradientTo: "#E64628", gradientAngle: 145 }, cornerRadius: 36 },
+        { id: "t4", artboardId: "ab_tkt", type: "rect", name: "Pass Bottom", x: 120, y: 780, width: 840, height: 340, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, strokeColor: "#E2E8F0", strokeWidth: 2, cornerRadius: 36, shadowEnabled: true, shadowColor: "rgba(15,23,42,0.12)", shadowBlur: 36, shadowOffsetY: 16 },
+        { id: "t5", artboardId: "ab_tkt", type: "text", name: "Flight Top", x: 174, y: 472, width: 420, height: 34, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "FLIGHT GA 884  ·  BOARDING PASS", fontFamily: "Plus Jakarta Sans", fontSize: 22, fontWeight: 700, textAlign: "left" },
+        { id: "t6", artboardId: "ab_tkt", type: "rect", name: "Checked Pill", x: 708, y: 462, width: 204, height: 48, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, cornerRadius: 24 },
+        { id: "t7", artboardId: "ab_tkt", type: "text", name: "Checked Txt", x: 708, y: 474, width: 204, height: 26, rotation: 0, opacity: 1, fill: { type: "solid", color: "#10B981" }, text: "✓ Checked in", fontFamily: "Plus Jakarta Sans", fontSize: 20, fontWeight: 800, textAlign: "center" },
+        { id: "t8", artboardId: "ab_tkt", type: "text", name: "Route Big", x: 174, y: 564, width: 732, height: 112, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "CGK   ✈   KIX", fontFamily: "Plus Jakarta Sans", fontSize: 96, fontWeight: 800, textAlign: "center" },
+        { id: "t9", artboardId: "ab_tkt", type: "text", name: "Pass Details", x: 174, y: 840, width: 732, height: 180, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" }, text: "PASSENGER: Raka Pratama\nSEAT 23A   ·   GATE 14   ·   BOARDING 23:55", fontFamily: "Plus Jakarta Sans", fontSize: 32, fontWeight: 700, lineHeight: 1.65, textAlign: "left" },
+        { id: "t10", artboardId: "ab_tkt", type: "rect", name: "CTA Pill", x: 120, y: 1180, width: 840, height: 88, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" }, cornerRadius: 44 },
+        { id: "t11", artboardId: "ab_tkt", type: "text", name: "CTA Label", x: 120, y: 1208, width: 840, height: 34, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "Mulai Integrasi Ticketing & Face Check-In →", fontFamily: "Plus Jakarta Sans", fontSize: 26, fontWeight: 700, textAlign: "center" },
+      ],
+      guides: [],
+      recentColors: ["#F45B3C", "#0F172A", "#FFFFFF", "#10B981", "#F8FAFC"],
+    } as GraphicProjectData,
+  },
+  {
+    id: "tpl_gfx_event_seat_deck",
+    name: "Event & Cinema Ticketing UI Slide",
+    module: "graphic",
+    category: "Ticketing & Booking",
+    description: "Slide 16:9 untuk memamerkan produk seat selection & checkout tiket event.",
+    accent: "#2563EB",
+    dimensionsLabel: "1920 × 1080",
+    data: {
+      artboards: [
+        { id: "ab_seat_deck", name: "Ticketing Deck 16:9", x: 80, y: 80, width: 1920, height: 1080, background: { type: "solid", color: "#F1F5F9" } },
+      ],
+      nodes: [
+        { id: "sd1", artboardId: "ab_seat_deck", type: "rect", name: "Left Dark Rail", x: 0, y: 0, width: 680, height: 1080, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" } },
+        { id: "sd2", artboardId: "ab_seat_deck", type: "text", name: "Kicker", x: 76, y: 160, width: 520, height: 34, rotation: 0, opacity: 1, fill: { type: "solid", color: "#38BDF8" }, text: "NEXT-GEN TICKETING SYSTEM", fontFamily: "JetBrains Mono", fontSize: 22, fontWeight: 700, letterSpacing: 2.5, textAlign: "left" },
+        { id: "sd3", artboardId: "ab_seat_deck", type: "text", name: "Main Title", x: 76, y: 228, width: 540, height: 300, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "Pilih Kursi\nReal-Time &\nAnti-Calo", fontFamily: "Plus Jakarta Sans", fontSize: 82, fontWeight: 800, lineHeight: 1.06, textAlign: "left" },
+        { id: "sd4", artboardId: "ab_seat_deck", type: "text", name: "Desc", x: 76, y: 556, width: 520, height: 160, rotation: 0, opacity: 0.8, fill: { type: "solid", color: "#CBD5E1" }, text: "Dilengkapi validasi biometrik wajah saat pembelian & masuk gerbang stadion atau bioskop.", fontFamily: "DM Sans", fontSize: 28, fontWeight: 400, lineHeight: 1.5, textAlign: "left" },
+        { id: "sd5", artboardId: "ab_seat_deck", type: "rect", name: "Stage Card", x: 760, y: 110, width: 1070, height: 860, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, strokeColor: "#E2E8F0", strokeWidth: 2, cornerRadius: 36, shadowEnabled: true, shadowColor: "rgba(15,23,42,0.1)", shadowBlur: 36, shadowOffsetY: 16 },
+        { id: "sd6", artboardId: "ab_seat_deck", type: "text", name: "Hint", x: 820, y: 492, width: 950, height: 90, rotation: 0, opacity: 1, fill: { type: "solid", color: "#64748B" }, text: "Tip: Tambahkan komponen Seat Selector & Boarding Pass\ndari tab Elemen → UI/UX Kit ke area ini", fontFamily: "DM Sans", fontSize: 30, fontWeight: 600, lineHeight: 1.5, textAlign: "center" },
+      ],
+      guides: [],
+      recentColors: ["#0F172A", "#38BDF8", "#F1F5F9", "#FFFFFF", "#EF4444"],
+    } as GraphicProjectData,
+  },
+
 
   // ============ PHOTO EDITOR TEMPLATES ============
   {

@@ -246,7 +246,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
             </p>
           )}
         </div>
-        <div className="flex items-center gap-3"><Avatar user={f} size={56} showStatus={false} /><label className="cursor-pointer text-sm font-semibold text-brand">{tr("profile_change_photo", "Ganti Foto")}<input type="file" accept="image/*" hidden onChange={photo} data-testid="profile-photo-input" /></label></div>
+        <div className="flex items-center gap-3"><Avatar user={f} size={56} showStatus={false} /><label className="cursor-pointer text-sm font-semibold text-brand">{tr("profile_change_photo", "Ganti Foto")}<input type="file" accept="image/*" hidden data-enable-crop="1" data-crop-preset="1:1" onChange={photo} data-testid="profile-photo-input" /></label></div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={tr("profile_field_name", "Nama Lengkap")}><input value={f.name || ""} onChange={set("name")} className={inp} data-testid="profile-name-input" /></Field>
           <Field label={tr("profile_field_phone", "No. Telepon")}><input value={f.phone || ""} onChange={set("phone")} className={inp} data-testid="profile-phone-input" /></Field>

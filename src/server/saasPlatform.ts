@@ -76,6 +76,11 @@ export interface PlatformLoginBranding {
   hero_image_file_id?: string | null;
   wrapped_banner_url: string;
   wrapped_banner_file_id?: string | null;
+  asli_studio_banner_eyebrow: string;
+  asli_studio_banner_title: string;
+  asli_studio_banner_subtitle: string;
+  asli_studio_banner_url: string;
+  asli_studio_banner_file_id?: string | null;
   game_hub_title: string;
   game_name: string;
   game_brand_prefix: string;
@@ -110,6 +115,12 @@ export const DEFAULT_PLATFORM_LOGIN_BRANDING: PlatformLoginBranding = {
   hero_image_file_id: null,
   wrapped_banner_url: "",
   wrapped_banner_file_id: null,
+  asli_studio_banner_eyebrow: "Mulai Membuat",
+  asli_studio_banner_title: "Desain, Edit Foto, dalam Satu Editor",
+  asli_studio_banner_subtitle:
+    "Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace.",
+  asli_studio_banner_url: "",
+  asli_studio_banner_file_id: null,
   game_hub_title: "Game",
   game_name: "ASLISPACE LIVE QUIZ",
   game_brand_prefix: "ASLISPACE",
@@ -146,7 +157,7 @@ export function sanitizePlatformLoginBrandingUrl(
     return str;
   }
   if (
-    /^\/api\/platform-branding\/file\/(loginlogo|favicon|loginhero|wrappedbanner|gamecover|gamelogo|gamemascot|gameplanet)_[a-zA-Z0-9_-]{6,80}$/.test(
+    /^\/api\/platform-branding\/file\/(loginlogo|favicon|loginhero|wrappedbanner|aslistudiobanner|gamecover|gamelogo|gamemascot|gameplanet)_[a-zA-Z0-9_-]{6,80}$/.test(
       str
     )
   ) {
@@ -205,6 +216,7 @@ export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding 
     return trimmed ? sanitizePlatformLoginBrandingUrl(trimmed, "") || "" : "";
   };
   const safeWrappedBanner = cleanOptionalUrl(raw?.wrapped_banner_url);
+  const safeStudioBanner = cleanOptionalUrl(raw?.asli_studio_banner_url);
   const safeGameCover = cleanOptionalUrl(raw?.game_cover_url);
   const safeGameLogo = cleanOptionalUrl(raw?.game_logo_url);
   const safeGameMascot = cleanOptionalUrl(raw?.game_mascot_url);
@@ -213,6 +225,18 @@ export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding 
   const rawHeading = typeof raw?.heading === "string" ? raw.heading.trim().slice(0, 80) : "";
   const rawSubtitle = typeof raw?.subtitle === "string" ? raw.subtitle.trim().slice(0, 160) : "";
   const rawFooter = typeof raw?.footer_note === "string" ? raw.footer_note.trim().slice(0, 180) : "";
+  const rawStudioEyebrow =
+    typeof raw?.asli_studio_banner_eyebrow === "string"
+      ? raw.asli_studio_banner_eyebrow.trim().slice(0, 60)
+      : "";
+  const rawStudioTitle =
+    typeof raw?.asli_studio_banner_title === "string"
+      ? raw.asli_studio_banner_title.trim().slice(0, 140)
+      : "";
+  const rawStudioSubtitle =
+    typeof raw?.asli_studio_banner_subtitle === "string"
+      ? raw.asli_studio_banner_subtitle.trim().slice(0, 280)
+      : "";
   const rawGameHubTitle =
     typeof raw?.game_hub_title === "string" ? raw.game_hub_title.trim().slice(0, 60) : "";
   const rawGameName =
@@ -229,6 +253,9 @@ export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding 
   const heroFileMatch = safeHeroImage.match(/^\/api\/platform-branding\/file\/(loginhero_[a-zA-Z0-9_-]{6,80})$/);
   const wrappedBannerFileMatch = safeWrappedBanner.match(
     /^\/api\/platform-branding\/file\/(wrappedbanner_[a-zA-Z0-9_-]{6,80})$/
+  );
+  const studioBannerFileMatch = safeStudioBanner.match(
+    /^\/api\/platform-branding\/file\/(aslistudiobanner_[a-zA-Z0-9_-]{6,80})$/
   );
   const gameCoverFileMatch = safeGameCover.match(
     /^\/api\/platform-branding\/file\/(gamecover_[a-zA-Z0-9_-]{6,80})$/
@@ -256,6 +283,14 @@ export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding 
     hero_image_file_id: heroFileMatch ? heroFileMatch[1] : null,
     wrapped_banner_url: safeWrappedBanner,
     wrapped_banner_file_id: wrappedBannerFileMatch ? wrappedBannerFileMatch[1] : null,
+    asli_studio_banner_eyebrow:
+      rawStudioEyebrow || DEFAULT_PLATFORM_LOGIN_BRANDING.asli_studio_banner_eyebrow,
+    asli_studio_banner_title:
+      rawStudioTitle || DEFAULT_PLATFORM_LOGIN_BRANDING.asli_studio_banner_title,
+    asli_studio_banner_subtitle:
+      rawStudioSubtitle || DEFAULT_PLATFORM_LOGIN_BRANDING.asli_studio_banner_subtitle,
+    asli_studio_banner_url: safeStudioBanner,
+    asli_studio_banner_file_id: studioBannerFileMatch ? studioBannerFileMatch[1] : null,
     game_hub_title: rawGameHubTitle || DEFAULT_PLATFORM_LOGIN_BRANDING.game_hub_title,
     game_name: rawGameName || DEFAULT_PLATFORM_LOGIN_BRANDING.game_name,
     game_brand_prefix: rawGameBrandPrefix || DEFAULT_PLATFORM_LOGIN_BRANDING.game_brand_prefix,
@@ -771,6 +806,7 @@ export function createFreshRoomDb(params: {
       sales_enabled: true,
       marketing_enabled: true,
       studio_enabled: true,
+      games_enabled: true,
       marketplace_enabled: true,
       asli_assistant_enabled: true,
       onboarding_setup_completed: false,
@@ -1161,6 +1197,10 @@ export class SaaSPlatformManager {
       favicon_url: clean.favicon_url,
       hero_image_url: clean.hero_image_url,
       wrapped_banner_url: clean.wrapped_banner_url,
+      asli_studio_banner_eyebrow: clean.asli_studio_banner_eyebrow,
+      asli_studio_banner_title: clean.asli_studio_banner_title,
+      asli_studio_banner_subtitle: clean.asli_studio_banner_subtitle,
+      asli_studio_banner_url: clean.asli_studio_banner_url,
       game_hub_title: clean.game_hub_title,
       game_name: clean.game_name,
       game_brand_prefix: clean.game_brand_prefix,
@@ -2568,6 +2608,7 @@ export class SaaSPlatformManager {
         hr_enabled: rdb.workspace?.hr_enabled !== false,
         marketing_enabled: rdb.workspace?.marketing_enabled !== false,
         studio_enabled: rdb.workspace?.studio_enabled !== false,
+        games_enabled: rdb.workspace?.games_enabled !== false,
         marketplace_enabled: rdb.workspace?.marketplace_enabled !== false,
         asli_assistant_enabled: rdb.workspace?.asli_assistant_enabled !== false,
       },
@@ -2723,6 +2764,7 @@ export class SaaSPlatformManager {
           hr_enabled: rdb.workspace?.hr_enabled !== false,
           marketing_enabled: rdb.workspace?.marketing_enabled !== false,
           studio_enabled: rdb.workspace?.studio_enabled !== false,
+          games_enabled: rdb.workspace?.games_enabled !== false,
           marketplace_enabled: rdb.workspace?.marketplace_enabled !== false,
           asli_assistant_enabled: rdb.workspace?.asli_assistant_enabled !== false,
         },

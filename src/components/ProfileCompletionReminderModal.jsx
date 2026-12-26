@@ -6,6 +6,11 @@ import { api, errMsg } from "../lib/api";
 import { getRequiredCoreProfileStatus } from "../lib/profileCompletion";
 import { upsertAccountInVault } from "../lib/persistentMirror";
 import { roomStorageKey } from "../lib/roomContext";
+import {
+  getActiveHolidayGreeting,
+  getProfileReminderDeferRemainingMs,
+  HOLIDAY_GREETING_EVENT,
+} from "../lib/holidayGreeting";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { AppSelect } from "./ui/select";
 import { DatePicker } from "./ui/date-picker";
@@ -58,10 +63,68 @@ export default function ProfileCompletionReminderModal() {
       join_date: String(me.join_date || "").slice(0, 10),
     });
 
-    const timer = setTimeout(() => {
-      setOpen(true);
-    }, 850);
-    return () => clearTimeout(timer);
+    let timer = null;
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const scheduleReminder = () => {
+      clearTimer();
+      // Always check if the user snoozed this session
+      try {
+        if (snoozeKey && sessionStorage.getItem(snoozeKey) === "1") return;
+      } catch {}
+
+      // If a holiday greeting is shown (or within 6 hours after it), defer popup
+      const deferRemaining = getProfileReminderDeferRemainingMs(me.user_id);
+      if (deferRemaining > 0) {
+        setOpen(false);
+        timer = setTimeout(scheduleReminder, Math.min(deferRemaining + 250, 2147483000));
+        return;
+      }
+
+      // If a holiday greeting is pending to appear on this laptop open, yield to it
+      // so both popups never appear simultaneously.
+      if (getActiveHolidayGreeting(me)) {
+        setOpen(false);
+        timer = setTimeout(scheduleReminder, 1500);
+        return;
+      }
+
+      timer = setTimeout(() => {
+        // Re-verify right before opening
+        if (getProfileReminderDeferRemainingMs(me.user_id) > 0 || getActiveHolidayGreeting(me)) {
+          scheduleReminder();
+          return;
+        }
+        setOpen(true);
+      }, 850);
+    };
+
+    const onGreetingShown = (evt) => {
+      if (evt?.detail?.userId && evt.detail.userId !== me.user_id) return;
+      setOpen(false);
+      scheduleReminder();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") scheduleReminder();
+    };
+
+    scheduleReminder();
+    window.addEventListener(HOLIDAY_GREETING_EVENT, onGreetingShown);
+    window.addEventListener("focus", onVisibility);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      clearTimer();
+      window.removeEventListener(HOLIDAY_GREETING_EVENT, onGreetingShown);
+      window.removeEventListener("focus", onVisibility);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [
     me?.user_id,
     me?.is_bot,

@@ -14,7 +14,6 @@ import { roomStorageKey } from "../../lib/roomContext";
 import { syncWorkspaceMirror, getLocalDeletedCheckpointTemplateIds, recordDeletedCheckpointTemplateIds } from "../../lib/persistentMirror";
 import { isBoardCollaborative } from "./boardScope";
 import { formatDocSize, getDocBadgeMeta, openDocumentPreview } from "../../lib/docPreview";
-import { requestImageCrop } from "../../components/GlobalImageCropper";
 
 export function extractCommentMentions(text, explicitIds = [], users = []) {
   const raw = String(text || "");
@@ -156,10 +155,7 @@ export function CommentMentionInput({
     dragDepthRef.current = 0;
     setIsDragging(false);
     if (e.dataTransfer?.files?.length) {
-      const processed = await requestImageCrop(e.dataTransfer.files);
-      if (processed && processed.length > 0) {
-        handleIncomingFiles(processed);
-      }
+      handleIncomingFiles(Array.from(e.dataTransfer.files));
     }
   };
 
@@ -174,10 +170,7 @@ export function CommentMentionInput({
       }
       if (pastedImages.length > 0) {
         e.preventDefault();
-        const processed = await requestImageCrop(pastedImages);
-        if (processed && processed.length > 0) {
-          handleIncomingFiles(processed);
-        }
+        handleIncomingFiles(pastedImages);
         return;
       }
     }

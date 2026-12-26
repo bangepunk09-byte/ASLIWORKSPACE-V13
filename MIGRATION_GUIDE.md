@@ -11,7 +11,7 @@ Dokumen ini disusun sebagai panduan lengkap untuk tim IT / DevOps saat memigrasi
 - **Database Utama**: PostgreSQL 15/16 via Drizzle ORM (`src/db/schema.ts` — 9 tabel inti: `users`, `tasks`, `conversations`, `messages`, `posts`, `circle_notes`, `workspace_state`, `uploaded_files`, `workspace_snapshots`).
 - **Pola Persistensi Hybrid**:
   - State workspace aktif disimpan di RAM untuk performa real-time, lalu disinkronkan secara otomatis ke **PostgreSQL** dan cache disk lokal (`uploads/`, `.circle_db.json`, `.circle_platform_state.json`).
-  - **ATURAN WAJIB DEPLOYMENT**: Jalankan aplikasi dalam **Single Instance (`instances: 1`, `exec_mode: "fork"`)** seperti pada `ecosystem.config.js` atau 1 container `app` pada `docker-compose.yml`. Jangan jalankan PM2 *cluster mode* atau multi-replica tanpa menambahkan Redis Pub/Sub dan pemisahan worker scheduler terlebih dahulu.
+  - **ATURAN WAJIB DEPLOYMENT**: Jalankan aplikasi dalam **Single Instance (`instances: 1`, `exec_mode: "fork"`)** seperti pada `ecosystem.config.cjs` atau 1 container `app` pada `docker-compose.yml`. Jangan jalankan PM2 *cluster mode* atau multi-replica tanpa menambahkan Redis Pub/Sub dan pemisahan worker scheduler terlebih dahulu.
 
 ---
 
@@ -83,7 +83,7 @@ npm run build
 
 ### Langkah 2: Jalankan dengan PM2 (Single Instance)
 ```bash
-pm2 start ecosystem.config.js
+pm2 start ecosystem.config.cjs
 pm2 save
 pm2 startup
 ```

@@ -913,7 +913,7 @@ export default function GlobalImageCropper() {
     const onCaptureChange = (event) => {
       const input = event.target;
       if (!(input instanceof HTMLInputElement) || input.type !== "file") return;
-      if (input.dataset.croppedBypass === "1" || input.dataset.noCrop === "1") return;
+      if (input.dataset.croppedBypass === "1" || input.dataset.enableCrop !== "1") return;
 
       const rawFiles = Array.from(input.files || []);
       if (rawFiles.length === 0) return;

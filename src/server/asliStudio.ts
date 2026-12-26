@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { canAccessMiniStudioServer, type MiniStudioDeps } from "./miniStudio.js";
 
-const VALID_MODULES = new Set(["graphic", "photo", "video", "presentation", "document"]);
+const VALID_MODULES = new Set(["graphic", "photo", "video", "presentation", "document", "email"]);
 const VALID_ASSET_TYPES = new Set(["image", "video", "audio", "vector", "font", "document"]);
 
 function makeId(prefix: string): string {
@@ -106,8 +106,38 @@ function ensureAsliStudioCollections(db: any) {
   return dirty;
 }
 
-export function registerAsliStudioRoutes(app: any, deps: MiniStudioDeps) {
-  const { db, getReqUser, sanitizeUser, saveDbToFile, createAuditLog } = deps;
+export interface AsliStudioBannerOverride {
+  hero_eyebrow?: string;
+  hero_title?: string;
+  hero_subtitle?: string;
+  hero_banner_url?: string;
+}
+
+export function registerAsliStudioRoutes(
+  app: any,
+  deps: MiniStudioDeps & { getPlatformStudioBanner?: () => AsliStudioBannerOverride }
+) {
+  const { db, getReqUser, sanitizeUser, saveDbToFile, createAuditLog, getPlatformStudioBanner } = deps;
+
+  const mergeEffectiveStudioConfig = (rawCfg: any) => {
+    const base = { ...getDefaultStudioConfig(), ...(rawCfg || {}) };
+    const platformBanner = typeof getPlatformStudioBanner === "function" ? getPlatformStudioBanner() : null;
+    if (platformBanner && typeof platformBanner === "object") {
+      if (typeof platformBanner.hero_eyebrow === "string" && platformBanner.hero_eyebrow.trim()) {
+        base.hero_eyebrow = platformBanner.hero_eyebrow.trim();
+      }
+      if (typeof platformBanner.hero_title === "string" && platformBanner.hero_title.trim()) {
+        base.hero_title = platformBanner.hero_title.trim();
+      }
+      if (typeof platformBanner.hero_subtitle === "string" && platformBanner.hero_subtitle.trim()) {
+        base.hero_subtitle = platformBanner.hero_subtitle.trim();
+      }
+      if (typeof platformBanner.hero_banner_url === "string") {
+        base.hero_banner_url = platformBanner.hero_banner_url.trim();
+      }
+    }
+    return base;
+  };
 
   const requireStudioUser = (req: any, res: any) => {
     const reqUser = getReqUser(req);
@@ -153,15 +183,51 @@ export function registerAsliStudioRoutes(app: any, deps: MiniStudioDeps) {
       updated_at: p.updated_at,
     }));
 
+    const hasValidMediaUrl = (rawUrl: any): boolean => {
+      const s = String(rawUrl || "").trim();
+      if (!s) return false;
+      const m = s.match(/^\/api\/files\/([^/?#]+)/);
+      if (m) {
+        const fid = decodeURIComponent(m[1]);
+        if (!fid || fid === "undefined" || fid === "null") return false;
+        if (db?.files && typeof db.files === "object" && !db.files[fid]) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const validAssets = (db.asli_studio_assets || []).filter((a: any) => a && hasValidMediaUrl(a.url));
+    if (Array.isArray(db.asli_studio_assets) && validAssets.length !== db.asli_studio_assets.length) {
+      db.asli_studio_assets = validAssets;
+      saveDbToFile(false);
+    }
+
+    const rawKit = db.asli_studio_brand_kit || { brand_name: "ASLISPACE", colors: [], fonts: [], logos: [] };
+    const safeBrandKit = {
+      ...rawKit,
+      logos: Array.isArray(rawKit.logos) ? rawKit.logos.filter((lg: any) => lg && hasValidMediaUrl(lg.url)) : [],
+    };
+
+    const rawCfg = mergeEffectiveStudioConfig(db.asli_studio_config);
+    if (
+      rawCfg.hero_banner_url &&
+      !/^\/api\/platform-branding\/file\//.test(rawCfg.hero_banner_url) &&
+      !hasValidMediaUrl(rawCfg.hero_banner_url)
+    ) {
+      rawCfg.hero_banner_url = "";
+    }
+    if (rawCfg.studio_logo_url && !hasValidMediaUrl(rawCfg.studio_logo_url)) rawCfg.studio_logo_url = "";
+
     res.json({
       user: sanitizeUser(reqUser),
       workspace_name: db?.workspace?.name || "ASLISPACE",
       projects,
       custom_templates: db.asli_studio_templates || [],
       folders: db.asli_studio_folders || [],
-      assets: db.asli_studio_assets || [],
-      brand_kit: db.asli_studio_brand_kit,
-      studio_config: db.asli_studio_config || getDefaultStudioConfig(),
+      assets: validAssets,
+      brand_kit: safeBrandKit,
+      studio_config: rawCfg,
       exports: (db.asli_studio_exports || []).slice(0, 40),
       ai_status: {
         configured: aiEndpointConfigured,
@@ -182,25 +248,20 @@ export function registerAsliStudioRoutes(app: any, deps: MiniStudioDeps) {
       ...(db.asli_studio_config || {}),
     };
 
-    if (typeof req.body?.hero_eyebrow === "string") {
-      current.hero_eyebrow = cleanStr(req.body.hero_eyebrow, 60, current.hero_eyebrow);
-    }
-    if (typeof req.body?.hero_title === "string") {
-      current.hero_title = cleanStr(req.body.hero_title, 140, current.hero_title);
-    }
-    if (typeof req.body?.hero_subtitle === "string") {
-      current.hero_subtitle = cleanStr(req.body.hero_subtitle, 280, current.hero_subtitle);
-    }
-    if (req.body?.hero_banner_url !== undefined) {
-      const rawUrl = String(req.body.hero_banner_url || "").trim();
-      if (rawUrl === "") {
-        current.hero_banner_url = "";
-      } else if (isSafeMediaUrl(rawUrl)) {
-        current.hero_banner_url = rawUrl;
-      } else {
-        return res.status(400).json({ detail: "URL banner tidak valid." });
+    if (
+      req.body?.hero_eyebrow !== undefined ||
+      req.body?.hero_title !== undefined ||
+      req.body?.hero_subtitle !== undefined ||
+      req.body?.hero_banner_url !== undefined
+    ) {
+      // Hero banner is managed globally by Superpower Admin via Platform Owner Console.
+      if (req.body?.studio_logo_url === undefined) {
+        return res.status(403).json({
+          detail: "Banner ASLI Studio hanya dapat diubah oleh Superpower Admin melalui Platform Owner Console.",
+        });
       }
     }
+
     if (req.body?.studio_logo_url !== undefined) {
       const rawUrl = String(req.body.studio_logo_url || "").trim();
       if (rawUrl === "") {
@@ -216,7 +277,7 @@ export function registerAsliStudioRoutes(app: any, deps: MiniStudioDeps) {
     db.asli_studio_config = current;
     saveDbToFile(false);
     createAuditLog?.(reqUser.user_id, "asli_studio_update_config");
-    res.json(current);
+    res.json(mergeEffectiveStudioConfig(current));
   });
 
   app.post("/api/asli-studio/ai-image", async (req: any, res: any) => {

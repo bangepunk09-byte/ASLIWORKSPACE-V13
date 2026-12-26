@@ -1,4 +1,4 @@
-export type StudioModuleId = "graphic" | "photo" | "video" | "presentation" | "document";
+export type StudioModuleId = "graphic" | "photo" | "video" | "presentation" | "document" | "email";
 
 export interface BrandColor {
   id: string;
@@ -153,6 +153,7 @@ export type GraphicNodeType =
   | "line"
   | "arrow"
   | "path"
+  | "icon"
   | "image";
 
 export interface PathPoint {
@@ -166,6 +167,8 @@ export interface GraphicNode {
   id: string;
   artboardId: string;
   groupId?: string | null;
+  clippedToId?: string | null;
+  isMask?: boolean;
   type: GraphicNodeType;
   name: string;
   x: number; // relative to artboard top-left
@@ -183,7 +186,9 @@ export interface GraphicNode {
   strokeColor?: string;
   strokeWidth?: number;
   strokeStyle?: "solid" | "dashed" | "dotted";
+  strokePosition?: "inside" | "outside";
   cornerRadius?: number;
+  lockRadius?: boolean;
   polygonSides?: number;
   // Shadow
   shadowEnabled?: boolean;
@@ -205,10 +210,14 @@ export interface GraphicNode {
   textBgColor?: string;
   textOutlineColor?: string;
   textOutlineWidth?: number;
+  textOutlinePosition?: "outside" | "inside";
   textCurve?: number; // -100..100 arc curve
   // Path specific
   points?: PathPoint[];
   closedPath?: boolean;
+  // Vector Icon specific (inline scalable SVG colored by node.fill)
+  svgBody?: string;
+  svgViewBox?: string;
   // Polygon clip / mask for images (normalized 0..1 inside node box)
   clipPoints?: PathPoint[];
   // Image & Unified Photo Studio specific
@@ -829,5 +838,245 @@ export function hslToHex(h: number, s: number, l: number): string {
 
 export function isSafeLinkUrl(raw: string): boolean {
   const s = (raw || "").trim();
-  return /^(https?:\/\/|mailto:)/i.test(s);
+  return /^(https?:\/\/|mailto:|tel:)/i.test(s);
 }
+
+// ==========================================
+// 6. EMAIL BUILDER TYPES
+// ==========================================
+export type EmailBlockType =
+  | "header"
+  | "hero"
+  | "heading"
+  | "text"
+  | "image"
+  | "youtube"
+  | "button"
+  | "columns"
+  | "callout"
+  | "divider"
+  | "spacer"
+  | "social"
+  | "footer";
+
+export type EmailFontStack =
+  | "jakarta"
+  | "roboto"
+  | "helvetica"
+  | "dm-sans"
+  | "inter"
+  | "poppins"
+  | "montserrat"
+  | "open-sans"
+  | "lato"
+  | "sans"
+  | "modern"
+  | "serif"
+  | "playfair"
+  | "mono";
+export type EmailAlign = "left" | "center" | "right";
+export type EmailButtonRadius = "pill" | "rounded" | "square";
+export type EmailYouTubePlayStyle = "youtube-red" | "dark-solid" | "minimal-ring";
+export type EmailYouTubeFrame = "clean" | "browser" | "card";
+
+export interface EmailTheme {
+  outerBg: string;
+  paperBg: string;
+  contentWidth: number;
+  cardRadius: number;
+  accentColor: string;
+  textColor: string;
+  mutedColor: string;
+  borderColor: string;
+  fontStack: EmailFontStack;
+}
+
+export interface EmailSocialLink {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface EmailColumnItem {
+  id: string;
+  imageUrl?: string;
+  eyebrow?: string;
+  title: string;
+  body: string;
+  linkLabel?: string;
+  linkUrl?: string;
+}
+
+export interface EmailBlockBase {
+  id: string;
+  type: EmailBlockType;
+  bgColor?: string;
+  paddingTop?: number;
+  paddingBottom?: number;
+  paddingX?: number;
+}
+
+export interface EmailHeaderBlock extends EmailBlockBase {
+  type: "header";
+  brandName: string;
+  tagline?: string;
+  logoUrl?: string;
+  logoHeight?: number;
+  linkUrl?: string;
+  align: EmailAlign;
+  textColor?: string;
+  showBorderBottom?: boolean;
+}
+
+export interface EmailHeroBlock extends EmailBlockBase {
+  type: "hero";
+  imageUrl?: string;
+  imageAlt?: string;
+  eyebrow?: string;
+  title: string;
+  subtitle: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  ctaBgColor?: string;
+  ctaTextColor?: string;
+  align: EmailAlign;
+  titleColor?: string;
+  subtitleColor?: string;
+}
+
+export interface EmailHeadingBlock extends EmailBlockBase {
+  type: "heading";
+  text: string;
+  size: number;
+  align: EmailAlign;
+  color?: string;
+  italic?: boolean;
+  fontWeight?: number;
+}
+
+export interface EmailTextBlock extends EmailBlockBase {
+  type: "text";
+  text: string;
+  size: number;
+  lineHeight: number;
+  align: EmailAlign;
+  color?: string;
+  italic?: boolean;
+  fontWeight?: number;
+}
+
+export interface EmailImageBlock extends EmailBlockBase {
+  type: "image";
+  src: string;
+  alt: string;
+  linkUrl?: string;
+  caption?: string;
+  radius: number;
+  fullWidth: boolean;
+  align: EmailAlign;
+}
+
+export interface EmailYouTubeBlock extends EmailBlockBase {
+  type: "youtube";
+  youtubeUrl: string;
+  videoId: string;
+  customThumbnailUrl?: string;
+  title: string;
+  duration?: string;
+  caption?: string;
+  playStyle: EmailYouTubePlayStyle;
+  frameStyle: EmailYouTubeFrame;
+  showPlayOverlay?: boolean;
+  showWatchLink: boolean;
+  watchLinkLabel: string;
+}
+
+export interface EmailButtonBlock extends EmailBlockBase {
+  type: "button";
+  label: string;
+  url: string;
+  buttonColor: string;
+  textColor: string;
+  radius: EmailButtonRadius;
+  align: EmailAlign;
+  fullWidth: boolean;
+  borderColor?: string;
+  openInNewTab: boolean;
+}
+
+export interface EmailColumnsBlock extends EmailBlockBase {
+  type: "columns";
+  items: [EmailColumnItem, EmailColumnItem];
+  cardBg?: string;
+  borderColor?: string;
+}
+
+export interface EmailCalloutBlock extends EmailBlockBase {
+  type: "callout";
+  eyebrow?: string;
+  title: string;
+  body: string;
+  highlightCode?: string;
+  calloutBg: string;
+  borderColor: string;
+  accentColor: string;
+  align: EmailAlign;
+}
+
+export interface EmailDividerBlock extends EmailBlockBase {
+  type: "divider";
+  color: string;
+  thickness: number;
+  style: "solid" | "dashed";
+}
+
+export interface EmailSpacerBlock extends EmailBlockBase {
+  type: "spacer";
+  height: number;
+}
+
+export interface EmailSocialBlock extends EmailBlockBase {
+  type: "social";
+  heading?: string;
+  align: EmailAlign;
+  links: EmailSocialLink[];
+  linkColor?: string;
+}
+
+export interface EmailFooterBlock extends EmailBlockBase {
+  type: "footer";
+  companyName: string;
+  address: string;
+  copyright: string;
+  note?: string;
+  unsubscribeLabel: string;
+  unsubscribeUrl: string;
+  preferencesLabel?: string;
+  preferencesUrl?: string;
+  align: EmailAlign;
+  textColor?: string;
+  showBorderTop?: boolean;
+}
+
+export type EmailBlock =
+  | EmailHeaderBlock
+  | EmailHeroBlock
+  | EmailHeadingBlock
+  | EmailTextBlock
+  | EmailImageBlock
+  | EmailYouTubeBlock
+  | EmailButtonBlock
+  | EmailColumnsBlock
+  | EmailCalloutBlock
+  | EmailDividerBlock
+  | EmailSpacerBlock
+  | EmailSocialBlock
+  | EmailFooterBlock;
+
+export interface EmailBuilderData {
+  subject: string;
+  preheader: string;
+  theme: EmailTheme;
+  blocks: EmailBlock[];
+}
+

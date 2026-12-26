@@ -27,7 +27,7 @@ export const DEFAULT_SIDEBAR_NAV = [
   { to: "/groups", icon: Hash, label: "Grup", id: "groups", group: "collab" },
   { to: "/directory", icon: HardDrive, label: "Direktori Drive", id: "directory", group: "collab" },
   { to: "/marketplace", icon: ShoppingBag, label: "Marketplace", id: "marketplace", group: "collab", requiresMarketplace: true },
-  { to: "/games", icon: Gamepad2, label: "Game", id: "games", group: "collab" },
+  { to: "/games", icon: Gamepad2, label: "Game", id: "games", group: "collab", requiresGames: true },
   { to: "/hr", icon: UserCheck, label: "HR & Karyawan", id: "hr", group: "org", requiresHrAccess: true },
   { to: "/sales", icon: TrendingUp, label: "Sales Pipeline", id: "sales", group: "org", requiresSalesAccess: true },
   { to: "/doc-vault", icon: FolderArchive, label: "Library", id: "doc_vault", group: "org", requiresSalesAccess: true },

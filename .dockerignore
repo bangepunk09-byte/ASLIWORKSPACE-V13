@@ -10,6 +10,9 @@ dev-dist
 .circle_db.json
 .circle_db.json.*
 .circle_platform_state.json
+.circle_room_*.json
+.circle_workspace_db*.json
+/*.pdf
 uploads
 backups
 *.log

@@ -273,9 +273,27 @@ const AppSelect = React.forwardRef(
       return deduped;
     }, [rawEntries]);
 
+    const hasEmptyOption = React.useMemo(() => {
+      for (const entry of entries) {
+        if (entry.kind === "group") {
+          if ((entry.items || []).some((it) => encode(it.value) === EMPTY_SENTINEL)) return true;
+        } else if (encode(entry.value) === EMPTY_SENTINEL) {
+          return true;
+        }
+      }
+      return false;
+    }, [entries]);
+
+    const encodeSelected = (v) => {
+      if (v === "" || v === undefined || v === null) {
+        return hasEmptyOption ? EMPTY_SENTINEL : "";
+      }
+      return String(v);
+    };
+
     const isControlled = value !== undefined;
-    const mappedValue = isControlled ? encode(value === null ? "" : value) : undefined;
-    const mappedDefault = defaultValue !== undefined ? encode(defaultValue === null ? "" : defaultValue) : undefined;
+    const mappedValue = isControlled ? encodeSelected(value) : undefined;
+    const mappedDefault = defaultValue !== undefined ? encodeSelected(defaultValue) : undefined;
 
     const handleValChange = (rawNext) => {
       const actual = decode(rawNext);

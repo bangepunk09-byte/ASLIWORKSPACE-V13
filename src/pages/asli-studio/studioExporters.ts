@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
 import JSZip from "jszip";
 import DOMPurify from "dompurify";
+import { fileUrl } from "../../lib/api";
 import type {
   Artboard,
   DocumentProjectData,
@@ -30,7 +31,58 @@ function escapeXml(str: string): string {
     .replace(/'/g, "&apos;");
 }
 
-function loadImageSafe(src: string): Promise<HTMLImageElement | null> {
+function sanitizeSvgBodyFragment(rawBody: string): string {
+  const wrapped = `<svg xmlns="http://www.w3.org/2000/svg">${rawBody || ""}</svg>`;
+  const clean = DOMPurify.sanitize(wrapped, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+  });
+  const match = clean.match(/^<svg[^>]*>([\s\S]*)<\/svg>$/i);
+  return match ? match[1] : "";
+}
+
+function buildVectorIconSvgMarkup(
+  node: GraphicNode,
+  gradId: string,
+  widthPx: number,
+  heightPx: number
+): string {
+  const safeBody = sanitizeSvgBodyFragment(node.svgBody || "");
+  const viewBox = escapeXml(node.svgViewBox || "0 0 24 24");
+  const isGrad = node.fill?.type === "linear" || node.fill?.type === "radial";
+  const solidColor = escapeXml(node.fill?.color || "#0F172A");
+
+  let defs = "";
+  let paintValue = solidColor;
+  if (isGrad) {
+    const from = escapeXml(node.fill?.gradientFrom || node.fill?.color || "#FF5364");
+    const to = escapeXml(node.fill?.gradientTo || "#1E293B");
+    if (node.fill?.type === "linear") {
+      const rad = (((node.fill?.gradientAngle ?? 135) - 90) * Math.PI) / 180;
+      const x1 = (50 - Math.cos(rad) * 50).toFixed(1);
+      const y1 = (50 - Math.sin(rad) * 50).toFixed(1);
+      const x2 = (50 + Math.cos(rad) * 50).toFixed(1);
+      const y2 = (50 + Math.sin(rad) * 50).toFixed(1);
+      defs = `<defs><linearGradient id="${gradId}" x1="${x1}%" y1="${y1}%" x2="${x2}%" y2="${y2}%"><stop offset="0%" stop-color="${from}"/><stop offset="100%" stop-color="${to}"/></linearGradient></defs>`;
+    } else {
+      defs = `<defs><radialGradient id="${gradId}" cx="50%" cy="50%" r="65%"><stop offset="0%" stop-color="${from}"/><stop offset="100%" stop-color="${to}"/></radialGradient></defs>`;
+    }
+    paintValue = `url(#${gradId})`;
+  }
+
+  const coloredBody = safeBody.replace(/currentColor/gi, paintValue);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(1, Math.round(widthPx))}" height="${Math.max(1, Math.round(heightPx))}" viewBox="${viewBox}" fill="${paintValue}" color="${solidColor}">${defs}${coloredBody}</svg>`;
+}
+
+function resolveStudioSrc(raw?: string): string {
+  if (!raw) return "";
+  if (raw.startsWith("data:") || raw.startsWith("blob:") || raw.startsWith("http://") || raw.startsWith("https://")) {
+    return raw;
+  }
+  return fileUrl(raw);
+}
+
+function loadImageSafe(rawSrc: string): Promise<HTMLImageElement | null> {
+  const src = resolveStudioSrc(rawSrc);
   return new Promise((resolve) => {
     if (!src) return resolve(null);
     const img = new Image();
@@ -43,15 +95,17 @@ function loadImageSafe(src: string): Promise<HTMLImageElement | null> {
 
 function applyCanvasFill(
   ctx: CanvasRenderingContext2D,
-  fill: FillStyle,
+  fill: FillStyle | undefined,
   w: number,
   h: number
 ): string | CanvasGradient {
+  if (!fill) return "#0F172A";
   if (fill.type === "linear") {
-    const rad = ((fill.gradientAngle ?? 135) * Math.PI) / 180;
+    // Match CSS linear-gradient angle convention (0deg = bottom-to-top, 90deg = left-to-right, 135deg = TL-to-BR)
+    const rad = (((fill.gradientAngle ?? 135) - 90) * Math.PI) / 180;
     const cx = w / 2;
     const cy = h / 2;
-    const len = Math.hypot(w, h) / 2;
+    const len = (Math.abs(w * Math.cos(rad)) + Math.abs(h * Math.sin(rad))) / 2;
     const g = ctx.createLinearGradient(
       cx - Math.cos(rad) * len,
       cy - Math.sin(rad) * len,
@@ -71,11 +125,11 @@ function applyCanvasFill(
   return fill.color || "#0F172A";
 }
 
-function drawPolygonPath(ctx: CanvasRenderingContext2D, w: number, h: number, sides: number) {
+function drawPolygonPath(ctx: CanvasRenderingContext2D, w: number, h: number, sides: number, scaleRatio = 1) {
   const cx = w / 2;
   const cy = h / 2;
-  const rx = w / 2;
-  const ry = h / 2;
+  const rx = (w / 2) * scaleRatio;
+  const ry = (h / 2) * scaleRatio;
   ctx.beginPath();
   for (let i = 0; i < sides; i++) {
     const a = (i * 2 * Math.PI) / sides - Math.PI / 2;
@@ -87,7 +141,7 @@ function drawPolygonPath(ctx: CanvasRenderingContext2D, w: number, h: number, si
   ctx.closePath();
 }
 
-function drawStarPath(ctx: CanvasRenderingContext2D, w: number, h: number, points = 5) {
+function drawStarMaskPath(ctx: CanvasRenderingContext2D, w: number, h: number, points = 5) {
   const cx = w / 2;
   const cy = h / 2;
   const outerR = Math.min(w, h) / 2;
@@ -104,11 +158,273 @@ function drawStarPath(ctx: CanvasRenderingContext2D, w: number, h: number, point
   ctx.closePath();
 }
 
+function drawStarNodePath(ctx: CanvasRenderingContext2D, w: number, h: number, points = 5) {
+  // Matches SVG viewBox="0 0 100 100" preserveAspectRatio="none" with outer=48, inner=21
+  const cx = w / 2;
+  const cy = h / 2;
+  ctx.beginPath();
+  for (let i = 0; i < points * 2; i++) {
+    const ratio = i % 2 === 0 ? 0.48 : 0.21;
+    const a = (i * Math.PI) / points - Math.PI / 2;
+    const px = cx + w * ratio * Math.cos(a);
+    const py = cy + h * ratio * Math.sin(a);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
 function transformText(text: string, mode?: GraphicNode["textTransform"]): string {
   if (mode === "uppercase") return text.toUpperCase();
   if (mode === "lowercase") return text.toLowerCase();
   if (mode === "capitalize") return text.replace(/\b\w/g, (c) => c.toUpperCase());
   return text;
+}
+
+function buildMaskClipPath(ctx: CanvasRenderingContext2D, mask: GraphicNode) {
+  if (mask.type === "circle") {
+    ctx.beginPath();
+    ctx.ellipse(mask.width / 2, mask.height / 2, mask.width / 2, mask.height / 2, 0, 0, Math.PI * 2);
+  } else if (mask.type === "polygon") {
+    drawPolygonPath(ctx, mask.width, mask.height, Math.max(3, mask.polygonSides ?? 6), 1);
+  } else if (mask.type === "star") {
+    drawStarMaskPath(ctx, mask.width, mask.height, 5);
+  } else if (mask.type === "path" && mask.points && mask.points.length >= 3) {
+    ctx.beginPath();
+    mask.points.forEach((pt, idx) => {
+      const px = pt.x * mask.width;
+      const py = pt.y * mask.height;
+      if (idx === 0) ctx.moveTo(px, py);
+      else if (pt.cx !== undefined && pt.cy !== undefined) {
+        ctx.quadraticCurveTo(pt.cx * mask.width, pt.cy * mask.height, px, py);
+      } else {
+        ctx.lineTo(px, py);
+      }
+    });
+    ctx.closePath();
+  } else {
+    const r = Math.min(mask.cornerRadius ?? 0, mask.width / 2, mask.height / 2);
+    ctx.beginPath();
+    ctx.roundRect(0, 0, mask.width, mask.height, r);
+  }
+}
+
+async function ensureArtboardFontsLoaded(artNodes: GraphicNode[]): Promise<void> {
+  if (typeof document === "undefined" || !("fonts" in document) || !document.fonts) return;
+  const specs = new Set<string>();
+  for (const n of artNodes) {
+    if (n.type !== "text") continue;
+    const fStyle = n.fontStyle || "normal";
+    const fWeight = n.fontWeight || 700;
+    const fSize = Math.max(12, n.fontSize || 48);
+    const fFamily = n.fontFamily || "DM Sans";
+    specs.add(`${fStyle} ${fWeight} ${fSize}px "${fFamily}"`);
+  }
+  const loadTasks = Array.from(specs).map((spec) => document.fonts.load(spec).catch(() => []));
+  const timeout = new Promise<void>((res) => setTimeout(res, 2500));
+  await Promise.race([
+    Promise.allSettled([...loadTasks, document.fonts.ready]).then(() => undefined),
+    timeout,
+  ]);
+}
+
+function measureTextWithSpacing(ctx: CanvasRenderingContext2D, text: string, letterSpacing: number): number {
+  if (!text) return 0;
+  const chars = Array.from(text);
+  if (!letterSpacing || chars.length <= 1) {
+    return ctx.measureText(text).width;
+  }
+  let total = 0;
+  for (let i = 0; i < chars.length; i++) {
+    total += ctx.measureText(chars[i]).width;
+    if (i < chars.length - 1) total += letterSpacing;
+  }
+  return total;
+}
+
+function drawTextWithSpacing(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  align: CanvasTextAlign,
+  letterSpacing: number,
+  mode: "fill" | "stroke"
+) {
+  if (!text) return;
+  const chars = Array.from(text);
+  if (!letterSpacing || chars.length <= 1) {
+    ctx.textAlign = align;
+    if (mode === "stroke") ctx.strokeText(text, x, y);
+    else ctx.fillText(text, x, y);
+    return;
+  }
+
+  const totalW = measureTextWithSpacing(ctx, text, letterSpacing);
+  let cursorX = x;
+  if (align === "center") cursorX = x - totalW / 2;
+  else if (align === "right" || align === "end") cursorX = x - totalW;
+
+  const prevAlign = ctx.textAlign;
+  ctx.textAlign = "left";
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (mode === "stroke") ctx.strokeText(ch, cursorX, y);
+    else ctx.fillText(ch, cursorX, y);
+    cursorX += ctx.measureText(ch).width + letterSpacing;
+  }
+  ctx.textAlign = prevAlign;
+}
+
+function wrapCanvasTextLines(
+  ctx: CanvasRenderingContext2D,
+  rawText: string,
+  maxWidth: number,
+  letterSpacing: number
+): { lines: string[]; wrapped: boolean; maxLineWidth: number } {
+  const safeMaxW = Math.max(12, maxWidth);
+  const paragraphs = rawText.split("\n");
+  const lines: string[] = [];
+  let wrapped = false;
+
+  const breakLongWord = (word: string) => {
+    const chars = Array.from(word);
+    let buf = "";
+    for (const ch of chars) {
+      const next = buf + ch;
+      if (buf && measureTextWithSpacing(ctx, next, letterSpacing) > safeMaxW + 0.5) {
+        lines.push(buf);
+        wrapped = true;
+        buf = ch;
+      } else {
+        buf = next;
+      }
+    }
+    return buf;
+  };
+
+  for (const para of paragraphs) {
+    if (para === "") {
+      lines.push("");
+      continue;
+    }
+    const tokens = para.split(/(\s+)/).filter((t) => t.length > 0);
+    let current = "";
+
+    for (const token of tokens) {
+      const isSpace = /^\s+$/.test(token);
+      if (!current && isSpace) {
+        current = token;
+        continue;
+      }
+      const candidate = current + token;
+      if (measureTextWithSpacing(ctx, candidate, letterSpacing) <= safeMaxW + 0.5) {
+        current = candidate;
+      } else if (current) {
+        lines.push(current.replace(/\s+$/, ""));
+        wrapped = true;
+        if (isSpace) {
+          current = "";
+        } else if (measureTextWithSpacing(ctx, token, letterSpacing) > safeMaxW + 0.5) {
+          current = breakLongWord(token);
+        } else {
+          current = token;
+        }
+      } else {
+        current = breakLongWord(token);
+      }
+    }
+    lines.push(current);
+  }
+
+  let maxLineWidth = 0;
+  for (const ln of lines) {
+    const w = measureTextWithSpacing(ctx, ln, letterSpacing);
+    if (w > maxLineWidth) maxLineWidth = w;
+  }
+
+  return { lines, wrapped, maxLineWidth };
+}
+
+function drawCurvedCanvasText(
+  ctx: CanvasRenderingContext2D,
+  node: GraphicNode,
+  fillStyle: string | CanvasGradient
+) {
+  const curve = node.textCurve || 0;
+  const w = Math.max(120, node.width);
+  const h = Math.max(60, node.height);
+  const midY = h / 2;
+  const ctrlY = midY - curve * 1.3;
+  const x0 = 8;
+  const y0 = midY;
+  const x1 = w / 2;
+  const y1 = ctrlY;
+  const x2 = w - 8;
+  const y2 = midY;
+
+  const evalQuad = (t: number) => {
+    const mt = 1 - t;
+    const x = mt * mt * x0 + 2 * mt * t * x1 + t * t * x2;
+    const y = mt * mt * y0 + 2 * mt * t * y1 + t * t * y2;
+    const dx = 2 * mt * (x1 - x0) + 2 * t * (x2 - x1);
+    const dy = 2 * mt * (y1 - y0) + 2 * t * (y2 - y1);
+    return { x, y, angle: Math.atan2(dy, dx) };
+  };
+
+  const samples = 140;
+  const arcTable: { t: number; s: number }[] = [{ t: 0, s: 0 }];
+  let totalArc = 0;
+  let prev = evalQuad(0);
+  for (let i = 1; i <= samples; i++) {
+    const t = i / samples;
+    const pt = evalQuad(t);
+    totalArc += Math.hypot(pt.x - prev.x, pt.y - prev.y);
+    arcTable.push({ t, s: totalArc });
+    prev = pt;
+  }
+
+  const tAtDist = (dist: number) => {
+    const clamped = Math.max(0, Math.min(totalArc, dist));
+    let lo = 0;
+    let hi = arcTable.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (arcTable[mid].s < clamped) lo = mid;
+      else hi = mid;
+    }
+    const a = arcTable[lo];
+    const b = arcTable[hi];
+    const frac = b.s > a.s ? (clamped - a.s) / (b.s - a.s) : 0;
+    return a.t + frac * (b.t - a.t);
+  };
+
+  const fSize = node.fontSize || 36;
+  const fWeight = node.fontWeight || 700;
+  const fStyle = node.fontStyle || "normal";
+  const fFamily = node.fontFamily || "DM Sans";
+  const letterSpacing = node.letterSpacing || 0;
+  ctx.font = `${fStyle} ${fWeight} ${fSize}px "${fFamily}", "DM Sans", sans-serif`;
+  ctx.fillStyle = fillStyle;
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "center";
+
+  const text = transformText(node.text || "Curved Text", node.textTransform);
+  const chars = Array.from(text);
+  const totalW = measureTextWithSpacing(ctx, text, letterSpacing);
+  let dist = (totalArc - totalW) / 2;
+
+  for (const ch of chars) {
+    const cw = ctx.measureText(ch).width;
+    const t = tAtDist(dist + cw / 2);
+    const pt = evalQuad(t);
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(pt.angle);
+    ctx.fillText(ch, 0, 0);
+    ctx.restore();
+    dist += cw + letterSpacing;
+  }
 }
 
 // ======================================================
@@ -120,6 +436,10 @@ export async function renderArtboardToCanvas(
   options: { scale?: number; transparentBg?: boolean } = {}
 ): Promise<HTMLCanvasElement> {
   const scale = Math.max(0.5, Math.min(3, options.scale ?? 1));
+  const artNodes = nodes.filter((n) => n.artboardId === artboard.id && !n.hidden);
+
+  await ensureArtboardFontsLoaded(artNodes);
+
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(artboard.width * scale);
   canvas.height = Math.round(artboard.height * scale);
@@ -131,28 +451,58 @@ export async function renderArtboardToCanvas(
     ctx.fillRect(0, 0, artboard.width, artboard.height);
   }
 
-  const artNodes = nodes.filter((n) => n.artboardId === artboard.id && !n.hidden);
-
   for (const node of artNodes) {
     ctx.save();
+
+    if (node.clippedToId) {
+      const maskNode = nodes.find((n) => n.id === node.clippedToId && n.artboardId === artboard.id);
+      if (maskNode) {
+        ctx.translate(maskNode.x + maskNode.width / 2, maskNode.y + maskNode.height / 2);
+        if (maskNode.rotation) ctx.rotate((maskNode.rotation * Math.PI) / 180);
+        ctx.scale(maskNode.flipX ? -1 : 1, maskNode.flipY ? -1 : 1);
+        ctx.translate(-maskNode.width / 2, -maskNode.height / 2);
+        buildMaskClipPath(ctx, maskNode);
+        ctx.clip();
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      }
+    }
+
     ctx.globalAlpha = node.opacity ?? 1;
+    ctx.globalCompositeOperation = node.blendMode || "source-over";
     ctx.translate(node.x + node.width / 2, node.y + node.height / 2);
     if (node.rotation) ctx.rotate((node.rotation * Math.PI) / 180);
     ctx.scale(node.flipX ? -1 : 1, node.flipY ? -1 : 1);
     ctx.translate(-node.width / 2, -node.height / 2);
 
-    if (node.shadowEnabled) {
-      ctx.shadowColor = node.shadowColor || "rgba(15,23,42,0.28)";
-      ctx.shadowBlur = node.shadowBlur ?? 18;
-      ctx.shadowOffsetX = node.shadowOffsetX ?? 0;
-      ctx.shadowOffsetY = node.shadowOffsetY ?? 8;
-    }
+    const applyShadow = () => {
+      if (node.shadowEnabled) {
+        ctx.shadowColor = node.shadowColor || "rgba(0,0,0,0.35)";
+        ctx.shadowBlur = node.shadowBlur ?? 18;
+        ctx.shadowOffsetX = node.shadowOffsetX ?? 0;
+        ctx.shadowOffsetY = node.shadowOffsetY ?? 8;
+      } else {
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+      }
+    };
+    const clearShadow = () => {
+      ctx.shadowColor = "transparent";
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+    };
+
+    applyShadow();
 
     if (node.strokeStyle === "dashed") ctx.setLineDash([12, 8]);
-    else if (node.strokeStyle === "dotted") ctx.setLineDash([3, 6]);
+    else if (node.strokeStyle === "dotted") ctx.setLineDash([3, 7]);
     else ctx.setLineDash([]);
 
     const fillStyle = applyCanvasFill(ctx, node.fill, node.width, node.height);
+
+    const isOutsideStroke = node.strokePosition === "outside";
 
     if (node.type === "rect") {
       const r = Math.min(node.cornerRadius ?? 0, node.width / 2, node.height / 2);
@@ -161,8 +511,19 @@ export async function renderArtboardToCanvas(
       ctx.fillStyle = fillStyle;
       ctx.fill();
       if (node.strokeWidth && node.strokeColor) {
+        clearShadow();
+        const sw = node.strokeWidth;
+        const offset = isOutsideStroke ? -sw / 2 : sw / 2;
+        ctx.beginPath();
+        ctx.roundRect(
+          offset,
+          offset,
+          Math.max(0, node.width - offset * 2),
+          Math.max(0, node.height - offset * 2),
+          Math.max(0, r - offset)
+        );
         ctx.strokeStyle = node.strokeColor;
-        ctx.lineWidth = node.strokeWidth;
+        ctx.lineWidth = sw;
         ctx.stroke();
       }
     } else if (node.type === "circle") {
@@ -171,42 +532,78 @@ export async function renderArtboardToCanvas(
       ctx.fillStyle = fillStyle;
       ctx.fill();
       if (node.strokeWidth && node.strokeColor) {
+        clearShadow();
+        const sw = node.strokeWidth;
+        const offset = isOutsideStroke ? -sw / 2 : sw / 2;
+        ctx.beginPath();
+        ctx.ellipse(
+          node.width / 2,
+          node.height / 2,
+          Math.max(0, node.width / 2 - offset),
+          Math.max(0, node.height / 2 - offset),
+          0,
+          0,
+          Math.PI * 2
+        );
         ctx.strokeStyle = node.strokeColor;
-        ctx.lineWidth = node.strokeWidth;
+        ctx.lineWidth = sw;
         ctx.stroke();
       }
     } else if (node.type === "polygon") {
-      drawPolygonPath(ctx, node.width, node.height, node.polygonSides ?? 6);
+      drawPolygonPath(ctx, node.width, node.height, Math.max(3, node.polygonSides ?? 6), 0.96);
+      if (isOutsideStroke && node.strokeWidth && node.strokeColor) {
+        clearShadow();
+        ctx.strokeStyle = node.strokeColor;
+        ctx.lineWidth = node.strokeWidth * 2;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+        applyShadow();
+      }
       ctx.fillStyle = fillStyle;
       ctx.fill();
-      if (node.strokeWidth && node.strokeColor) {
+      if (!isOutsideStroke && node.strokeWidth && node.strokeColor) {
+        clearShadow();
         ctx.strokeStyle = node.strokeColor;
         ctx.lineWidth = node.strokeWidth;
+        ctx.lineJoin = "round";
         ctx.stroke();
       }
     } else if (node.type === "star") {
-      drawStarPath(ctx, node.width, node.height, 5);
+      drawStarNodePath(ctx, node.width, node.height, 5);
+      if (isOutsideStroke && node.strokeWidth && node.strokeColor) {
+        clearShadow();
+        ctx.strokeStyle = node.strokeColor;
+        ctx.lineWidth = node.strokeWidth * 2;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+        applyShadow();
+      }
       ctx.fillStyle = fillStyle;
       ctx.fill();
-      if (node.strokeWidth && node.strokeColor) {
+      if (!isOutsideStroke && node.strokeWidth && node.strokeColor) {
+        clearShadow();
         ctx.strokeStyle = node.strokeColor;
         ctx.lineWidth = node.strokeWidth;
+        ctx.lineJoin = "round";
         ctx.stroke();
       }
     } else if (node.type === "line" || node.type === "arrow") {
+      const sc = node.strokeColor || node.fill?.color || "#FF5364";
+      const sw = Math.max(2, node.strokeWidth || 5);
       ctx.beginPath();
-      ctx.moveTo(0, node.height / 2);
-      ctx.lineTo(node.width, node.height / 2);
-      ctx.strokeStyle = node.strokeColor || node.fill.color || "#0F172A";
-      ctx.lineWidth = Math.max(2, node.strokeWidth || 4);
+      ctx.moveTo(4, node.height / 2);
+      ctx.lineTo(Math.max(4, node.width - 4), node.height / 2);
+      ctx.strokeStyle = sc;
+      ctx.lineWidth = sw;
       ctx.lineCap = "round";
       ctx.stroke();
       if (node.type === "arrow") {
-        const head = Math.max(14, (node.strokeWidth || 4) * 3.2);
+        ctx.setLineDash([]);
         ctx.beginPath();
-        ctx.moveTo(node.width - head, node.height / 2 - head * 0.55);
-        ctx.lineTo(node.width, node.height / 2);
-        ctx.lineTo(node.width - head, node.height / 2 + head * 0.55);
+        ctx.moveTo(node.width - 22, node.height / 2 - 12);
+        ctx.lineTo(node.width - 4, node.height / 2);
+        ctx.lineTo(node.width - 22, node.height / 2 + 12);
+        ctx.lineJoin = "round";
         ctx.stroke();
       }
     } else if (node.type === "path" && node.points && node.points.length >= 2) {
@@ -226,40 +623,75 @@ export async function renderArtboardToCanvas(
         ctx.fillStyle = fillStyle;
         ctx.fill();
       }
-      ctx.strokeStyle = node.strokeColor || node.fill.color || "#0F172A";
+      ctx.strokeStyle = node.strokeColor || node.fill?.color || "#FF5364";
       ctx.lineWidth = Math.max(2, node.strokeWidth || 4);
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.stroke();
+    } else if (node.type === "icon" && node.svgBody) {
+      const renderW = Math.max(128, Math.round(node.width * scale * 2));
+      const renderH = Math.max(128, Math.round(node.height * scale * 2));
+      const svgMarkup = buildVectorIconSvgMarkup(node, `ic_${node.id}`, renderW, renderH);
+      const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+      const iconImg = await loadImageSafe(dataUri);
+      if (iconImg) {
+        ctx.drawImage(iconImg, 0, 0, node.width, node.height);
+      }
     } else if (node.type === "image" && (node.retouchedSrc || node.src)) {
       const img = await loadImageSafe(node.retouchedSrc || node.src || "");
       if (img) {
-        ctx.globalCompositeOperation = node.blendMode || "source-over";
-        ctx.beginPath();
-        if (node.clipPoints && node.clipPoints.length >= 3) {
-          node.clipPoints.forEach((pt, idx) => {
-            const px = pt.x * node.width;
-            const py = pt.y * node.height;
-            if (idx === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          });
-          ctx.closePath();
-        } else {
-          const r = node.cornerRadius ?? 0;
-          ctx.roundRect(0, 0, node.width, node.height, r);
+        const hasPolyClip = Boolean(node.clipPoints && node.clipPoints.length >= 3);
+        const r = hasPolyClip ? 0 : Math.min(node.cornerRadius ?? 0, node.width / 2, node.height / 2);
+        const traceImageBounds = () => {
+          ctx.beginPath();
+          if (hasPolyClip && node.clipPoints) {
+            node.clipPoints.forEach((pt, idx) => {
+              const px = pt.x * node.width;
+              const py = pt.y * node.height;
+              if (idx === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.closePath();
+          } else {
+            ctx.roundRect(0, 0, node.width, node.height, r);
+          }
+        };
+
+        // Cast drop shadow before clipping so shadow is not cut off by the clip region
+        if (node.shadowEnabled) {
+          ctx.save();
+          traceImageBounds();
+          ctx.fillStyle = "#000000";
+          ctx.fill();
+          ctx.restore();
         }
+
+        ctx.save();
+        clearShadow();
+        traceImageBounds();
         ctx.clip();
+
         let drawSource: CanvasImageSource = img;
         let srcW = img.naturalWidth || 1;
         let srcH = img.naturalHeight || 1;
         if (hasPhotoAdjustments(node)) {
+          const targetDim = Math.min(
+            4096,
+            Math.max(
+              Math.round(node.width * scale),
+              Math.round(node.height * scale),
+              img.naturalWidth || 0,
+              img.naturalHeight || 0,
+              2400
+            )
+          );
           const processed = renderAdjustedPhotoCanvas(img, {
             basicEnabled: node.basicEnabled,
             basic: node.basic,
             color: node.color,
             filters: node.filters,
             straighten: node.straighten,
-            maxDim: Math.max(node.width, node.height, 1400),
+            maxDim: targetDim,
           });
           drawSource = processed.canvas;
           srcW = processed.canvas.width;
@@ -279,37 +711,99 @@ export async function renderArtboardToCanvas(
         }
         const ox = (node.width - dw) / 2 + (node.cropX ?? 0);
         const oy = (node.height - dh) / 2 + (node.cropY ?? 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
         ctx.drawImage(drawSource, ox, oy, dw, dh);
+        ctx.restore();
+
+        if (node.strokeWidth && node.strokeColor && !hasPolyClip) {
+          clearShadow();
+          const sw = node.strokeWidth;
+          const offset = isOutsideStroke ? -sw / 2 : sw / 2;
+          ctx.beginPath();
+          ctx.roundRect(
+            offset,
+            offset,
+            Math.max(0, node.width - offset * 2),
+            Math.max(0, node.height - offset * 2),
+            Math.max(0, r - offset)
+          );
+          ctx.strokeStyle = node.strokeColor;
+          ctx.lineWidth = sw;
+          ctx.stroke();
+        }
       }
     } else if (node.type === "text") {
-      if (node.textBgColor && node.textBgColor !== "transparent") {
-        ctx.fillStyle = node.textBgColor;
-        ctx.beginPath();
-        ctx.roundRect(-8, -6, node.width + 16, node.height + 12, 8);
-        ctx.fill();
-      }
-      const fSize = node.fontSize || 36;
-      const fWeight = node.fontWeight || 600;
-      const fStyle = node.fontStyle || "normal";
-      const fFamily = node.fontFamily || "DM Sans";
-      ctx.font = `${fStyle} ${fWeight} ${fSize}px "${fFamily}", "DM Sans", sans-serif`;
-      ctx.fillStyle = fillStyle;
-      ctx.textBaseline = "top";
-      ctx.textAlign = node.textAlign || "left";
-      const rawText = transformText(node.text || "", node.textTransform);
-      const lines = rawText.split("\n");
-      const lineStep = fSize * (node.lineHeight || 1.25);
-      const tx = node.textAlign === "center" ? node.width / 2 : node.textAlign === "right" ? node.width : 0;
+      if (node.textCurve && Math.abs(node.textCurve) > 2) {
+        drawCurvedCanvasText(ctx, node, fillStyle);
+      } else {
+        const fSize = node.fontSize || 48;
+        const fWeight = node.fontWeight || 700;
+        const fStyle = node.fontStyle || "normal";
+        const fFamily = node.fontFamily || "DM Sans";
+        const lineHeight = node.lineHeight || 1.12;
+        const letterSpacing = node.letterSpacing || 0;
+        const align: CanvasTextAlign = node.textAlign || "left";
+        const hasBg = Boolean(node.textBgColor && node.textBgColor !== "transparent");
+        const hasOutline = Boolean(node.textOutlineWidth && node.textOutlineColor);
+        const isGradFill = node.fill?.type === "linear" || node.fill?.type === "radial";
+        const isHollow =
+          !isGradFill &&
+          hasOutline &&
+          (node.fill?.color === "transparent" || node.fill?.color === "rgba(0,0,0,0)");
+        const isOutsideOutline = (node.textOutlinePosition || "outside") === "outside";
+        const padX = hasBg ? 12 : 0;
+        const padY = hasBg ? 4 : 0;
 
-      lines.forEach((line, i) => {
-        const yPos = i * (lineStep + (node.paragraphSpacing || 0));
-        if (node.textOutlineWidth && node.textOutlineColor) {
-          ctx.strokeStyle = node.textOutlineColor;
-          ctx.lineWidth = node.textOutlineWidth;
-          ctx.strokeText(line, tx, yPos, node.width);
+        ctx.font = `${fStyle} ${fWeight} ${fSize}px "${fFamily}", "DM Sans", sans-serif`;
+        const rawText = transformText(node.text || "Teks", node.textTransform);
+        const innerMaxW = Math.max(20, node.width - padX * 2);
+        const { lines, wrapped, maxLineWidth } = wrapCanvasTextLines(ctx, rawText, innerMaxW, letterSpacing);
+        const lineStep = fSize * lineHeight;
+
+        if (hasBg && node.textBgColor) {
+          // Match CSS <span style={{ display: "inline-block", padding: "4px 12px", borderRadius: 6 }}>
+          const bgW = wrapped ? node.width : Math.min(node.width, Math.ceil(maxLineWidth + padX * 2));
+          const bgH = Math.ceil(Math.max(1, lines.length) * lineStep + padY * 2);
+          const bgX =
+            align === "center" ? (node.width - bgW) / 2 : align === "right" ? node.width - bgW : 0;
+          clearShadow();
+          ctx.fillStyle = node.textBgColor;
+          ctx.beginPath();
+          ctx.roundRect(bgX, 0, bgW, bgH, 6);
+          ctx.fill();
+          applyShadow();
         }
-        ctx.fillText(line, tx, yPos, node.width);
-      });
+
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = isHollow ? "transparent" : fillStyle;
+        const tx =
+          align === "center" ? node.width / 2 : align === "right" ? node.width - padX : padX;
+
+        lines.forEach((line, i) => {
+          const yCenter = padY + i * (lineStep + (node.paragraphSpacing || 0)) + lineStep / 2;
+          const drawStroke = () => {
+            if (!hasOutline || !node.textOutlineColor || !node.textOutlineWidth) return;
+            ctx.strokeStyle = node.textOutlineColor;
+            ctx.lineWidth = isOutsideOutline && !isHollow ? node.textOutlineWidth * 2 : node.textOutlineWidth;
+            ctx.lineJoin = "round";
+            ctx.miterLimit = 2;
+            drawTextWithSpacing(ctx, line, tx, yCenter, align, letterSpacing, "stroke");
+          };
+          const drawFill = () => {
+            if (isHollow) return;
+            drawTextWithSpacing(ctx, line, tx, yCenter, align, letterSpacing, "fill");
+          };
+
+          if (isOutsideOutline) {
+            drawStroke();
+            drawFill();
+          } else {
+            drawFill();
+            drawStroke();
+          }
+        });
+      }
     }
 
     ctx.restore();
@@ -318,29 +812,92 @@ export async function renderArtboardToCanvas(
   return canvas;
 }
 
+function buildSvgMaskElement(mask: GraphicNode, clipId: string): string {
+  const cx = mask.x + mask.width / 2;
+  const cy = mask.y + mask.height / 2;
+  const transform = `translate(${cx} ${cy}) rotate(${mask.rotation || 0}) scale(${mask.flipX ? -1 : 1} ${mask.flipY ? -1 : 1}) translate(${-mask.width / 2} ${-mask.height / 2})`;
+  let shape = "";
+  if (mask.type === "circle") {
+    shape = `<ellipse cx="${mask.width / 2}" cy="${mask.height / 2}" rx="${mask.width / 2}" ry="${mask.height / 2}" />`;
+  } else if (mask.type === "polygon") {
+    const sides = Math.max(3, mask.polygonSides ?? 6);
+    const pts = Array.from({ length: sides })
+      .map((_, i) => {
+        const a = (i * 2 * Math.PI) / sides - Math.PI / 2;
+        return `${(mask.width / 2 + (mask.width / 2) * Math.cos(a)).toFixed(1)},${(mask.height / 2 + (mask.height / 2) * Math.sin(a)).toFixed(1)}`;
+      })
+      .join(" ");
+    shape = `<polygon points="${pts}" />`;
+  } else if (mask.type === "star") {
+    const outerR = Math.min(mask.width, mask.height) / 2;
+    const innerR = outerR * 0.44;
+    const pts = Array.from({ length: 10 })
+      .map((_, i) => {
+        const r = i % 2 === 0 ? outerR : innerR;
+        const a = (i * Math.PI) / 5 - Math.PI / 2;
+        return `${(mask.width / 2 + r * Math.cos(a)).toFixed(1)},${(mask.height / 2 + r * Math.sin(a)).toFixed(1)}`;
+      })
+      .join(" ");
+    shape = `<polygon points="${pts}" />`;
+  } else if (mask.type === "path" && mask.points && mask.points.length >= 3) {
+    const d =
+      mask.points
+        .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${(pt.x * mask.width).toFixed(1)} ${(pt.y * mask.height).toFixed(1)}`)
+        .join(" ") + " Z";
+    shape = `<path d="${d}" />`;
+  } else {
+    const r = Math.min(mask.cornerRadius ?? 0, mask.width / 2, mask.height / 2);
+    shape = `<rect x="0" y="0" width="${mask.width}" height="${mask.height}" rx="${r}" ry="${r}" />`;
+  }
+  return `<clipPath id="${clipId}" clipPathUnits="userSpaceOnUse"><g transform="${transform}">${shape}</g></clipPath>`;
+}
+
 export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[]): string {
   const artNodes = nodes.filter((n) => n.artboardId === artboard.id && !n.hidden);
   const defs: string[] = [];
+
+  // Optional scratch canvas for accurate SVG text wrapping
+  const measureCtx =
+    typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
+
+  const makeLinearGrad = (id: string, fill: FillStyle) => {
+    const rad = (((fill.gradientAngle ?? 135) - 90) * Math.PI) / 180;
+    const x1 = (50 - Math.cos(rad) * 50).toFixed(1);
+    const y1 = (50 - Math.sin(rad) * 50).toFixed(1);
+    const x2 = (50 + Math.cos(rad) * 50).toFixed(1);
+    const y2 = (50 + Math.sin(rad) * 50).toFixed(1);
+    defs.push(
+      `<linearGradient id="${id}" x1="${x1}%" y1="${y1}%" x2="${x2}%" y2="${y2}%"><stop offset="0%" stop-color="${escapeXml(fill.gradientFrom || fill.color || "#0F172A")}"/><stop offset="100%" stop-color="${escapeXml(fill.gradientTo || "#FF5364")}"/></linearGradient>`
+    );
+    return `url(#${id})`;
+  };
+
   const bgFill =
     artboard.background.type === "linear"
-      ? (() => {
-          defs.push(
-            `<linearGradient id="bg_grad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${escapeXml(artboard.background.gradientFrom || artboard.background.color)}"/><stop offset="100%" stop-color="${escapeXml(artboard.background.gradientTo || "#FF5364")}"/></linearGradient>`
-          );
-          return "url(#bg_grad)";
-        })()
-      : escapeXml(artboard.background.color || "#FFFFFF");
+      ? makeLinearGrad("bg_grad", artboard.background)
+      : artboard.background.type === "radial"
+        ? (() => {
+            defs.push(
+              `<radialGradient id="bg_grad" cx="50%" cy="50%" r="65%"><stop offset="0%" stop-color="${escapeXml(artboard.background.gradientFrom || artboard.background.color || "#FF5364")}"/><stop offset="100%" stop-color="${escapeXml(artboard.background.gradientTo || "#0F172A")}"/></radialGradient>`
+            );
+            return "url(#bg_grad)";
+          })()
+        : escapeXml(artboard.background.color || "#FFFFFF");
+
+  const usedMaskIds = new Set(artNodes.map((n) => n.clippedToId).filter(Boolean) as string[]);
+  usedMaskIds.forEach((maskId) => {
+    const maskNode = nodes.find((m) => m.id === maskId && m.artboardId === artboard.id);
+    if (maskNode) {
+      defs.push(buildSvgMaskElement(maskNode, `svg_mask_${escapeXml(maskId)}`));
+    }
+  });
 
   const body = artNodes
     .map((n, idx) => {
       const transform = `translate(${n.x + n.width / 2}, ${n.y + n.height / 2}) rotate(${n.rotation || 0}) scale(${n.flipX ? -1 : 1}, ${n.flipY ? -1 : 1}) translate(${-n.width / 2}, ${-n.height / 2})`;
       let fillVal = escapeXml(n.fill?.color || "#0F172A");
       if (n.fill?.type === "linear") {
-        const gid = `ng_${idx}`;
-        defs.push(
-          `<linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${escapeXml(n.fill.gradientFrom || n.fill.color || "#0F172A")}"/><stop offset="100%" stop-color="${escapeXml(n.fill.gradientTo || "#FF5364")}"/></linearGradient>`
-        );
-        fillVal = `url(#${gid})`;
+        fillVal = makeLinearGrad(`ng_${idx}`, n.fill);
       } else if (n.fill?.type === "radial") {
         const gid = `ng_${idx}`;
         defs.push(
@@ -348,68 +905,134 @@ export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[])
         );
         fillVal = `url(#${gid})`;
       }
-      const strokeAttr = n.strokeWidth && n.strokeColor ? ` stroke="${escapeXml(n.strokeColor)}" stroke-width="${n.strokeWidth}"` : "";
+      const dashAttr =
+        n.strokeStyle === "dashed"
+          ? ` stroke-dasharray="12 8"`
+          : n.strokeStyle === "dotted"
+            ? ` stroke-dasharray="3 7"`
+            : "";
+      const strokeAttr =
+        n.strokeWidth && n.strokeColor
+          ? ` stroke="${escapeXml(n.strokeColor)}" stroke-width="${n.strokeWidth}"${dashAttr}`
+          : "";
       const common = `opacity="${n.opacity ?? 1}" transform="${transform}"`;
 
+      let elSvg = "";
+
       if (n.type === "rect") {
-        return `<rect ${common} width="${n.width}" height="${n.height}" rx="${n.cornerRadius || 0}" fill="${fillVal}"${strokeAttr} />`;
-      }
-      if (n.type === "circle") {
-        return `<ellipse ${common} cx="${n.width / 2}" cy="${n.height / 2}" rx="${n.width / 2}" ry="${n.height / 2}" fill="${fillVal}"${strokeAttr} />`;
-      }
-      if (n.type === "polygon") {
-        const sides = n.polygonSides || 6;
+        elSvg = `<rect ${common} width="${n.width}" height="${n.height}" rx="${n.cornerRadius || 0}" fill="${fillVal}"${strokeAttr} />`;
+      } else if (n.type === "circle") {
+        elSvg = `<ellipse ${common} cx="${n.width / 2}" cy="${n.height / 2}" rx="${n.width / 2}" ry="${n.height / 2}" fill="${fillVal}"${strokeAttr} />`;
+      } else if (n.type === "polygon") {
+        const sides = Math.max(3, n.polygonSides || 6);
         const pts = Array.from({ length: sides })
           .map((_, i) => {
             const a = (i * 2 * Math.PI) / sides - Math.PI / 2;
-            return `${(n.width / 2 + (n.width / 2) * Math.cos(a)).toFixed(1)},${(n.height / 2 + (n.height / 2) * Math.sin(a)).toFixed(1)}`;
+            return `${(n.width / 2 + n.width * 0.48 * Math.cos(a)).toFixed(1)},${(n.height / 2 + n.height * 0.48 * Math.sin(a)).toFixed(1)}`;
           })
           .join(" ");
-        return `<polygon ${common} points="${pts}" fill="${fillVal}"${strokeAttr} />`;
-      }
-      if (n.type === "star") {
-        const outerR = Math.min(n.width, n.height) / 2;
-        const innerR = outerR * 0.44;
+        elSvg = `<polygon ${common} points="${pts}" fill="${fillVal}"${strokeAttr} />`;
+      } else if (n.type === "star") {
         const pts = Array.from({ length: 10 })
           .map((_, i) => {
-            const r = i % 2 === 0 ? outerR : innerR;
+            const ratio = i % 2 === 0 ? 0.48 : 0.21;
             const a = (i * Math.PI) / 5 - Math.PI / 2;
-            return `${(n.width / 2 + r * Math.cos(a)).toFixed(1)},${(n.height / 2 + r * Math.sin(a)).toFixed(1)}`;
+            return `${(n.width / 2 + n.width * ratio * Math.cos(a)).toFixed(1)},${(n.height / 2 + n.height * ratio * Math.sin(a)).toFixed(1)}`;
           })
           .join(" ");
-        return `<polygon ${common} points="${pts}" fill="${fillVal}"${strokeAttr} />`;
-      }
-      if (n.type === "line" || n.type === "arrow") {
-        const sc = escapeXml(n.strokeColor || n.fill?.color || "#0F172A");
-        const sw = Math.max(2, n.strokeWidth || 4);
-        const head = Math.max(14, sw * 3.2);
-        const lineSvg = `<line x1="0" y1="${n.height / 2}" x2="${n.width}" y2="${n.height / 2}" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round" />`;
+        elSvg = `<polygon ${common} points="${pts}" fill="${fillVal}"${strokeAttr} />`;
+      } else if (n.type === "line" || n.type === "arrow") {
+        const sc = escapeXml(n.strokeColor || n.fill?.color || "#FF5364");
+        const sw = Math.max(2, n.strokeWidth || 5);
+        const lineSvg = `<line x1="4" y1="${n.height / 2}" x2="${Math.max(4, n.width - 4)}" y2="${n.height / 2}" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round"${dashAttr} />`;
         const arrowHead =
           n.type === "arrow"
-            ? `<polyline points="${n.width - head},${n.height / 2 - head * 0.55} ${n.width},${n.height / 2} ${n.width - head},${n.height / 2 + head * 0.55}" fill="none" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" />`
+            ? `<polyline points="${n.width - 22},${n.height / 2 - 12} ${n.width - 4},${n.height / 2} ${n.width - 22},${n.height / 2 + 12}" fill="none" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" />`
             : "";
-        return `<g ${common}>${lineSvg}${arrowHead}</g>`;
-      }
-      if (n.type === "path" && n.points && n.points.length >= 2) {
+        elSvg = `<g ${common}>${lineSvg}${arrowHead}</g>`;
+      } else if (n.type === "path" && n.points && n.points.length >= 2) {
         const d =
           n.points
             .map((pt, i) => `${i === 0 ? "M" : "L"} ${(pt.x * n.width).toFixed(1)} ${(pt.y * n.height).toFixed(1)}`)
             .join(" ") + (n.closedPath ? " Z" : "");
-        const sc = escapeXml(n.strokeColor || n.fill?.color || "#0F172A");
+        const sc = escapeXml(n.strokeColor || n.fill?.color || "#FF5364");
         const sw = Math.max(2, n.strokeWidth || 4);
-        return `<path ${common} d="${d}" fill="${n.closedPath ? fillVal : "none"}" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" />`;
-      }
-      if (n.type === "text") {
-        const lines = transformText(n.text || "", n.textTransform).split("\n");
-        const fSize = n.fontSize || 36;
-        const anchor = n.textAlign === "center" ? "middle" : n.textAlign === "right" ? "end" : "start";
-        const tx = n.textAlign === "center" ? n.width / 2 : n.textAlign === "right" ? n.width : 0;
-        const tspans = lines
-          .map((line, i) => `<tspan x="${tx}" dy="${i === 0 ? fSize : fSize * (n.lineHeight || 1.25)}">${escapeXml(line)}</tspan>`)
-          .join("");
-        return `<text ${common} font-family="${escapeXml(n.fontFamily || "DM Sans")}, sans-serif" font-size="${fSize}" font-weight="${n.fontWeight || 600}" fill="${fillVal}" text-anchor="${anchor}">${tspans}</text>`;
-      }
-      if (n.type === "image" && (n.retouchedSrc || n.src)) {
+        elSvg = `<path ${common} d="${d}" fill="${n.closedPath ? fillVal : "none"}" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" />`;
+      } else if (n.type === "text") {
+        const fSize = n.fontSize || 48;
+        const fWeight = n.fontWeight || 700;
+        const fStyle = n.fontStyle || "normal";
+        const fFamily = n.fontFamily || "DM Sans";
+        const lineHeight = n.lineHeight || 1.12;
+        const letterSpacing = n.letterSpacing || 0;
+        const rawText = transformText(n.text || "Teks", n.textTransform);
+
+        if (n.textCurve && Math.abs(n.textCurve) > 2) {
+          const w = Math.max(120, n.width);
+          const h = Math.max(60, n.height);
+          const midY = h / 2;
+          const ctrlY = midY - n.textCurve * 1.3;
+          const pid = `arc_svg_${idx}`;
+          defs.push(`<path id="${pid}" d="M 8 ${midY} Q ${w / 2} ${ctrlY} ${w - 8} ${midY}" fill="none" />`);
+          elSvg = `<text ${common} font-family="${escapeXml(fFamily)}, sans-serif" font-size="${n.fontSize || 36}" font-weight="${fWeight}" font-style="${fStyle}" letter-spacing="${letterSpacing}px" fill="${fillVal}"><textPath href="#${pid}" startOffset="50%" text-anchor="middle">${escapeXml(rawText)}</textPath></text>`;
+        } else {
+          const hasBg = Boolean(n.textBgColor && n.textBgColor !== "transparent");
+          const hasOutline = Boolean(n.textOutlineWidth && n.textOutlineColor);
+          const isGradFill = n.fill?.type === "linear" || n.fill?.type === "radial";
+          const isHollow =
+            !isGradFill &&
+            hasOutline &&
+            (n.fill?.color === "transparent" || n.fill?.color === "rgba(0,0,0,0)");
+          const isOutsideOutline = (n.textOutlinePosition || "outside") === "outside";
+          const padX = hasBg ? 12 : 0;
+          const padY = hasBg ? 4 : 0;
+          const innerMaxW = Math.max(20, n.width - padX * 2);
+
+          let lines: string[] = rawText.split("\n");
+          let wrapped = false;
+          let maxLineWidth = n.width;
+          if (measureCtx) {
+            measureCtx.font = `${fStyle} ${fWeight} ${fSize}px "${fFamily}", "DM Sans", sans-serif`;
+            const res = wrapCanvasTextLines(measureCtx, rawText, innerMaxW, letterSpacing);
+            lines = res.lines;
+            wrapped = res.wrapped;
+            maxLineWidth = res.maxLineWidth;
+          }
+
+          const lineStep = fSize * lineHeight;
+          const anchor = n.textAlign === "center" ? "middle" : n.textAlign === "right" ? "end" : "start";
+          const tx = n.textAlign === "center" ? n.width / 2 : n.textAlign === "right" ? n.width - padX : padX;
+
+          let bgRect = "";
+          if (hasBg && n.textBgColor) {
+            const bgW = wrapped ? n.width : Math.min(n.width, Math.ceil(maxLineWidth + padX * 2));
+            const bgH = Math.ceil(Math.max(1, lines.length) * lineStep + padY * 2);
+            const bgX =
+              n.textAlign === "center" ? (n.width - bgW) / 2 : n.textAlign === "right" ? n.width - bgW : 0;
+            bgRect = `<rect x="${bgX}" y="0" width="${bgW}" height="${bgH}" rx="6" fill="${escapeXml(n.textBgColor)}" />`;
+          }
+
+          const svgStrokeW =
+            hasOutline && n.textOutlineWidth
+              ? isOutsideOutline && !isHollow
+                ? n.textOutlineWidth * 2
+                : n.textOutlineWidth
+              : 0;
+          const outlineAttrs =
+            hasOutline && n.textOutlineColor
+              ? ` stroke="${escapeXml(n.textOutlineColor)}" stroke-width="${svgStrokeW}" stroke-linejoin="round" paint-order="${isOutsideOutline ? "stroke fill" : "fill stroke"}"`
+              : "";
+          const tspans = lines
+            .map((line, i) => {
+              const yCenter = padY + i * (lineStep + (n.paragraphSpacing || 0)) + lineStep / 2;
+              return `<tspan x="${tx}" y="${yCenter.toFixed(1)}">${escapeXml(line)}</tspan>`;
+            })
+            .join("");
+
+          const textEl = `<text font-family="${escapeXml(fFamily)}, sans-serif" font-size="${fSize}" font-weight="${fWeight}" font-style="${fStyle}" letter-spacing="${letterSpacing}px" fill="${isHollow ? "none" : fillVal}" text-anchor="${anchor}" dominant-baseline="central"${outlineAttrs}>${tspans}</text>`;
+          elSvg = `<g ${common}>${bgRect}${textEl}</g>`;
+        }
+      } else if (n.type === "image" && (n.retouchedSrc || n.src)) {
         let clipAttr = "";
         if (n.clipPoints && n.clipPoints.length >= 3) {
           const cpid = `cp_${idx}`;
@@ -418,10 +1041,27 @@ export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[])
             .join(" ");
           defs.push(`<clipPath id="${cpid}"><polygon points="${pts}" /></clipPath>`);
           clipAttr = ` clip-path="url(#${cpid})"`;
+        } else if (n.cornerRadius) {
+          const cpid = `cp_${idx}`;
+          defs.push(
+            `<clipPath id="${cpid}"><rect width="${n.width}" height="${n.height}" rx="${n.cornerRadius}" /></clipPath>`
+          );
+          clipAttr = ` clip-path="url(#${cpid})"`;
         }
-        return `<image ${common}${clipAttr} href="${escapeXml(n.retouchedSrc || n.src || "")}" width="${n.width}" height="${n.height}" preserveAspectRatio="xMidYMid slice" />`;
+        const href = resolveStudioSrc(n.retouchedSrc || n.src || "");
+        elSvg = `<image ${common}${clipAttr} href="${escapeXml(href)}" width="${n.width}" height="${n.height}" preserveAspectRatio="${n.imageFit === "contain" ? "xMidYMid meet" : "xMidYMid slice"}" />`;
+      } else if (n.type === "icon" && n.svgBody) {
+        const safeBody = sanitizeSvgBodyFragment(n.svgBody).replace(/currentColor/gi, fillVal);
+        const viewBox = escapeXml(n.svgViewBox || "0 0 24 24");
+        elSvg = `<g ${common}><svg x="0" y="0" width="${n.width}" height="${n.height}" viewBox="${viewBox}" fill="${fillVal}">${safeBody}</svg></g>`;
+      } else {
+        elSvg = `<rect ${common} width="${n.width}" height="${n.height}" fill="${fillVal}"${strokeAttr} />`;
       }
-      return `<rect ${common} width="${n.width}" height="${n.height}" fill="${fillVal}"${strokeAttr} />`;
+
+      if (n.clippedToId && usedMaskIds.has(n.clippedToId)) {
+        return `<g clip-path="url(#svg_mask_${escapeXml(n.clippedToId)})">${elSvg}</g>`;
+      }
+      return elSvg;
     })
     .join("\n  ");
 

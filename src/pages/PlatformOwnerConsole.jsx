@@ -608,6 +608,8 @@ export default function PlatformOwnerConsole() {
     sales_enabled: true,
     hr_enabled: true,
     marketing_enabled: true,
+    studio_enabled: true,
+    games_enabled: true,
     marketplace_enabled: true,
     asli_assistant_enabled: true,
     sidebar_order: [...DEFAULT_SIDEBAR_ORDER],
@@ -679,6 +681,15 @@ export default function PlatformOwnerConsole() {
   const [loginHeroImageFileId, setLoginHeroImageFileId] = useState(null);
   const [wrappedBannerUrl, setWrappedBannerUrl] = useState("");
   const [wrappedBannerFileId, setWrappedBannerFileId] = useState(null);
+  const DEFAULT_ASLI_STUDIO_EYEBROW = "Mulai Membuat";
+  const DEFAULT_ASLI_STUDIO_TITLE = "Desain, Edit Foto, dalam Satu Editor";
+  const DEFAULT_ASLI_STUDIO_SUBTITLE =
+    "Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace.";
+  const [asliStudioBannerEyebrow, setAsliStudioBannerEyebrow] = useState(DEFAULT_ASLI_STUDIO_EYEBROW);
+  const [asliStudioBannerTitle, setAsliStudioBannerTitle] = useState(DEFAULT_ASLI_STUDIO_TITLE);
+  const [asliStudioBannerSubtitle, setAsliStudioBannerSubtitle] = useState(DEFAULT_ASLI_STUDIO_SUBTITLE);
+  const [asliStudioBannerUrl, setAsliStudioBannerUrl] = useState("");
+  const [asliStudioBannerFileId, setAsliStudioBannerFileId] = useState(null);
   const DEFAULT_GAME_DESCRIPTION =
     "Pilih kuis siap pakai atau buat baru, buka radar lobi QR Code (peserta HP langsung masuk tanpa login & pilih avatar), lalu bagikan gambar podium pemenang ke Beranda.";
   const [gameHubTitle, setGameHubTitle] = useState("Game");
@@ -707,6 +718,7 @@ export default function PlatformOwnerConsole() {
   const globalFaviconInputRef = useRef(null);
   const loginHeroInputRef = useRef(null);
   const wrappedBannerInputRef = useRef(null);
+  const asliStudioBannerInputRef = useRef(null);
   const gameCoverInputRef = useRef(null);
   const gameLogoInputRef = useRef(null);
   const gameMascotInputRef = useRef(null);
@@ -924,6 +936,17 @@ export default function PlatformOwnerConsole() {
             setLoginHeroImageFileId(res.data.login_branding.hero_image_file_id || null);
             setWrappedBannerUrl(res.data.login_branding.wrapped_banner_url || "");
             setWrappedBannerFileId(res.data.login_branding.wrapped_banner_file_id || null);
+            setAsliStudioBannerEyebrow(
+              res.data.login_branding.asli_studio_banner_eyebrow || DEFAULT_ASLI_STUDIO_EYEBROW
+            );
+            setAsliStudioBannerTitle(
+              res.data.login_branding.asli_studio_banner_title || DEFAULT_ASLI_STUDIO_TITLE
+            );
+            setAsliStudioBannerSubtitle(
+              res.data.login_branding.asli_studio_banner_subtitle || DEFAULT_ASLI_STUDIO_SUBTITLE
+            );
+            setAsliStudioBannerUrl(res.data.login_branding.asli_studio_banner_url || "");
+            setAsliStudioBannerFileId(res.data.login_branding.asli_studio_banner_file_id || null);
             setGameHubTitle(res.data.login_branding.game_hub_title || "Game");
             setGameName(res.data.login_branding.game_name || "ASLISPACE LIVE QUIZ");
             setGameBrandPrefix(res.data.login_branding.game_brand_prefix || "ASLISPACE");
@@ -1167,6 +1190,8 @@ export default function PlatformOwnerConsole() {
           sales_enabled: mods.sales_enabled !== false,
           hr_enabled: mods.hr_enabled !== false,
           marketing_enabled: mods.marketing_enabled !== false,
+          studio_enabled: mods.studio_enabled !== false,
+          games_enabled: mods.games_enabled !== false,
           marketplace_enabled: mods.marketplace_enabled !== false,
           asli_assistant_enabled: mods.asli_assistant_enabled !== false,
           sidebar_order: normalizeSidebarOrder(res.data?.sidebar_order),
@@ -1261,6 +1286,8 @@ export default function PlatformOwnerConsole() {
           sales_enabled: Boolean(inspectDraft.sales_enabled),
           hr_enabled: Boolean(inspectDraft.hr_enabled),
           marketing_enabled: Boolean(inspectDraft.marketing_enabled),
+          studio_enabled: Boolean(inspectDraft.studio_enabled),
+          games_enabled: Boolean(inspectDraft.games_enabled),
           marketplace_enabled: Boolean(inspectDraft.marketplace_enabled),
           asli_assistant_enabled: Boolean(inspectDraft.asli_assistant_enabled),
         },
@@ -1446,7 +1473,9 @@ export default function PlatformOwnerConsole() {
     if (e.target) e.target.value = "";
     if (!file) return;
     const maxBytes =
-      slot === "wrapped_banner" || slot === "game_cover" ? 8 * 1024 * 1024 : 5 * 1024 * 1024;
+      slot === "wrapped_banner" || slot === "asli_studio_banner" || slot === "game_cover"
+        ? 8 * 1024 * 1024
+        : 5 * 1024 * 1024;
     if (file.size > maxBytes) {
       toast.error(
         maxBytes === 8 * 1024 * 1024
@@ -1475,6 +1504,10 @@ export default function PlatformOwnerConsole() {
           setWrappedBannerUrl(res.data.url);
           setWrappedBannerFileId(res.data.id || null);
           toast.success("Pattern banner Q-Recap berhasil diunggah. Klik Simpan untuk menerapkan.");
+        } else if (slot === "asli_studio_banner") {
+          setAsliStudioBannerUrl(res.data.url);
+          setAsliStudioBannerFileId(res.data.id || null);
+          toast.success("Gambar banner ASLI Studio berhasil diunggah. Klik Simpan untuk menerapkan.");
         } else if (slot === "game_cover") {
           setGameCoverUrl(res.data.url);
           setGameCoverFileId(res.data.id || null);
@@ -1527,6 +1560,11 @@ export default function PlatformOwnerConsole() {
           hero_image_file_id: loginHeroImageFileId || null,
           wrapped_banner_url: wrappedBannerUrl.trim(),
           wrapped_banner_file_id: wrappedBannerFileId || null,
+          asli_studio_banner_eyebrow: asliStudioBannerEyebrow.trim() || DEFAULT_ASLI_STUDIO_EYEBROW,
+          asli_studio_banner_title: asliStudioBannerTitle.trim() || DEFAULT_ASLI_STUDIO_TITLE,
+          asli_studio_banner_subtitle: asliStudioBannerSubtitle.trim() || DEFAULT_ASLI_STUDIO_SUBTITLE,
+          asli_studio_banner_url: asliStudioBannerUrl.trim(),
+          asli_studio_banner_file_id: asliStudioBannerFileId || null,
           game_hub_title: gameHubTitle.trim() || "Game",
           game_name: gameName.trim() || "ASLISPACE LIVE QUIZ",
           game_brand_prefix: gameBrandPrefix.trim() || "ASLISPACE",
@@ -1564,6 +1602,11 @@ export default function PlatformOwnerConsole() {
         setLoginHeroImageFileId(b.hero_image_file_id || null);
         setWrappedBannerUrl(b.wrapped_banner_url || "");
         setWrappedBannerFileId(b.wrapped_banner_file_id || null);
+        setAsliStudioBannerEyebrow(b.asli_studio_banner_eyebrow || DEFAULT_ASLI_STUDIO_EYEBROW);
+        setAsliStudioBannerTitle(b.asli_studio_banner_title || DEFAULT_ASLI_STUDIO_TITLE);
+        setAsliStudioBannerSubtitle(b.asli_studio_banner_subtitle || DEFAULT_ASLI_STUDIO_SUBTITLE);
+        setAsliStudioBannerUrl(b.asli_studio_banner_url || "");
+        setAsliStudioBannerFileId(b.asli_studio_banner_file_id || null);
         setGameHubTitle(b.game_hub_title || "Game");
         setGameName(b.game_name || "ASLISPACE LIVE QUIZ");
         setGameBrandPrefix(b.game_brand_prefix || "ASLISPACE");
@@ -3149,6 +3192,119 @@ export default function PlatformOwnerConsole() {
                               </div>
                             </div>
 
+                            {/* 5b. Banner Hero ASLI Studio (Khusus Superpower Admin) */}
+                            {isSuperpowerAdmin && (
+                              <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                  <div>
+                                    <p className="text-xs font-extrabold text-ink">
+                                      5b. Banner Hero aslistudio (Global Semua Workspace)
+                                    </p>
+                                    <p className="text-[11px] text-sub">
+                                      Hanya dapat diubah oleh Superpower Admin. Mengatur teks dan gambar latar banner utama di beranda aslistudio seluruh workspace.
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      ref={asliStudioBannerInputRef}
+                                      type="file"
+                                      accept="image/gif,image/png,image/jpeg,image/webp,image/avif"
+                                      onChange={(e) => handleUploadPlatformBrandingAsset("asli_studio_banner", e)}
+                                      className="hidden"
+                                      data-testid="owner-asli-studio-banner-file-input"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={brandingUploadingSlot === "asli_studio_banner"}
+                                      onClick={() => asliStudioBannerInputRef.current?.click()}
+                                      data-testid="owner-asli-studio-banner-upload-btn"
+                                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3.5 text-[11px] font-bold text-white hover:bg-brand-hover cursor-pointer whitespace-nowrap"
+                                    >
+                                      <Upload size={12} />
+                                      {brandingUploadingSlot === "asli_studio_banner" ? "Mengunggah..." : "Unggah Banner"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setAsliStudioBannerUrl("");
+                                        setAsliStudioBannerFileId(null);
+                                        setAsliStudioBannerEyebrow(DEFAULT_ASLI_STUDIO_EYEBROW);
+                                        setAsliStudioBannerTitle(DEFAULT_ASLI_STUDIO_TITLE);
+                                        setAsliStudioBannerSubtitle(DEFAULT_ASLI_STUDIO_SUBTITLE);
+                                      }}
+                                      data-testid="owner-asli-studio-banner-reset-btn"
+                                      className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer whitespace-nowrap"
+                                    >
+                                      <RotateCcw size={12} /> Reset Default
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  <label className="block text-[11px] font-semibold text-sub">
+                                    Label Atas (Eyebrow)
+                                    <input
+                                      type="text"
+                                      maxLength={60}
+                                      value={asliStudioBannerEyebrow}
+                                      onChange={(e) => setAsliStudioBannerEyebrow(e.target.value)}
+                                      placeholder="Mulai Membuat"
+                                      data-testid="owner-asli-studio-eyebrow-input"
+                                      className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                    />
+                                  </label>
+                                  <label className="block text-[11px] font-semibold text-sub">
+                                    Judul Utama Banner
+                                    <input
+                                      type="text"
+                                      maxLength={140}
+                                      value={asliStudioBannerTitle}
+                                      onChange={(e) => setAsliStudioBannerTitle(e.target.value)}
+                                      placeholder="Desain, Edit Foto, dalam Satu Editor"
+                                      data-testid="owner-asli-studio-title-input"
+                                      className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                    />
+                                  </label>
+                                </div>
+                                <label className="block text-[11px] font-semibold text-sub">
+                                  Deskripsi Banner
+                                  <textarea
+                                    rows={2}
+                                    maxLength={280}
+                                    value={asliStudioBannerSubtitle}
+                                    onChange={(e) => setAsliStudioBannerSubtitle(e.target.value)}
+                                    placeholder={DEFAULT_ASLI_STUDIO_SUBTITLE}
+                                    data-testid="owner-asli-studio-subtitle-input"
+                                    className="mt-1 w-full resize-none rounded-2xl border border-border bg-surface px-3.5 py-2 text-xs font-medium text-ink focus:border-brand"
+                                  />
+                                </label>
+                                <div className="flex items-center gap-3">
+                                  <div
+                                    className="h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-border bg-surface shadow-2xs"
+                                    style={
+                                      asliStudioBannerUrl
+                                        ? {
+                                            backgroundImage: `linear-gradient(95deg, rgba(16,21,34,0.65), rgba(16,21,34,0.2)), url(${asliStudioBannerUrl})`,
+                                            backgroundSize: "cover",
+                                            backgroundPosition: "center",
+                                          }
+                                        : {
+                                            backgroundImage:
+                                              "radial-gradient(circle at 90% 20%, rgba(255,83,100,0.22), transparent 55%), radial-gradient(circle at 72% 92%, rgba(108,140,255,0.18), transparent 55%)",
+                                          }
+                                    }
+                                  />
+                                  <input
+                                    type="text"
+                                    value={asliStudioBannerUrl}
+                                    onChange={(e) => setAsliStudioBannerUrl(e.target.value)}
+                                    placeholder="Kosong = Gradien Default (atau tempel URL gambar banner)"
+                                    data-testid="owner-asli-studio-banner-input"
+                                    className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                  />
+                                </div>
+                              </div>
+                            )}
+
                             {/* 6. Nama & Aset Modul Game / Live Quiz */}
                             <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-4">
                               <div>
@@ -3234,16 +3390,16 @@ export default function PlatformOwnerConsole() {
                                   </label>
                                   <label className="block text-[11px] font-semibold text-sub">
                                     Format Link Singkat
-                                    <select
+                                    <AppSelect
                                       value={gameJoinPath}
-                                      onChange={(e) => setGameJoinPath(e.target.value)}
+                                      onValueChange={(val) => setGameJoinPath(val)}
                                       data-testid="owner-game-join-path-select"
-                                      className="mt-1 h-9 w-full rounded-full border border-border bg-surface2/50 px-3.5 text-xs font-medium text-ink focus:border-brand outline-none"
+                                      className="mt-1 h-9 w-full text-xs font-medium"
                                     >
                                       <option value="/play">/play/PIN (Singkat)</option>
                                       <option value="/j">/j/PIN (Ultra Singkat)</option>
                                       <option value="/quiz/join">/quiz/join/PIN (Bawaan)</option>
-                                    </select>
+                                    </AppSelect>
                                   </label>
                                 </div>
                                 <p className="text-[11px] text-sub">
@@ -3682,6 +3838,54 @@ export default function PlatformOwnerConsole() {
                                     </p>
                                   </div>
                                 </div>
+                              </div>
+                            </div>
+                            {/* Live Preview: ASLI Studio Hero Banner */}
+                            <div className="space-y-2 pt-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-extrabold uppercase tracking-wider text-sub">
+                                  Live Preview Banner aslistudio
+                                </span>
+                                <span className="font-semibold text-brand">
+                                  {asliStudioBannerUrl ? "Custom Image" : "Gradien Default"}
+                                </span>
+                              </div>
+                              <div
+                                className="relative overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-sm"
+                                style={
+                                  asliStudioBannerUrl
+                                    ? {
+                                        backgroundImage: `linear-gradient(95deg, rgba(16,21,34,0.88) 0%, rgba(16,21,34,0.68) 58%, rgba(16,21,34,0.3) 100%), url(${asliStudioBannerUrl})`,
+                                        backgroundSize: "cover",
+                                        backgroundPosition: "center",
+                                      }
+                                    : {
+                                        backgroundImage:
+                                          "radial-gradient(circle at 90% 20%, rgba(255,83,100,0.14), transparent 45%), radial-gradient(circle at 72% 92%, rgba(108,140,255,0.12), transparent 44%)",
+                                      }
+                                }
+                              >
+                                <p
+                                  className={`text-[10px] font-bold ${
+                                    asliStudioBannerUrl ? "text-[#FF8A96]" : "text-brand"
+                                  }`}
+                                >
+                                  {asliStudioBannerEyebrow || DEFAULT_ASLI_STUDIO_EYEBROW}
+                                </p>
+                                <p
+                                  className={`mt-1 text-sm font-extrabold leading-tight ${
+                                    asliStudioBannerUrl ? "text-white" : "text-ink"
+                                  }`}
+                                >
+                                  {asliStudioBannerTitle || DEFAULT_ASLI_STUDIO_TITLE}
+                                </p>
+                                <p
+                                  className={`mt-1 line-clamp-2 text-[10.5px] leading-relaxed ${
+                                    asliStudioBannerUrl ? "text-white/80" : "text-sub"
+                                  }`}
+                                >
+                                  {asliStudioBannerSubtitle || DEFAULT_ASLI_STUDIO_SUBTITLE}
+                                </p>
                               </div>
                             </div>
                           </div>
@@ -6095,10 +6299,12 @@ export default function PlatformOwnerConsole() {
 
                     <div className="grid gap-2.5 sm:grid-cols-2 pt-1">
                       {[
-                        { key: "sales_enabled", label: "Modul Sales Pipeline" },
-                        { key: "hr_enabled", label: "Modul HR & Karyawan" },
-                        { key: "marketing_enabled", label: "Modul Marketing Hub" },
-                        { key: "marketplace_enabled", label: "Modul Marketplace Internal" },
+                        { key: "sales_enabled", label: "Sales Pipeline & Library" },
+                        { key: "hr_enabled", label: "HR & Karyawan" },
+                        { key: "marketing_enabled", label: "Marketing Hub" },
+                        { key: "studio_enabled", label: "Mini Studio" },
+                        { key: "games_enabled", label: "Game" },
+                        { key: "marketplace_enabled", label: "Marketplace Internal" },
                         { key: "asli_assistant_enabled", label: "Asli Assistant Bot" },
                       ].map((mod) => (
                         <label

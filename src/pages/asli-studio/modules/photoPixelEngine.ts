@@ -581,24 +581,28 @@ export function renderAdjustedPhotoCanvas(
     }
 
     if (vigAmt !== 0 || grainAmt > 0) {
-      const pIdx = i >> 2;
       if (vigAmt !== 0) {
         const d = Math.hypot(curX - cx, curY - cy) / maxDist;
         const vf = 1 - d * d * vigAmt * 0.9;
         r *= vf;
         g *= vf;
         bl *= vf;
-        curX++;
-        if (curX >= w) {
-          curX = 0;
-          curY++;
-        }
       }
       if (grainAmt > 0) {
-        const n = ((Math.sin(pIdx * 12.9898) * 43758.5453) % 1 - 0.5) * grainAmt * 1.1;
+        // True 2D spatial film grain hash (no periodic 1D banding), naturally weighted for midtones
+        const h1 = Math.sin(curX * 12.9898 + curY * 78.233) * 43758.5453;
+        const rnd = h1 - Math.floor(h1) - 0.5;
+        const lumN = (0.299 * r + 0.587 * g + 0.114 * bl) / 255;
+        const midWeight = 0.65 + 0.35 * (1 - Math.abs(lumN - 0.5) * 2);
+        const n = rnd * grainAmt * 1.55 * midWeight;
         r += n;
         g += n;
         bl += n;
+      }
+      curX++;
+      if (curX >= w) {
+        curX = 0;
+        curY++;
       }
     }
 

@@ -5,7 +5,7 @@ WORKDIR /app
 
 # Copy dependency manifests first for layer caching
 COPY package.json package-lock.json* bun.lock* ./
-RUN npm ci
+RUN if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
 
 # Copy application source
 COPY . .
@@ -41,7 +41,7 @@ COPY --from=builder /app/server.ts ./server.ts
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
 COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
-COPY --from=builder /app/ecosystem.config.js ./ecosystem.config.js
+COPY --from=builder /app/ecosystem.config.cjs ./ecosystem.config.cjs
 
 # Prepare persistent writable directories for non-root user
 RUN mkdir -p /app/uploads /app/backups \

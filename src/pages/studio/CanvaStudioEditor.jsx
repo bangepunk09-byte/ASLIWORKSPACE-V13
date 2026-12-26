@@ -247,7 +247,18 @@ export default function CanvaStudioEditor({
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [tplCatFilter, setTplCatFilter] = useState("all");
 
+  const CANVA_DRAFT_KEY = "ministudio_canva_draft_v1";
+
   const initialTpl = useMemo(() => {
+    try {
+      const savedRaw = localStorage.getItem(CANVA_DRAFT_KEY);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (parsed?.draft && (!initialTemplateId || parsed.draft.id === initialTemplateId)) {
+          return cloneTemplate(parsed.draft);
+        }
+      }
+    } catch {}
     if (initialTemplateId) {
       const found = templates.find((t) => t.id === initialTemplateId);
       if (found) return cloneTemplate(found);
@@ -256,7 +267,16 @@ export default function CanvaStudioEditor({
   }, [templates, initialTemplateId]);
 
   const [draft, setDraft] = useState(initialTpl);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(() => {
+    try {
+      const savedRaw = localStorage.getItem(CANVA_DRAFT_KEY);
+      if (!savedRaw) return false;
+      const parsed = JSON.parse(savedRaw);
+      return Boolean(parsed?.dirty && parsed?.draft && (!initialTemplateId || parsed.draft.id === initialTemplateId));
+    } catch {
+      return false;
+    }
+  });
   const [selectedLayerId, setSelectedLayerId] = useState(null);
   const [selectedSlotIdx, setSelectedSlotIdx] = useState(null); // null | "single" | 0..3
   const [inlineEditId, setInlineEditId] = useState(null);
@@ -339,6 +359,9 @@ export default function CanvaStudioEditor({
     (updater, { recordHistory = true } = {}) => {
       setDraft((prev) => {
         const next = typeof updater === "function" ? updater(prev) : updater;
+        try {
+          localStorage.setItem(CANVA_DRAFT_KEY, JSON.stringify({ draft: next, dirty: true, savedAt: Date.now() }));
+        } catch {}
         if (recordHistory) {
           setHistory((h) => {
             const sliced = h.slice(0, historyIdx + 1);
@@ -1062,6 +1085,9 @@ export default function CanvaStudioEditor({
       }
       setDraft(cloneTemplate(saved));
       setDirty(false);
+      try {
+        localStorage.removeItem(CANVA_DRAFT_KEY);
+      } catch {}
       toast.success(`Template "${saved.name}" tersimpan.`);
       onOverviewChanged?.();
     } catch (err) {
@@ -2622,7 +2648,7 @@ export default function CanvaStudioEditor({
                               : p.collage_config,
                         }))
                       }
-                      className="h-8 w-8 rounded-lg border border-border cursor-pointer"
+                      className="h-8 w-8 rounded-full border border-border cursor-pointer"
                       title="Warna kustom"
                     />
                   </div>

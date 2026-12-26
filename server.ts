@@ -17211,6 +17211,19 @@ async function startServer() {
         return true;
       }
     }
+    for (const a of db.asli_studio_assets || []) {
+      if (a && extractLocalFileId(a.url) === fileId) return true;
+    }
+    const studioCfg = db.asli_studio_config || {};
+    if (
+      extractLocalFileId(studioCfg.hero_banner_url) === fileId ||
+      extractLocalFileId(studioCfg.studio_logo_url) === fileId
+    ) {
+      return true;
+    }
+    for (const lg of db.asli_studio_brand_kit?.logos || []) {
+      if (lg && extractLocalFileId(lg.url) === fileId) return true;
+    }
     return false;
   }
 
@@ -23510,6 +23523,7 @@ async function startServer() {
       req.body?.sales_enabled !== undefined ||
       req.body?.marketing_enabled !== undefined ||
       req.body?.studio_enabled !== undefined ||
+      req.body?.games_enabled !== undefined ||
       req.body?.notification_sound_config !== undefined ||
       req.body?.sidebar_order !== undefined;
     if (touchesSuperAdminOnly && reqUser.role !== "super_admin") {
@@ -23571,6 +23585,7 @@ async function startServer() {
     const oldSalesEnabled = db.workspace?.sales_enabled !== false;
     const oldMarketingEnabled = db.workspace?.marketing_enabled !== false;
     const oldStudioEnabled = db.workspace?.studio_enabled !== false;
+    const oldGamesEnabled = db.workspace?.games_enabled !== false;
     const oldDivisions = Array.isArray(db.workspace.divisions) ? [...db.workspace.divisions] : [];
     const nextPayload = { ...req.body };
     delete nextPayload.platform_handle;
@@ -23616,6 +23631,9 @@ async function startServer() {
     }
     if (nextPayload.studio_enabled !== undefined) {
       nextPayload.studio_enabled = Boolean(nextPayload.studio_enabled);
+    }
+    if (nextPayload.games_enabled !== undefined) {
+      nextPayload.games_enabled = Boolean(nextPayload.games_enabled);
     }
     if (nextPayload.onboarding_setup_completed !== undefined) {
       nextPayload.onboarding_setup_completed = Boolean(nextPayload.onboarding_setup_completed);
@@ -23721,6 +23739,18 @@ async function startServer() {
         action: nextPayload.studio_enabled
           ? "mengaktifkan modul Mini Studio"
           : "menonaktifkan modul Mini Studio",
+        created_at: new Date().toISOString(),
+      });
+    }
+    if (nextPayload.games_enabled !== undefined && nextPayload.games_enabled !== oldGamesEnabled && reqUser) {
+      db.audit_logs = db.audit_logs || [];
+      db.audit_logs.unshift({
+        id: `log_games_mod_${Date.now()}`,
+        actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Super Admin",
+        action: nextPayload.games_enabled
+          ? "mengaktifkan modul Game"
+          : "menonaktifkan modul Game",
         created_at: new Date().toISOString(),
       });
     }
@@ -24333,7 +24363,18 @@ async function startServer() {
   registerSalesDailyTaskRoutes(app, salesPipelineDepsRef);
   registerMarketingHubRoutes(app, salesPipelineDepsRef);
   registerMiniStudioRoutes(app, salesPipelineDepsRef);
-  registerAsliStudioRoutes(app, salesPipelineDepsRef);
+  registerAsliStudioRoutes(app, {
+    ...salesPipelineDepsRef,
+    getPlatformStudioBanner: () => {
+      const lb = saas.getPublicLoginBranding();
+      return {
+        hero_eyebrow: lb.asli_studio_banner_eyebrow,
+        hero_title: lb.asli_studio_banner_title,
+        hero_subtitle: lb.asli_studio_banner_subtitle,
+        hero_banner_url: lb.asli_studio_banner_url || "",
+      };
+    },
+  });
   registerQuarterlyWrappedRoutes(app, {
     db,
     getReqUser,
@@ -28087,6 +28128,10 @@ async function startServer() {
         roomDb.workspace.studio_enabled = modules.studio_enabled;
         changes.push(`studio=${modules.studio_enabled}`);
       }
+      if (typeof modules.games_enabled === "boolean") {
+        roomDb.workspace.games_enabled = modules.games_enabled;
+        changes.push(`games=${modules.games_enabled}`);
+      }
       if (typeof modules.hr_enabled === "boolean") {
         roomDb.workspace.hr_enabled = modules.hr_enabled;
         changes.push(`hr=${modules.hr_enabled}`);
@@ -28846,6 +28891,8 @@ async function startServer() {
         ? "loginhero"
         : rawSlot === "wrapped_banner" || rawSlot === "wrappedbanner"
         ? "wrappedbanner"
+        : rawSlot === "asli_studio_banner" || rawSlot === "aslistudiobanner"
+        ? "aslistudiobanner"
         : rawSlot === "game_cover" || rawSlot === "gamecover"
         ? "gamecover"
         : rawSlot === "game_logo" || rawSlot === "gamelogo"
@@ -28861,11 +28908,13 @@ async function startServer() {
       return res.status(400).json({ detail: "Format tidak didukung. Gunakan PNG, JPG, WebP, AVIF, GIF, atau ICO (tanpa SVG)." });
     }
     const maxBytes =
-      slot === "wrappedbanner" || slot === "gamecover" ? 8 * 1024 * 1024 : 5 * 1024 * 1024;
+      slot === "wrappedbanner" || slot === "aslistudiobanner" || slot === "gamecover"
+        ? 8 * 1024 * 1024
+        : 5 * 1024 * 1024;
     if (req.file.size > maxBytes) {
       return res.status(400).json({
         detail:
-          slot === "wrappedbanner" || slot === "gamecover"
+          slot === "wrappedbanner" || slot === "aslistudiobanner" || slot === "gamecover"
             ? "Ukuran file banner/cover maksimal 8 MB."
             : "Ukuran file branding maksimal 5 MB.",
       });
@@ -28903,6 +28952,7 @@ async function startServer() {
       favicon: "UPLOAD_PLATFORM_FAVICON",
       loginhero: "UPLOAD_LOGIN_HERO_IMAGE",
       wrappedbanner: "UPLOAD_WRAPPED_BANNER_PATTERN",
+      aslistudiobanner: "UPLOAD_ASLI_STUDIO_BANNER",
       gamecover: "UPLOAD_GAME_COVER_IMAGE",
       gamelogo: "UPLOAD_GAME_LOGO_IMAGE",
       gamemascot: "UPLOAD_GAME_MASCOT_IMAGE",
@@ -28913,6 +28963,7 @@ async function startServer() {
       favicon: "icon browser platform (favicon)",
       loginhero: "gambar latar utama halaman login",
       wrappedbanner: "pattern banner Quarterly Wrapped",
+      aslistudiobanner: "gambar banner hero ASLI Studio",
       gamecover: "cover / banner modul Game",
       gamelogo: "logo / ikon modul Game",
       gamemascot: "maskot radar ruang tunggu kuis",
@@ -29021,6 +29072,25 @@ async function startServer() {
 
     const gCover = validateOptionalUrl("game_cover_url", saas.loginBranding.game_cover_url);
     if (!gCover.ok) return res.status(400).json({ detail: "URL cover Game tidak valid." });
+    const gStudioBanner = validateOptionalUrl(
+      "asli_studio_banner_url",
+      saas.loginBranding.asli_studio_banner_url
+    );
+    if (!gStudioBanner.ok) {
+      return res.status(400).json({ detail: "URL banner ASLI Studio tidak valid." });
+    }
+    const asliStudioBannerEyebrow =
+      req.body?.asli_studio_banner_eyebrow !== undefined
+        ? String(req.body.asli_studio_banner_eyebrow || "").trim().slice(0, 60)
+        : saas.loginBranding.asli_studio_banner_eyebrow;
+    const asliStudioBannerTitle =
+      req.body?.asli_studio_banner_title !== undefined
+        ? String(req.body.asli_studio_banner_title || "").trim().slice(0, 140)
+        : saas.loginBranding.asli_studio_banner_title;
+    const asliStudioBannerSubtitle =
+      req.body?.asli_studio_banner_subtitle !== undefined
+        ? String(req.body.asli_studio_banner_subtitle || "").trim().slice(0, 280)
+        : saas.loginBranding.asli_studio_banner_subtitle;
     const gLogo = validateOptionalUrl("game_logo_url", saas.loginBranding.game_logo_url);
     if (!gLogo.ok) return res.status(400).json({ detail: "URL logo Game tidak valid." });
     const gMascot = validateOptionalUrl("game_mascot_url", saas.loginBranding.game_mascot_url);
@@ -29069,6 +29139,10 @@ async function startServer() {
       favicon_url: safeFaviconUrl,
       hero_image_url: safeHeroImageUrl,
       wrapped_banner_url: safeWrappedBannerUrl || "",
+      asli_studio_banner_eyebrow: asliStudioBannerEyebrow,
+      asli_studio_banner_title: asliStudioBannerTitle,
+      asli_studio_banner_subtitle: asliStudioBannerSubtitle,
+      asli_studio_banner_url: gStudioBanner.value,
       game_hub_title: gameHubTitle,
       game_name: gameName,
       game_brand_prefix: gameBrandPrefix,

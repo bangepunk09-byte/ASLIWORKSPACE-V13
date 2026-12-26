@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
   Bot,
   Check,
+  FolderArchive,
+  Gamepad2,
+  Megaphone,
   Monitor,
   Moon,
   Palette,
@@ -20,10 +24,13 @@ import { api, errMsg, fileUrl } from "../lib/api";
 import {
   BG_PRESETS,
   DEFAULT_BG,
+  applyTheme,
   bgLayer,
+  buildTheme,
   getReadableTextColor,
   isHex,
   resolveMode,
+  runThemeTransition,
 } from "../lib/theme";
 import { Logo } from "../components/common";
 import { Switch } from "../components/ui/switch";
@@ -76,7 +83,7 @@ function darkenHex(hex, ratio = 0.14) {
 export default function RoomSetupWizard() {
   const { slug } = useParams();
   const navigate = useNavigate();
-  const { me, ws, prefs, setSession, setThemeDraft, savePrefs, currentRoomSlug, t: tr } = useApp();
+  const { me, ws, prefs, setSession, setThemeDraft, savePrefs, currentRoomSlug, platformNotices, t: tr } = useApp();
   const seasonalTheme = useSeasonalTheme(me?.join_date);
   const cleanSlug = slug || currentRoomSlug || "asli-workspace";
   const dashboardUrl = `/w/${cleanSlug}`;
@@ -150,9 +157,12 @@ export default function RoomSetupWizard() {
     return found ? found.key : "p1";
   });
 
-  // Step 2 (Creator only): Modules & Assistant state
-  const [hrEnabled, setHrEnabled] = useState(() => ws?.hr_enabled !== false);
+  // Step 2 (Creator only): Special Features & Assistant state
   const [salesEnabled, setSalesEnabled] = useState(() => ws?.sales_enabled !== false);
+  const [hrEnabled, setHrEnabled] = useState(() => ws?.hr_enabled !== false);
+  const [marketingEnabled, setMarketingEnabled] = useState(() => ws?.marketing_enabled !== false);
+  const [studioEnabled, setStudioEnabled] = useState(() => ws?.studio_enabled !== false);
+  const [gamesEnabled, setGamesEnabled] = useState(() => ws?.games_enabled !== false);
   const [marketplaceEnabled, setMarketplaceEnabled] = useState(() => ws?.marketplace_enabled !== false);
   const [assistantName, setAssistantName] = useState(() => String(ws?.assistant_name || "Asli"));
 
@@ -246,6 +256,42 @@ export default function RoomSetupWizard() {
     return <Navigate to={dashboardUrl} replace />;
   }
 
+  const handleSelectThemeMode = (nextMode, event) => {
+    if (nextMode === themeMode) return;
+    const prevResolved = resolveMode(themeMode);
+    const nextResolved = resolveMode(nextMode);
+    const applyNextMode = () => {
+      flushSync(() => {
+        setThemeMode(nextMode);
+        setSession((s) =>
+          s
+            ? {
+                ...s,
+                prefs: {
+                  ...(s.prefs || {}),
+                  theme_mode: nextMode,
+                },
+              }
+            : s
+        );
+      });
+      applyTheme(buildTheme(ws?.theme, { ...(prefs || {}), theme_mode: nextMode }, buildThemePayload));
+    };
+
+    if (prevResolved !== nextResolved) {
+      const lb = platformNotices?.login_branding;
+      runThemeTransition(applyNextMode, {
+        mode: lb?.theme_transition_mode || "circular",
+        duration: lb?.theme_transition_duration || "medium",
+        durationMs: lb?.theme_transition_duration_ms,
+        x: event?.clientX,
+        y: event?.clientY,
+      });
+    } else {
+      applyNextMode();
+    }
+  };
+
   const handleSelectAccentPreset = (preset) => {
     setAccentHex(preset.accent);
     setAccentHoverHex(preset.hover);
@@ -285,6 +331,9 @@ export default function RoomSetupWizard() {
               },
               hr_enabled: hrEnabled,
               sales_enabled: salesEnabled,
+              marketing_enabled: marketingEnabled,
+              studio_enabled: studioEnabled,
+              games_enabled: gamesEnabled,
               marketplace_enabled: marketplaceEnabled,
               assistant_name: cleanAssistantName,
               onboarding_setup_completed: true,
@@ -416,11 +465,11 @@ export default function RoomSetupWizard() {
       data-testid="room-setup-wizard"
     >
       {/* Live background preview */}
-      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 transition-all duration-300" style={bgPreviewLayer.base} />
-      <div aria-hidden className="pointer-events-none fixed inset-0 z-0" style={bgPreviewLayer.overlay} />
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 transition-all duration-500 ease-out" style={bgPreviewLayer.base} />
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-500 ease-out" style={bgPreviewLayer.overlay} />
       <div
         aria-hidden
-        className="pointer-events-none fixed inset-0 z-0 bg-background/45 dark:bg-background/60 backdrop-blur-[2px]"
+        className="pointer-events-none fixed inset-0 z-0 bg-background/45 dark:bg-background/60 backdrop-blur-[2px] transition-colors duration-300"
       />
 
       {/* Compact Top Navigation Bar */}
@@ -488,7 +537,7 @@ export default function RoomSetupWizard() {
 
       {/* Center OOBE Setup Card */}
       <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 items-center px-4 py-4 sm:px-8 sm:py-6">
-        <div className="animate-oobe-card w-full overflow-hidden rounded-3xl border border-border bg-surface/95 shadow-2xl p-5 sm:p-8 lg:p-9 backdrop-blur-md">
+        <div className="animate-oobe-card w-full overflow-hidden rounded-3xl border border-border bg-surface/95 shadow-2xl p-5 sm:p-8 lg:p-9 backdrop-blur-md transition-[colors,border-color,box-shadow] duration-300">
           {step === 1 && (
             <div
               key="step-1"
@@ -542,8 +591,8 @@ export default function RoomSetupWizard() {
                           <button
                             key={m.id}
                             type="button"
-                            onClick={() => setThemeMode(m.id)}
-                            className={`flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition-colors cursor-pointer ${
+                            onClick={(e) => handleSelectThemeMode(m.id, e)}
+                            className={`flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition-all duration-200 cursor-pointer active:scale-[0.98] ${
                               active
                                 ? "border-[var(--c-accent)] bg-surface2 text-ink shadow-xs"
                                 : "border-border bg-surface text-sub hover:bg-surface2/60 hover:text-ink"
@@ -797,78 +846,138 @@ export default function RoomSetupWizard() {
                     <span>{tr("onb_setup_step2_badge", "Langkah 2 dari 2")}</span>
                   </div>
                   <h1 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
-                    {tr("onb_setup_step2_title", "Aktifkan Modul & Asisten AI")}
+                    {tr("onb_setup_step2_title", "Pilih Fitur Khusus & Asisten AI")}
                   </h1>
                   <p className="mt-1 text-xs sm:text-sm text-sub">
-                    {tr("onb_setup_step2_desc", "Tentukan modul fitur yang ingin langsung tersedia dan sesuaikan nama Asisten AI untuk tim Anda.")}
+                    {tr("onb_setup_step2_desc", "Aktifkan fitur khusus yang dibutuhkan tim Anda. Semua fitur tetap dapat diubah nanti.")}
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Module Toggles */}
-                <div className="lg:col-span-7 space-y-3">
-                  <label className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-surface p-4 hover:bg-surface2/40 transition-colors cursor-pointer">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
-                        <Users size={18} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-extrabold text-ink">{tr("onb_setup_mod_hr_title", "Modul HR Hub")}</p>
-                        <p className="text-xs text-sub mt-0.5 leading-relaxed">
-                          {tr("onb_setup_mod_hr_desc", "Kelola data karyawan, rekrutmen kandidat, offering letter, cuti tahunan & pengingat kontrak.")}
-                        </p>
-                      </div>
-                    </div>
-                    <Switch
-                      checked={hrEnabled}
-                      onCheckedChange={setHrEnabled}
-                      data-testid="setup-toggle-hr"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-surface p-4 hover:bg-surface2/40 transition-colors cursor-pointer">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
-                        <TrendingUp size={18} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-extrabold text-ink">{tr("onb_setup_mod_sales_title", "Modul Sales Pipeline")}</p>
-                        <p className="text-xs text-sub mt-0.5 leading-relaxed">
-                          {tr("onb_setup_mod_sales_desc", "Tracker deal B2B, review NDA/PKS Legal & Finance, follow-up penjualan, serta tab Sales di Dashboard.")}
-                        </p>
-                      </div>
-                    </div>
-                    <Switch
-                      checked={salesEnabled}
-                      onCheckedChange={setSalesEnabled}
-                      data-testid="setup-toggle-sales"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-surface p-4 hover:bg-surface2/40 transition-colors cursor-pointer">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
-                        <ShoppingBag size={18} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-extrabold text-ink">{tr("onb_setup_mod_mkt_title", "Modul Marketplace Internal")}</p>
-                        <p className="text-xs text-sub mt-0.5 leading-relaxed">
-                          {tr("onb_setup_mod_mkt_desc", "Katalog produk & transaksi internal khusus antar anggota di dalam workspace perusahaan.")}
-                        </p>
-                      </div>
-                    </div>
-                    <Switch
-                      checked={marketplaceEnabled}
-                      onCheckedChange={setMarketplaceEnabled}
-                      data-testid="setup-toggle-marketplace"
-                    />
-                  </label>
+                {/* Special Features Toggle Grid */}
+                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    {
+                      id: "sales",
+                      title: tr("onb_setup_mod_sales_title", "Sales Pipeline & Library"),
+                      desc: tr(
+                        "onb_setup_mod_sales_desc",
+                        "Tracker deal B2B, review Legal & Finance, serta Library dokumen (sepaket otomatis dengan Sales Pipeline)."
+                      ),
+                      badge: tr("onb_setup_mod_library_badge", "Termasuk Library"),
+                      badgeIcon: FolderArchive,
+                      icon: TrendingUp,
+                      checked: salesEnabled,
+                      onChange: setSalesEnabled,
+                      testId: "setup-toggle-sales",
+                    },
+                    {
+                      id: "hr",
+                      title: tr("onb_setup_mod_hr_title", "HR & Karyawan"),
+                      desc: tr(
+                        "onb_setup_mod_hr_desc",
+                        "Data karyawan, rekrutmen, offering letter, cuti tahunan & pengingat kontrak."
+                      ),
+                      icon: Users,
+                      checked: hrEnabled,
+                      onChange: setHrEnabled,
+                      testId: "setup-toggle-hr",
+                    },
+                    {
+                      id: "marketing",
+                      title: tr("onb_setup_mod_marketing_title", "Marketing Hub"),
+                      desc: tr(
+                        "onb_setup_mod_marketing_desc",
+                        "Perencanaan konten, kalender kampanye, analitik sosial & kolaborasi tim kreatif."
+                      ),
+                      icon: Megaphone,
+                      checked: marketingEnabled,
+                      onChange: setMarketingEnabled,
+                      testId: "setup-toggle-marketing",
+                    },
+                    {
+                      id: "studio",
+                      title: tr("onb_setup_mod_studio_title", "Mini Studio"),
+                      desc: tr(
+                        "onb_setup_mod_studio_desc",
+                        "Kartu ucapan otomatis & aslistudio untuk desain layout, foto dan email HTML."
+                      ),
+                      icon: Palette,
+                      checked: studioEnabled,
+                      onChange: setStudioEnabled,
+                      testId: "setup-toggle-studio",
+                    },
+                    {
+                      id: "games",
+                      title: tr("onb_setup_mod_games_title", "Game"),
+                      desc: tr(
+                        "onb_setup_mod_games_desc",
+                        "Live Quiz interaktif, ruang tunggu QR & leaderboard seru untuk engagement tim."
+                      ),
+                      icon: Gamepad2,
+                      checked: gamesEnabled,
+                      onChange: setGamesEnabled,
+                      testId: "setup-toggle-games",
+                    },
+                    {
+                      id: "marketplace",
+                      title: tr("onb_setup_mod_mkt_title", "Marketplace Internal"),
+                      desc: tr(
+                        "onb_setup_mod_mkt_desc",
+                        "Katalog produk & transaksi internal khusus antar anggota workspace."
+                      ),
+                      icon: ShoppingBag,
+                      checked: marketplaceEnabled,
+                      onChange: setMarketplaceEnabled,
+                      testId: "setup-toggle-marketplace",
+                    },
+                  ].map((mod) => {
+                    const Icon = mod.icon;
+                    const BadgeIcon = mod.badgeIcon;
+                    return (
+                      <label
+                        key={mod.id}
+                        className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 transition-all duration-200 cursor-pointer ${
+                          mod.checked
+                            ? "border-[var(--c-accent)]/45 bg-surface shadow-xs"
+                            : "border-border bg-surface/70 opacity-80 hover:opacity-100 hover:bg-surface2/40"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                              mod.checked ? "bg-brand/12 text-brand" : "bg-surface2 text-sub"
+                            }`}
+                          >
+                            <Icon size={17} />
+                          </div>
+                          <Switch
+                            checked={mod.checked}
+                            onCheckedChange={mod.onChange}
+                            data-testid={mod.testId}
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-extrabold text-ink">{mod.title}</p>
+                            {mod.badge && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-brand/10 px-1.5 py-0.5 text-[10px] font-bold text-brand">
+                                {BadgeIcon && <BadgeIcon size={10} />}
+                                {mod.badge}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11.5px] text-sub mt-1 leading-relaxed">{mod.desc}</p>
+                        </div>
+                      </label>
+                    );
+                  })}
                 </div>
 
                 {/* Assistant Naming + Summary */}
                 <div className="lg:col-span-5 space-y-4">
-                  <div className="rounded-2xl border border-border bg-surface2/55 p-4 space-y-3">
+                  <div className="rounded-2xl border border-border bg-surface2/55 p-4 space-y-3 transition-colors duration-300">
                     <div className="flex items-center gap-2.5">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
                         <Bot size={18} />
@@ -885,29 +994,32 @@ export default function RoomSetupWizard() {
                       onChange={(e) => setAssistantName(e.target.value)}
                       placeholder={tr("onb_setup_ai_ph", "Contoh: Asli, Nova, Aura")}
                       maxLength={60}
-                      className="h-11 w-full rounded-full border border-border bg-surface px-4 text-sm font-semibold text-ink outline-none focus:border-[var(--c-accent)]"
+                      className="h-11 w-full rounded-full border border-border bg-surface px-4 text-sm font-semibold text-ink outline-none focus:border-[var(--c-accent)] transition-colors"
                       data-testid="setup-assistant-name-input"
                     />
 
-                    <div className="rounded-xl border border-border bg-surface p-3 text-xs text-sub leading-relaxed">
+                    <div className="rounded-xl border border-border bg-surface p-3 text-xs text-sub leading-relaxed transition-colors">
                       <span className="font-bold text-ink">{assistantName.trim() || "Asli"}:</span>{" "}
                       &ldquo;{tr("onb_setup_ai_hello", "Halo")} {me?.name?.split(" ")[0] || tr("onb_setup_ai_admin_fallback", "Admin")}! {tr("onb_setup_ai_ws_word", "Workspace")}{" "}
                       <span className="font-semibold text-ink">{ws?.name}</span> {tr("onb_setup_ai_ready_suffix", "siap digunakan dalam kondisi bersih.")}&rdquo;
                     </div>
                   </div>
 
-                  <div className="rounded-2xl border border-border bg-surface p-4 text-xs text-sub space-y-1.5">
+                  <div className="rounded-2xl border border-border bg-surface p-4 text-xs text-sub space-y-1.5 transition-colors">
                     <p className="font-extrabold text-ink">{tr("onb_setup_summary_title", "Ringkasan Konfigurasi Room")}</p>
                     <p>
                       {tr("onb_setup_summary_mode", "Mode:")} <span className="font-semibold text-ink">{(() => { const m = MODE_OPTIONS.find((x) => x.id === themeMode); return m ? tr(m.labelKey, m.label) : ""; })()}</span> ·{" "}
                       {tr("onb_setup_summary_shape", "Sudut UI:")} <span className="font-semibold text-ink">{(() => { const s = SHAPE_OPTIONS.find((x) => x.id === shapeMode); return s ? tr(s.labelKey, s.label) : ""; })()}</span>
                     </p>
                     <p>
-                      {tr("onb_setup_summary_modules", "Modul aktif:")}{" "}
+                      {tr("onb_setup_summary_modules", "Fitur aktif:")}{" "}
                       <span className="font-semibold text-ink">
                         {[
-                          hrEnabled && tr("onb_setup_mod_hr_short", "HR Hub"),
-                          salesEnabled && tr("onb_setup_mod_sales_short", "Sales Pipeline"),
+                          salesEnabled && tr("onb_setup_mod_sales_short", "Sales Pipeline & Library"),
+                          hrEnabled && tr("onb_setup_mod_hr_short", "HR & Karyawan"),
+                          marketingEnabled && tr("onb_setup_mod_marketing_short", "Marketing Hub"),
+                          studioEnabled && tr("onb_setup_mod_studio_short", "Mini Studio"),
+                          gamesEnabled && tr("onb_setup_mod_games_short", "Game"),
                           marketplaceEnabled && tr("onb_setup_mod_mkt_short", "Marketplace"),
                         ]
                           .filter(Boolean)

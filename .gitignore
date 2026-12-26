@@ -10,5 +10,11 @@ coverage/
 .circle_workspace_db.json
 .circle_workspace_db.mirror.json
 .circle_workspace_db.tmp.json
+.circle_platform_state.json
+.circle_room_*.json
+.circle_db.json
+.circle_db.json.*
+uploads/
+/*.pdf
 backups/
 

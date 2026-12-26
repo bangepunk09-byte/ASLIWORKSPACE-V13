@@ -6,7 +6,6 @@ import { fileUrl, uploadFile, errMsg, extractAttachmentFileId, downloadAttachmen
 import { useApp } from "../context/AppContext";
 import { SmartLinkTabPrompt } from "./SmartLinkPrompt";
 import { detectSmartLinkMeta, extractPlainUrlInfo, normalizeSafeHttpUrl, resolveSmartLinkMeta, sanitizeChipLabel } from "../lib/smartLinks";
-import { requestImageCrop } from "./GlobalImageCropper";
 
 const SANITIZE_CACHE = new Map();
 
@@ -614,10 +613,8 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
     if (pastedFiles.length > 0) {
       e.preventDefault();
       try {
-        const processed = await requestImageCrop(pastedFiles);
-        if (!processed || processed.length === 0) return;
         const parts = [];
-        for (const f of processed) {
+        for (const f of pastedFiles) {
           const r = await uploadFile(f);
           parts.push(`<img src="${fileUrl(r.id)}" alt="${escapeAttr(r.name)}" style="width: 31.5%;"/>`);
         }

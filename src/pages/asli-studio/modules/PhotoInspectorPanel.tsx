@@ -28,6 +28,7 @@ import {
   Waves,
 } from "lucide-react";
 import { AppSelect } from "../../../components/ui/select";
+import { fileUrl } from "../../../lib/api";
 import {
   DEFAULT_PHOTO_BASIC,
   DEFAULT_PHOTO_COLOR,
@@ -66,7 +67,6 @@ export interface PhotoInspectorSharedProps {
   onToggleCompareSplit: () => void;
   splitPct: number;
   onSplitPctChange: (v: number) => void;
-  // Retouching tool state shared with canvas
   activeRetouchTool: RetouchToolId | null;
   onActivateRetouchTool: (t: RetouchToolId | null) => void;
   brushSize: number;
@@ -84,6 +84,43 @@ export interface PhotoInspectorSharedProps {
   aiBusy?: "remove_bg" | "expand" | null;
 }
 
+const IMAGE_FIT_OPTIONS = [
+  { value: "cover", label: "Isi Bingkai Penuh (Cover)" },
+  { value: "contain", label: "Pas Proporsional (Contain)" },
+];
+
+const CHANNEL_OPTIONS = [
+  { value: "rgb", label: "RGB Master" },
+  { value: "r", label: "Red Channel" },
+  { value: "g", label: "Green Channel" },
+  { value: "b", label: "Blue Channel" },
+];
+
+function SafeSmallThumb({ src, alt }: { src?: string; alt: string }) {
+  const [broken, setBroken] = useState(false);
+  const resolved = useMemo(() => {
+    if (!src) return "";
+    if (src.startsWith("data:") || src.startsWith("blob:") || src.startsWith("http")) return src;
+    return fileUrl(src);
+  }, [src]);
+
+  if (!resolved || broken) {
+    return (
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface2 text-sub">
+        <ImageIcon size={14} />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={resolved}
+      alt={alt}
+      onError={() => setBroken(true)}
+      className="h-8 w-8 shrink-0 rounded-md object-cover"
+    />
+  );
+}
+
 function EmptyImagePrompt({
   availableImages,
   onSelectImageNode,
@@ -94,38 +131,38 @@ function EmptyImagePrompt({
   "availableImages" | "onSelectImageNode" | "onUploadPhotoToArtboard" | "onInsertSamplePhoto"
 >) {
   return (
-    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/60">
+    <div className="space-y-3 rounded-xl border border-border bg-surface2/60 p-3.5 text-xs text-ink">
       <div className="flex items-start gap-2.5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] text-white dark:bg-[#FF5364]">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand/15 text-brand">
           <ImageIcon size={15} />
         </div>
         <div>
-          <p className="font-bold text-slate-900 dark:text-white">Pilih atau Tambahkan Foto</p>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-            Klik gambar di artboard untuk mengatur Basic Adjustments, Color Correction, atau Retouching.
+          <p className="font-semibold text-ink">Pilih atau Tambah Foto</p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-sub">
+            Klik layer foto di kanvas untuk mengakses Basic Adjustments, Color Curves, Retouching, &amp; AI.
           </p>
         </div>
       </div>
 
       {availableImages.length > 0 && (
-        <div className="space-y-1.5 border-t border-slate-200 pt-2.5 dark:border-slate-800">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Foto di Artboard Aktif</p>
+        <div className="space-y-1.5 border-t border-border pt-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-sub">Foto di Frame Aktif</p>
           <div className="space-y-1">
             {availableImages.map((img) => (
               <button
                 key={img.id}
                 type="button"
                 onClick={() => onSelectImageNode(img.id)}
-                className="flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white p-1.5 text-left hover:border-[#FF5364] dark:border-slate-700 dark:bg-slate-950 cursor-pointer"
+                className="flex w-full items-center gap-2 rounded-lg border border-border bg-surface p-1.5 text-left transition-colors hover:border-brand cursor-pointer"
               >
-                {img.src && <img src={img.src} alt={img.name} className="h-8 w-8 rounded object-cover" />}
+                <SafeSmallThumb src={img.src} alt={img.name} />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-semibold text-slate-800 dark:text-slate-100">{img.name}</div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="truncate font-medium text-ink">{img.name}</div>
+                  <div className="font-mono text-[10px] text-sub tabular-nums">
                     {Math.round(img.width)}×{Math.round(img.height)}
                   </div>
                 </div>
-                <span className="text-[10px] font-bold text-[#FF5364]">Edit</span>
+                <span className="text-[11px] font-semibold text-brand">Edit</span>
               </button>
             ))}
           </div>
@@ -136,17 +173,17 @@ function EmptyImagePrompt({
         <button
           type="button"
           onClick={onUploadPhotoToArtboard}
-          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] text-xs font-bold text-white hover:bg-slate-800 dark:bg-[#FF5364] cursor-pointer"
+          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-full bg-brand text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#F14254] cursor-pointer"
         >
           <Upload size={13} />
-          <span>Unggah Foto ke Artboard</span>
+          <span>Unggah Foto ke Frame</span>
         </button>
         <button
           type="button"
           onClick={() => onInsertSamplePhoto("editorial")}
-          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:border-[#FF5364] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 cursor-pointer"
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full border border-border bg-surface text-[11px] font-medium text-ink transition-colors hover:border-brand hover:text-brand cursor-pointer"
         >
-          <Sparkles size={12} className="text-[#FF5364]" />
+          <Sparkles size={12} className="text-brand" />
           <span>Gunakan Contoh Foto Studio</span>
         </button>
       </div>
@@ -185,6 +222,10 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
     brushColor,
     onBrushColorChange,
     cloneSource,
+    aiStatus,
+    onRunAiRemoveBg,
+    onRunAiExpand,
+    aiBusy,
   } = props;
 
   const [detailOpen, setDetailOpen] = useState(false);
@@ -259,7 +300,7 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
       icon: Thermometer,
       min: -100,
       max: 100,
-      trackStyle: "linear-gradient(90deg, #3B82F6 0%, #E2E8F0 50%, #F59E0B 100%)",
+      trackStyle: "linear-gradient(90deg, #3B82F6 0%, #CBD5E1 50%, #F59E0B 100%)",
     },
     {
       key: "tint",
@@ -267,8 +308,9 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
       icon: Droplet,
       min: -100,
       max: 100,
-      trackStyle: "linear-gradient(90deg, #22C55E 0%, #E2E8F0 50%, #D946EF 100%)",
+      trackStyle: "linear-gradient(90deg, #22C55E 0%, #CBD5E1 50%, #D946EF 100%)",
     },
+    { key: "grain", label: "Noise / Grain", icon: Waves, min: 0, max: 100 },
   ];
 
   const detailControls: Array<{
@@ -289,7 +331,6 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
     { key: "sharpness", label: "Sharpness", min: 0, max: 100, def: 0 },
     { key: "dehaze", label: "Dehaze", min: -100, max: 100, def: 0 },
     { key: "vignette", label: "Vignette", min: -100, max: 100, def: 0 },
-    { key: "grain", label: "Grain", min: 0, max: 100, def: 0 },
     { key: "blur", label: "Soft Blur", min: 0, max: 25, def: 0 },
   ];
 
@@ -297,24 +338,24 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
   const activeLevelCh = color.levels[channelTab];
 
   return (
-    <div className="space-y-4 text-[13px]">
-      {/* 3-Way Segmented Control matching ASLISPACE pill tabs: Basic | Professional | Retouching */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1.5 dark:bg-slate-800/80">
+    <div className="space-y-3 text-xs text-ink">
+      {/* 3-Way Segmented Control: Basic | Color | Retouch */}
+      <div className="grid grid-cols-3 gap-1 rounded-full border border-border bg-surface2 p-1">
         {(
           [
             { id: "basic", label: "Basic" },
-            { id: "professional", label: "Professional" },
-            { id: "retouching", label: "Retouching" },
+            { id: "professional", label: "Color" },
+            { id: "retouching", label: "Retouch" },
           ] as const
         ).map((seg) => (
           <button
             key={seg.id}
             type="button"
             onClick={() => onAdjustModeChange(seg.id)}
-            className={`h-9 rounded-lg text-[13px] font-bold transition-all cursor-pointer ${
+            className={`h-8 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               adjustMode === seg.id
-                ? "bg-[#0F172A] text-white shadow-xs dark:bg-[#FF5364]"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                ? "bg-brand text-white shadow-xs"
+                : "text-sub hover:bg-surface hover:text-ink"
             }`}
           >
             {seg.label}
@@ -323,17 +364,17 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
       </div>
 
       {/* Before / After Compare Bar */}
-      <div className="flex items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/50">
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface2/60 px-2.5 py-2">
         <button
           type="button"
           onClick={onToggleCompareSplit}
-          className={`inline-flex h-8 items-center gap-2 rounded-lg px-3 text-xs font-semibold cursor-pointer ${
+          className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition-colors cursor-pointer ${
             compareSplit
-              ? "bg-[#FF5364] text-white shadow-xs"
-              : "text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800"
+              ? "bg-brand text-white"
+              : "border border-border bg-surface text-ink hover:border-brand hover:text-brand"
           }`}
         >
-          <Columns2 size={14} />
+          <Columns2 size={13} />
           <span>Before / After</span>
         </button>
         {compareSplit ? (
@@ -344,38 +385,38 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
               max={95}
               value={splitPct}
               onChange={(e) => onSplitPctChange(Number(e.target.value))}
-              className="h-2 w-24 cursor-pointer accent-[#FF5364]"
+              className="h-1.5 w-20 cursor-pointer accent-[#FF5364]"
             />
-            <span className="font-mono text-xs text-slate-500 tabular-nums">{splitPct}%</span>
+            <span className="font-mono text-[11px] text-sub tabular-nums">{splitPct}%</span>
           </div>
         ) : (
-          <span className="max-w-[140px] truncate text-xs font-medium text-slate-400">{imageNode.name}</span>
+          <span className="max-w-[115px] truncate text-[11px] text-sub">{imageNode.name}</span>
         )}
       </div>
 
       {/* Pen Tool Mask Indicator */}
       {imageNode.clipPoints && imageNode.clipPoints.length >= 3 && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#FF5364]/30 bg-[#FF5364]/10 px-3 py-2 text-xs">
-          <span className="flex items-center gap-1.5 font-semibold text-[#FF5364]">
-            <Crop size={14} />
-            Crop Seleksi Pen Aktif ({imageNode.clipPoints.length} titik)
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-brand/35 bg-brand/10 px-2.5 py-2 text-[11px]">
+          <span className="flex items-center gap-1.5 font-semibold text-brand">
+            <Crop size={13} />
+            Crop Pen ({imageNode.clipPoints.length} titik)
           </span>
           <button
             type="button"
             onClick={() => onUpdateImageNode({ clipPoints: undefined })}
-            className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-2xs hover:text-[#FF5364] dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+            className="rounded-full border border-border bg-surface px-2.5 py-0.5 text-[10px] font-semibold text-ink hover:border-brand hover:text-brand cursor-pointer"
           >
-            Reset Crop
+            Reset
           </button>
         </div>
       )}
 
       {/* MODE 1: BASIC IMAGE ADJUSTMENTS */}
       {adjustMode === "basic" && (
-        <div className="space-y-3.5">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="space-y-3">
+          <div className="space-y-3.5 rounded-xl border border-border bg-surface2/50 p-3.5">
             <div className="flex items-center justify-between">
-              <span className="text-[13px] font-bold text-slate-900 dark:text-white">Basic Image Adjustments</span>
+              <span className="text-xs font-semibold text-ink">Basic Adjustments</span>
               <button
                 type="button"
                 onClick={() =>
@@ -384,14 +425,14 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                     basic: { ...DEFAULT_PHOTO_BASIC },
                   })
                 }
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-[#FF5364] dark:hover:bg-slate-800 cursor-pointer"
+                className="flex h-6 w-6 items-center justify-center rounded-md text-sub hover:bg-surface hover:text-brand cursor-pointer"
                 title="Reset Basic Adjustments"
               >
-                <RotateCcw size={14} />
+                <RotateCcw size={13} />
               </button>
             </div>
 
-            <div className="space-y-3.5">
+            <div className="space-y-3">
               {topBasicControls.map((ctrl) => {
                 const Icon = ctrl.icon;
                 const val = basic[ctrl.key] ?? 0;
@@ -402,16 +443,16 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                       <button
                         type="button"
                         onClick={() => updateBasicKey(ctrl.key, 0)}
-                        className="flex items-center gap-2 text-left cursor-pointer group"
+                        className="group flex items-center gap-1.5 text-left cursor-pointer"
                         title="Klik untuk reset ke 0"
                       >
                         <Icon
-                          size={15}
-                          className={isModified ? "text-[#FF5364]" : "text-slate-500 group-hover:text-slate-800 dark:text-slate-400"}
+                          size={13}
+                          className={isModified ? "text-brand" : "text-sub group-hover:text-ink"}
                         />
                         <span
-                          className={`text-[13px] font-medium ${
-                            isModified ? "text-[#FF5364] font-semibold" : "text-slate-700 dark:text-slate-200"
+                          className={`text-xs ${
+                            isModified ? "font-semibold text-brand" : "text-ink/85 group-hover:text-ink"
                           }`}
                         >
                           {ctrl.label}
@@ -422,8 +463,10 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                         min={ctrl.min}
                         max={ctrl.max}
                         value={val}
-                        onChange={(e) => updateBasicKey(ctrl.key, Math.max(ctrl.min, Math.min(ctrl.max, Number(e.target.value) || 0)))}
-                        className="h-8 w-16 rounded-lg border border-slate-200 bg-white px-2 text-center font-mono text-xs font-semibold text-slate-800 outline-none focus:border-[#FF5364] tabular-nums dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        onChange={(e) =>
+                          updateBasicKey(ctrl.key, Math.max(ctrl.min, Math.min(ctrl.max, Number(e.target.value) || 0)))
+                        }
+                        className="h-7 w-14 rounded-lg border border-border bg-surface px-1.5 text-center font-mono text-[11px] font-semibold text-ink outline-none focus:border-brand tabular-nums"
                       />
                     </div>
                     <input
@@ -432,7 +475,7 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                       max={ctrl.max}
                       value={val}
                       onChange={(e) => updateBasicKey(ctrl.key, Number(e.target.value))}
-                      className="h-2 w-full cursor-pointer appearance-none rounded-full bg-slate-200 accent-[#0F172A] dark:bg-slate-700 dark:accent-[#FF5364]"
+                      className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-border accent-[#FF5364]"
                       style={ctrl.trackStyle ? { background: ctrl.trackStyle } : undefined}
                     />
                   </div>
@@ -442,17 +485,17 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
           </div>
 
           {/* Accordion: Detail & Kualitas */}
-          <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="rounded-xl border border-border bg-surface2/50">
             <button
               type="button"
               onClick={() => setDetailOpen((v) => !v)}
-              className="flex w-full items-center justify-between px-3 py-2.5 text-left font-bold text-slate-800 dark:text-white cursor-pointer"
+              className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold text-ink hover:text-brand cursor-pointer"
             >
-              <span>Detail &amp; Kualitas</span>
-              {detailOpen ? <ChevronUp size={15} className="text-slate-400" /> : <ChevronDown size={15} className="text-slate-400" />}
+              <span>Detail &amp; Tone Lanjutan</span>
+              {detailOpen ? <ChevronUp size={14} className="text-sub" /> : <ChevronDown size={14} className="text-sub" />}
             </button>
             {detailOpen && (
-              <div className="border-t border-slate-100 p-3 space-y-2.5 dark:border-slate-800">
+              <div className="space-y-2.5 border-t border-border p-3.5">
                 {detailControls.map((ctrl) => {
                   const val = basic[ctrl.key] ?? ctrl.def;
                   return (
@@ -461,8 +504,8 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                         <button
                           type="button"
                           onClick={() => updateBasicKey(ctrl.key, ctrl.def)}
-                          className={`font-medium cursor-pointer ${
-                            val !== ctrl.def ? "text-[#FF5364] font-semibold" : "text-slate-600 dark:text-slate-300"
+                          className={`cursor-pointer ${
+                            val !== ctrl.def ? "font-semibold text-brand" : "text-sub hover:text-ink"
                           }`}
                         >
                           {ctrl.label}
@@ -474,7 +517,7 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                           max={ctrl.max}
                           value={val}
                           onChange={(e) => updateBasicKey(ctrl.key, Number(e.target.value) || ctrl.def)}
-                          className="h-6 w-14 rounded-md border border-slate-200 bg-slate-50 px-1 text-center font-mono text-[11px] tabular-nums dark:border-slate-700 dark:bg-slate-900"
+                          className="h-6 w-14 rounded-lg border border-border bg-surface px-1 text-center font-mono text-[11px] text-ink outline-none focus:border-brand tabular-nums"
                         />
                       </div>
                       <input
@@ -494,21 +537,21 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
           </div>
 
           {/* Accordion: Transformasi */}
-          <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="rounded-xl border border-border bg-surface2/50">
             <button
               type="button"
               onClick={() => setTransformOpen((v) => !v)}
-              className="flex w-full items-center justify-between px-3 py-2.5 text-left font-bold text-slate-800 dark:text-white cursor-pointer"
+              className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold text-ink hover:text-brand cursor-pointer"
             >
-              <span>Transformasi</span>
-              {transformOpen ? <ChevronUp size={15} className="text-slate-400" /> : <ChevronDown size={15} className="text-slate-400" />}
+              <span>Crop &amp; Horizon</span>
+              {transformOpen ? <ChevronUp size={14} className="text-sub" /> : <ChevronDown size={14} className="text-sub" />}
             </button>
             {transformOpen && (
-              <div className="border-t border-slate-100 p-3 space-y-2.5 dark:border-slate-800">
+              <div className="space-y-3 border-t border-border p-3.5">
                 <div className="space-y-1">
-                  <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                    <span>Straighten (Pelurus Horizon)</span>
-                    <span className="font-mono tabular-nums">{imageNode.straighten || 0}°</span>
+                  <div className="flex justify-between text-[11px] text-sub">
+                    <span>Straighten</span>
+                    <span className="font-mono text-ink tabular-nums">{imageNode.straighten || 0}°</span>
                   </div>
                   <input
                     type="range"
@@ -520,9 +563,9 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                   />
                 </div>
                 <div className="space-y-1">
-                  <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                    <span>Crop Zoom Frame</span>
-                    <span className="font-mono tabular-nums">{(imageNode.cropZoom ?? 1).toFixed(2)}×</span>
+                  <div className="flex justify-between text-[11px] text-sub">
+                    <span>Crop Zoom</span>
+                    <span className="font-mono text-ink tabular-nums">{(imageNode.cropZoom ?? 1).toFixed(2)}×</span>
                   </div>
                   <input
                     type="range"
@@ -534,11 +577,11 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                     className="h-1.5 w-full accent-[#FF5364]"
                   />
                 </div>
-                <div className="grid grid-cols-4 gap-1.5 pt-1">
+                <div className="grid grid-cols-4 gap-1.5">
                   <button
                     type="button"
                     onClick={() => onUpdateImageNode({ rotation: ((imageNode.rotation || 0) - 90) % 360 })}
-                    className="flex h-8 items-center justify-center rounded-lg border border-slate-200 hover:border-[#FF5364] dark:border-slate-700 cursor-pointer"
+                    className="flex h-8 items-center justify-center rounded-lg border border-border bg-surface text-ink hover:border-brand hover:text-brand cursor-pointer"
                     title="Putar -90°"
                   >
                     <RotateCcw size={13} />
@@ -546,7 +589,7 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                   <button
                     type="button"
                     onClick={() => onUpdateImageNode({ rotation: ((imageNode.rotation || 0) + 90) % 360 })}
-                    className="flex h-8 items-center justify-center rounded-lg border border-slate-200 hover:border-[#FF5364] dark:border-slate-700 cursor-pointer"
+                    className="flex h-8 items-center justify-center rounded-lg border border-border bg-surface text-ink hover:border-brand hover:text-brand cursor-pointer"
                     title="Putar +90°"
                   >
                     <RotateCw size={13} />
@@ -555,7 +598,9 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                     type="button"
                     onClick={() => onUpdateImageNode({ flipX: !imageNode.flipX })}
                     className={`flex h-8 items-center justify-center rounded-lg border cursor-pointer ${
-                      imageNode.flipX ? "border-[#FF5364] bg-[#FF5364]/10 text-[#FF5364]" : "border-slate-200 dark:border-slate-700"
+                      imageNode.flipX
+                        ? "border-brand bg-brand/15 text-brand"
+                        : "border-border bg-surface text-ink hover:border-brand"
                     }`}
                     title="Flip Horizontal"
                   >
@@ -565,7 +610,9 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                     type="button"
                     onClick={() => onUpdateImageNode({ flipY: !imageNode.flipY })}
                     className={`flex h-8 items-center justify-center rounded-lg border cursor-pointer ${
-                      imageNode.flipY ? "border-[#FF5364] bg-[#FF5364]/10 text-[#FF5364]" : "border-slate-200 dark:border-slate-700"
+                      imageNode.flipY
+                        ? "border-brand bg-brand/15 text-brand"
+                        : "border-border bg-surface text-ink hover:border-brand"
                     }`}
                     title="Flip Vertical"
                   >
@@ -575,11 +622,9 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                 <AppSelect
                   value={imageNode.imageFit || "cover"}
                   onValueChange={(v) => onUpdateImageNode({ imageFit: v as any })}
-                  options={[
-                    { value: "cover", label: "Isi Bingkai Penuh (Cover)" },
-                    { value: "contain", label: "Pas Proporsional (Contain)" },
-                  ]}
-                  className="h-8 w-full text-xs"
+                  options={IMAGE_FIT_OPTIONS}
+                  className="h-9 w-full text-xs"
+                  aria-label="Mode Bingkai Foto"
                 />
               </div>
             )}
@@ -588,20 +633,20 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
           <button
             type="button"
             onClick={resetAllAdjustments}
-            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 cursor-pointer"
+            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-full border border-border bg-surface text-xs font-medium text-ink transition-colors hover:border-brand hover:text-brand cursor-pointer"
           >
-            <RotateCcw size={13} />
+            <RotateCcw size={12} />
             <span>Reset Semua Penyesuaian</span>
           </button>
         </div>
       )}
 
-      {/* MODE 2: PROFESSIONAL COLOR CORRECTION (Histogram, Curves, Levels, Color Balance, 9-Band HSL, Creative) */}
+      {/* MODE 2: PROFESSIONAL COLOR CORRECTION */}
       {adjustMode === "professional" && (
         <div className="space-y-3">
-          {/* Live RGB Histogram */}
-          <div className="rounded-xl border border-slate-200 bg-[#0F172A] p-2.5 dark:border-slate-800">
-            <div className="mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          {/* Live RGB Histogram (dark optical graph box for crisp contrast in both light & dark modes) */}
+          <div className="rounded-xl border border-border bg-[#0F1320] p-2.5">
+            <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               <span>Live RGB Histogram</span>
               <span className="font-mono text-[9px] text-slate-500">8-bit</span>
             </div>
@@ -613,22 +658,20 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                   arr.map((v, i) => `L ${i * 4} ${64 - Math.round((v / histMax) * 60)}`).join(" ") +
                   ` L 256 64 Z`;
                 const clr = ch === "r" ? "#FF5364" : ch === "g" ? "#22C55E" : "#3B82F6";
-                return <path key={ch} d={d} fill={clr} fillOpacity={0.38} />;
+                return <path key={ch} d={d} fill={clr} fillOpacity={0.45} />;
               })}
             </svg>
           </div>
 
           {/* 5 Color Sub-Tabs */}
-          <div className="grid grid-cols-5 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+          <div className="grid grid-cols-5 gap-1 rounded-xl border border-border bg-surface2 p-1">
             {(["curves", "levels", "balance", "hsl", "creative"] as const).map((st) => (
               <button
                 key={st}
                 type="button"
                 onClick={() => setColorSubTab(st)}
-                className={`rounded-lg py-1.5 text-[10px] font-bold capitalize cursor-pointer ${
-                  colorSubTab === st
-                    ? "bg-white text-slate-900 shadow-xs dark:bg-[#FF5364] dark:text-white"
-                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                className={`rounded-lg py-1.5 text-[10px] font-semibold capitalize transition-colors cursor-pointer ${
+                  colorSubTab === st ? "bg-surface text-brand shadow-xs" : "text-sub hover:text-ink"
                 }`}
               >
                 {st}
@@ -637,19 +680,17 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
           </div>
 
           {colorSubTab === "curves" && (
-            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="space-y-3 rounded-xl border border-border bg-surface2/50 p-3">
               <div className="flex items-center gap-2">
-                <AppSelect
-                  value={channelTab}
-                  onValueChange={(v) => setChannelTab(v as any)}
-                  options={[
-                    { value: "rgb", label: "RGB Master" },
-                    { value: "r", label: "Red Channel" },
-                    { value: "g", label: "Green Channel" },
-                    { value: "b", label: "Blue Channel" },
-                  ]}
-                  className="h-9 flex-1 text-xs"
-                />
+                <div className="min-w-0 flex-1">
+                  <AppSelect
+                    value={channelTab}
+                    onValueChange={(v) => setChannelTab(v as any)}
+                    options={CHANNEL_OPTIONS}
+                    className="h-9 w-full text-xs"
+                    aria-label="Channel Kurva"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() =>
@@ -658,44 +699,43 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                       curves: { ...color.curves, [channelTab]: [{ x: 0, y: 0 }, { x: 255, y: 255 }] },
                     })
                   }
-                  className="h-9 rounded-xl border border-slate-200 px-3 text-xs font-semibold hover:border-[#FF5364] dark:border-slate-700 cursor-pointer"
+                  className="h-9 shrink-0 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-ink hover:border-brand hover:text-brand cursor-pointer"
                 >
                   Reset
                 </button>
               </div>
 
-              {/* Quick Curve Presets */}
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-4 gap-1">
                 {[
                   { label: "Linear", pts: [{ x: 0, y: 0 }, { x: 255, y: 255 }] },
-                  { label: "S-Contrast", pts: [{ x: 0, y: 0 }, { x: 64, y: 48 }, { x: 192, y: 208 }, { x: 255, y: 255 }] },
-                  { label: "Fade Film", pts: [{ x: 0, y: 24 }, { x: 70, y: 66 }, { x: 188, y: 192 }, { x: 255, y: 236 }] },
-                  { label: "Soft Lift", pts: [{ x: 0, y: 12 }, { x: 96, y: 122 }, { x: 255, y: 255 }] },
+                  { label: "S-Curve", pts: [{ x: 0, y: 0 }, { x: 64, y: 48 }, { x: 192, y: 208 }, { x: 255, y: 255 }] },
+                  { label: "Fade", pts: [{ x: 0, y: 24 }, { x: 70, y: 66 }, { x: 188, y: 192 }, { x: 255, y: 236 }] },
+                  { label: "Lift", pts: [{ x: 0, y: 12 }, { x: 96, y: 122 }, { x: 255, y: 255 }] },
                 ].map((preset) => (
                   <button
                     key={preset.label}
                     type="button"
                     onClick={() => updateColor({ ...color, curves: { ...color.curves, [channelTab]: preset.pts } })}
-                    className="h-7 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600 hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
+                    className="h-7 rounded-lg border border-border bg-surface text-[10px] font-semibold text-ink hover:border-brand hover:text-brand cursor-pointer"
                   >
                     {preset.label}
                   </button>
                 ))}
               </div>
 
-              <div className="rounded-xl border border-slate-800 bg-[#0B1220] p-2.5">
-                <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-slate-400">
-                  <span>Kurva Spline ({activeCurvePoints.length} titik)</span>
-                  <span className="font-mono text-[10px] text-slate-300">
+              <div className="rounded-lg border border-border bg-[#0D111C] p-2">
+                <div className="mb-1.5 flex items-center justify-between text-[10px] text-slate-400">
+                  <span>Spline ({activeCurvePoints.length} titik)</span>
+                  <span className="font-mono text-slate-200 tabular-nums">
                     {dragCurveIdx !== null && activeCurvePoints[dragCurveIdx]
-                      ? `In: ${Math.round(activeCurvePoints[dragCurveIdx].x)} · Out: ${Math.round(activeCurvePoints[dragCurveIdx].y)}`
+                      ? `In ${Math.round(activeCurvePoints[dragCurveIdx].x)} · Out ${Math.round(activeCurvePoints[dragCurveIdx].y)}`
                       : "Klik & geser langsung"}
                   </span>
                 </div>
                 <svg
                   ref={curveSvgRef}
                   viewBox="0 0 256 256"
-                  className="h-52 w-full touch-none select-none cursor-crosshair rounded-lg bg-[#070B14]"
+                  className="h-48 w-full touch-none select-none cursor-crosshair rounded bg-[#090C14]"
                   onPointerDown={(e) => {
                     const svg = curveSvgRef.current;
                     if (!svg) return;
@@ -703,7 +743,6 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                     const nx = Math.max(0, Math.min(255, Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * 255)));
                     const ny = Math.max(0, Math.min(255, Math.round(255 - ((e.clientY - rect.top) / Math.max(1, rect.height)) * 255)));
 
-                    // Check if clicking near an existing control point
                     const hitIdx = activeCurvePoints.findIndex((p) => Math.hypot(p.x - nx, p.y - ny) <= 16);
                     if (hitIdx !== -1) {
                       setDragCurveIdx(hitIdx);
@@ -713,7 +752,6 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                       return;
                     }
 
-                    // Otherwise insert a new point and begin dragging it right away
                     const nextPts = [...activeCurvePoints, { x: nx, y: ny }].sort((a, b) => a.x - b.x);
                     const newIdx = nextPts.findIndex((p) => p.x === nx && p.y === ny);
                     updateColor({ ...color, curves: { ...color.curves, [channelTab]: nextPts } });
@@ -760,7 +798,6 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                     } catch {}
                   }}
                 >
-                  {/* Subtle luminance histogram backdrop inside curve grid */}
                   <path
                     d={
                       `M 0 256 ` +
@@ -772,72 +809,71 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                         .join(" ") +
                       ` L 256 256 Z`
                     }
-                    fill="#334155"
-                    fillOpacity={0.28}
+                    fill="#3F4555"
+                    fillOpacity={0.3}
                   />
-                  <line x1="0" y1="255" x2="255" y2="0" stroke="#475569" strokeDasharray="4 4" />
-                  <line x1="64" y1="0" x2="64" y2="255" stroke="#1E293B" />
-                  <line x1="128" y1="0" x2="128" y2="255" stroke="#1E293B" />
-                  <line x1="192" y1="0" x2="192" y2="255" stroke="#1E293B" />
-                  <line x1="0" y1="64" x2="255" y2="64" stroke="#1E293B" />
-                  <line x1="0" y1="128" x2="255" y2="128" stroke="#1E293B" />
-                  <line x1="0" y1="192" x2="255" y2="192" stroke="#1E293B" />
+                  <line x1="0" y1="255" x2="255" y2="0" stroke="#3D4251" strokeDasharray="4 4" />
+                  <line x1="64" y1="0" x2="64" y2="255" stroke="#1E2028" />
+                  <line x1="128" y1="0" x2="128" y2="255" stroke="#1E2028" />
+                  <line x1="192" y1="0" x2="192" y2="255" stroke="#1E2028" />
+                  <line x1="0" y1="64" x2="255" y2="64" stroke="#1E2028" />
+                  <line x1="0" y1="128" x2="255" y2="128" stroke="#1E2028" />
+                  <line x1="0" y1="192" x2="255" y2="192" stroke="#1E2028" />
                   <path
                     fill="none"
                     stroke={channelTab === "r" ? "#FF5364" : channelTab === "g" ? "#22C55E" : channelTab === "b" ? "#3B82F6" : "#FFFFFF"}
-                    strokeWidth="2.8"
+                    strokeWidth="2.6"
                     strokeLinecap="round"
                     d={buildCurveSvgPath(activeCurvePoints, 255, 255)}
                   />
                   {activeCurvePoints.map((pt, idx) => {
                     const isActivePt = dragCurveIdx === idx;
                     return (
-                      <g key={idx}>
-                        <circle
-                          cx={pt.x}
-                          cy={255 - pt.y}
-                          r={isActivePt ? 8 : 6.5}
-                          fill={isActivePt ? "#FFFFFF" : "#FF5364"}
-                          stroke={isActivePt ? "#FF5364" : "#FFFFFF"}
-                          strokeWidth={2.2}
-                          className="cursor-grab active:cursor-grabbing"
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                            if (activeCurvePoints.length <= 2 || idx === 0 || idx === activeCurvePoints.length - 1) return;
-                            const filtered = activeCurvePoints.filter((_, i) => i !== idx);
-                            updateColor({ ...color, curves: { ...color.curves, [channelTab]: filtered } });
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (activeCurvePoints.length <= 2 || idx === 0 || idx === activeCurvePoints.length - 1) return;
-                            const filtered = activeCurvePoints.filter((_, i) => i !== idx);
-                            updateColor({ ...color, curves: { ...color.curves, [channelTab]: filtered } });
-                          }}
-                        />
-                      </g>
+                      <circle
+                        key={idx}
+                        cx={pt.x}
+                        cy={255 - pt.y}
+                        r={isActivePt ? 8 : 6}
+                        fill={isActivePt ? "#FFFFFF" : "#FF5364"}
+                        stroke={isActivePt ? "#FF5364" : "#FFFFFF"}
+                        strokeWidth={2}
+                        className="cursor-grab active:cursor-grabbing"
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          if (activeCurvePoints.length <= 2 || idx === 0 || idx === activeCurvePoints.length - 1) return;
+                          updateColor({
+                            ...color,
+                            curves: { ...color.curves, [channelTab]: activeCurvePoints.filter((_, i) => i !== idx) },
+                          });
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (activeCurvePoints.length <= 2 || idx === 0 || idx === activeCurvePoints.length - 1) return;
+                          updateColor({
+                            ...color,
+                            curves: { ...color.curves, [channelTab]: activeCurvePoints.filter((_, i) => i !== idx) },
+                          });
+                        }}
+                      />
                     );
                   })}
                 </svg>
-                <p className="mt-1.5 text-[11px] text-slate-400">
-                  Klik &amp; geser titik langsung · Klik kanan / 2x klik titik tengah untuk hapus.
+                <p className="mt-1.5 text-[10px] text-slate-400">
+                  Klik &amp; geser titik · Klik kanan / 2× klik titik tengah untuk hapus.
                 </p>
               </div>
             </div>
           )}
 
           {colorSubTab === "levels" && (
-            <div className="space-y-2.5 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+            <div className="space-y-2.5 rounded-xl border border-border bg-surface2/50 p-3">
               <AppSelect
                 value={channelTab}
                 onValueChange={(v) => setChannelTab(v as any)}
-                options={[
-                  { value: "rgb", label: "RGB Master" },
-                  { value: "r", label: "Red Channel" },
-                  { value: "g", label: "Green Channel" },
-                  { value: "b", label: "Blue Channel" },
-                ]}
-                className="h-8 w-full text-xs"
+                options={CHANNEL_OPTIONS}
+                className="h-9 w-full text-xs"
+                aria-label="Channel Levels"
               />
               {[
                 { k: "inBlack", label: "Input Black", min: 0, max: 240, step: 1 },
@@ -846,10 +882,10 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                 { k: "outBlack", label: "Output Black", min: 0, max: 255, step: 1 },
                 { k: "outWhite", label: "Output White", min: 0, max: 255, step: 1 },
               ].map((f) => (
-                <div key={f.k} className="space-y-0.5">
-                  <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                <div key={f.k} className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-sub">
                     <span>{f.label}</span>
-                    <span className="font-mono tabular-nums">{(activeLevelCh as any)[f.k]}</span>
+                    <span className="font-mono text-ink tabular-nums">{(activeLevelCh as any)[f.k]}</span>
                   </div>
                   <input
                     type="range"
@@ -873,13 +909,13 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
           {colorSubTab === "balance" && (
             <div className="space-y-2.5">
               {(["shadows", "midtones", "highlights"] as const).map((zone) => (
-                <div key={zone} className="space-y-1.5 rounded-xl border border-slate-200 p-2.5 dark:border-slate-800">
-                  <p className="text-[11px] font-bold uppercase text-slate-500">{zone}</p>
+                <div key={zone} className="space-y-1.5 rounded-xl border border-border bg-surface2/50 p-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-sub">{zone}</p>
                   {["Cyan ↔ Red", "Magenta ↔ Green", "Yellow ↔ Blue"].map((lbl, idx) => (
                     <div key={lbl} className="space-y-0.5">
-                      <div className="flex justify-between text-[10px] text-slate-500">
+                      <div className="flex justify-between text-[10px] text-sub">
                         <span>{lbl}</span>
-                        <span className="font-mono tabular-nums">{color.colorBalance[zone][idx]}</span>
+                        <span className="font-mono text-ink tabular-nums">{color.colorBalance[zone][idx]}</span>
                       </div>
                       <input
                         type="range"
@@ -901,18 +937,19 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
           )}
 
           {colorSubTab === "hsl" && (
-            <div className="space-y-2.5 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+            <div className="space-y-2.5 rounded-xl border border-border bg-surface2/50 p-3">
               <AppSelect
                 value={hslBand}
                 onValueChange={(v) => setHslBand(v as HslBandKey)}
                 options={HSL_BANDS.map((b) => ({ value: b.value, label: b.label }))}
-                className="h-8 w-full text-xs"
+                className="h-9 w-full text-xs"
+                aria-label="HSL Color Band"
               />
               {(["h", "s", "l"] as const).map((prop) => (
-                <div key={prop} className="space-y-0.5">
-                  <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                <div key={prop} className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-sub">
                     <span>{prop === "h" ? "Hue Shift" : prop === "s" ? "Saturation" : "Lightness"}</span>
-                    <span className="font-mono tabular-nums">{color.hsl[hslBand][prop]}</span>
+                    <span className="font-mono text-ink tabular-nums">{color.hsl[hslBand][prop]}</span>
                   </div>
                   <input
                     type="range"
@@ -933,9 +970,9 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
           )}
 
           {colorSubTab === "creative" && (
-            <div className="space-y-2.5 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-              <label className="flex items-center justify-between rounded-lg border border-slate-200 px-2.5 py-2 dark:border-slate-700 cursor-pointer">
-                <span className="font-semibold">Black &amp; White Mixer</span>
+            <div className="space-y-2.5 rounded-xl border border-border bg-surface2/50 p-3">
+              <label className="flex items-center justify-between rounded-lg border border-border bg-surface px-2.5 py-2 cursor-pointer">
+                <span className="font-medium text-ink">Black &amp; White</span>
                 <input
                   type="checkbox"
                   checked={color.bwEnabled}
@@ -943,8 +980,8 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                   className="accent-[#FF5364]"
                 />
               </label>
-              <label className="flex items-center justify-between rounded-lg border border-slate-200 px-2.5 py-2 dark:border-slate-700 cursor-pointer">
-                <span className="font-semibold">Gradient Map</span>
+              <label className="flex items-center justify-between rounded-lg border border-border bg-surface px-2.5 py-2 cursor-pointer">
+                <span className="font-medium text-ink">Gradient Map</span>
                 <input
                   type="checkbox"
                   checked={color.gradientMapEnabled}
@@ -954,28 +991,28 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
               </label>
               {color.gradientMapEnabled && (
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 p-1.5 dark:border-slate-700">
+                  <label className="flex items-center gap-2 rounded-lg border border-border bg-surface p-1.5 cursor-pointer">
                     <input
                       type="color"
                       value={color.gradientMapLow}
                       onChange={(e) => updateColor({ ...color, gradientMapLow: e.target.value })}
-                      className="h-5 w-6"
+                      className="h-6 w-6 shrink-0 rounded-full border border-border bg-transparent"
                     />
-                    <span className="text-[10px]">Shadow</span>
+                    <span className="text-[10px] text-sub">Shadow</span>
                   </label>
-                  <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 p-1.5 dark:border-slate-700">
+                  <label className="flex items-center gap-2 rounded-lg border border-border bg-surface p-1.5 cursor-pointer">
                     <input
                       type="color"
                       value={color.gradientMapHigh}
                       onChange={(e) => updateColor({ ...color, gradientMapHigh: e.target.value })}
-                      className="h-5 w-6"
+                      className="h-6 w-6 shrink-0 rounded-full border border-border bg-transparent"
                     />
-                    <span className="text-[10px]">Highlight</span>
+                    <span className="text-[10px] text-sub">Highlight</span>
                   </label>
                 </div>
               )}
-              <label className="flex items-center justify-between rounded-lg border border-slate-200 px-2.5 py-2 dark:border-slate-700 cursor-pointer">
-                <span className="font-semibold">Invert Colors</span>
+              <label className="flex items-center justify-between rounded-lg border border-border bg-surface px-2.5 py-2 cursor-pointer">
+                <span className="font-medium text-ink">Invert Colors</span>
                 <input
                   type="checkbox"
                   checked={color.invert}
@@ -984,16 +1021,16 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                 />
               </label>
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] text-slate-500">
-                  <span>Photo Filter Density</span>
-                  <span className="font-mono">{color.photoFilterDensity}%</span>
+                <div className="flex justify-between text-[11px] text-sub">
+                  <span>Photo Filter</span>
+                  <span className="font-mono text-ink tabular-nums">{color.photoFilterDensity}%</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="color"
                     value={color.photoFilterColor}
                     onChange={(e) => updateColor({ ...color, photoFilterColor: e.target.value })}
-                    className="h-6 w-7 rounded border border-slate-200"
+                    className="h-7 w-7 shrink-0 rounded-full border border-border bg-transparent"
                   />
                   <input
                     type="range"
@@ -1006,9 +1043,9 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                 </div>
               </div>
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] text-slate-500">
-                  <span>Posterize Levels</span>
-                  <span className="font-mono">{color.posterize === 0 ? "Off" : color.posterize}</span>
+                <div className="flex justify-between text-[11px] text-sub">
+                  <span>Posterize</span>
+                  <span className="font-mono text-ink">{color.posterize === 0 ? "Off" : color.posterize}</span>
                 </div>
                 <input
                   type="range"
@@ -1020,9 +1057,9 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
                 />
               </div>
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] text-slate-500">
+                <div className="flex justify-between text-[11px] text-sub">
                   <span>Threshold</span>
-                  <span className="font-mono">{color.threshold === 0 ? "Off" : color.threshold}</span>
+                  <span className="font-mono text-ink">{color.threshold === 0 ? "Off" : color.threshold}</span>
                 </div>
                 <input
                   type="range"
@@ -1038,23 +1075,33 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
         </div>
       )}
 
-      {/* MODE 3: RETOUCHING BRUSHES RIGHT INSIDE ADJUST */}
+      {/* MODE 3: RETOUCHING BRUSHES + AI STUDIO */}
       {adjustMode === "retouching" && (
-        <RetouchControlsBlock
-          imageNode={imageNode}
-          onUpdateImageNode={onUpdateImageNode}
-          activeRetouchTool={activeRetouchTool}
-          onActivateRetouchTool={onActivateRetouchTool}
-          brushSize={brushSize}
-          onBrushSizeChange={onBrushSizeChange}
-          brushOpacity={brushOpacity}
-          onBrushOpacityChange={onBrushOpacityChange}
-          brushHardness={brushHardness}
-          onBrushHardnessChange={onBrushHardnessChange}
-          brushColor={brushColor}
-          onBrushColorChange={onBrushColorChange}
-          cloneSource={cloneSource}
-        />
+        <div className="space-y-3">
+          <RetouchControlsBlock
+            imageNode={imageNode}
+            onUpdateImageNode={onUpdateImageNode}
+            activeRetouchTool={activeRetouchTool}
+            onActivateRetouchTool={onActivateRetouchTool}
+            brushSize={brushSize}
+            onBrushSizeChange={onBrushSizeChange}
+            brushOpacity={brushOpacity}
+            onBrushOpacityChange={onBrushOpacityChange}
+            brushHardness={brushHardness}
+            onBrushHardnessChange={onBrushHardnessChange}
+            brushColor={brushColor}
+            onBrushColorChange={onBrushColorChange}
+            cloneSource={cloneSource}
+          />
+          <AiPhotoStudioBlock
+            imageNode={imageNode}
+            aiStatus={aiStatus}
+            onRunAiRemoveBg={onRunAiRemoveBg}
+            onRunAiExpand={onRunAiExpand}
+            aiBusy={aiBusy}
+          />
+          <EffectsTabInspector selectedNode={imageNode} onUpdateNode={onUpdateImageNode} />
+        </div>
       )}
     </div>
   );
@@ -1091,28 +1138,28 @@ function RetouchControlsBlock({
   | "cloneSource"
 >) {
   const retouchTools: Array<{ id: RetouchToolId; label: string; desc: string; icon: any }> = [
-    { id: "heal", label: "Spot Healing", desc: "Samarkan noda / objek kecil", icon: Wand2 },
+    { id: "heal", label: "Spot Heal", desc: "Samarkan noda / objek kecil", icon: Wand2 },
     { id: "clone", label: "Clone Stamp", desc: "Alt+Klik untuk ambil sumber", icon: Stamp },
     { id: "brush", label: "Paint Brush", desc: "Kuas retouch langsung di foto", icon: Brush },
-    { id: "eraser", label: "Eraser Restore", desc: "Kembalikan piksel foto asli", icon: Eraser },
-    { id: "blur", label: "Blur / Smooth", desc: "Perhalus area kulit & latar", icon: Droplet },
+    { id: "eraser", label: "Restore", desc: "Kembalikan piksel foto asli", icon: Eraser },
+    { id: "blur", label: "Smooth", desc: "Perhalus area kulit & latar", icon: Droplet },
     { id: "dodge", label: "Dodge", desc: "Terangkan area terpilih", icon: Sun },
     { id: "burn", label: "Burn", desc: "Gelapkan area terpilih", icon: Contrast },
     { id: "sponge", label: "Sponge", desc: "Tambah saturasi lokal", icon: Sparkles },
-    { id: "liquify", label: "Liquify Push", desc: "Dorong kontur bentuk halus", icon: Waves },
+    { id: "liquify", label: "Liquify", desc: "Dorong kontur bentuk halus", icon: Waves },
     { id: "redeye", label: "Red-Eye", desc: "Hilangkan efek mata merah", icon: Eye },
   ];
 
   return (
-    <div className="space-y-3 text-xs">
-      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+    <div className="space-y-3 text-xs text-ink">
+      <div className="space-y-2.5 rounded-xl border border-border bg-surface2/50 p-3">
         <div className="flex items-center justify-between">
-          <span className="font-bold text-slate-900 dark:text-white">Alat Retouching Langsung</span>
+          <span className="font-semibold text-ink">Kuas Retouching</span>
           {activeRetouchTool && (
             <button
               type="button"
               onClick={() => onActivateRetouchTool(null)}
-              className="rounded-md bg-[#FF5364]/10 px-2 py-0.5 text-[10px] font-bold text-[#FF5364] cursor-pointer"
+              className="rounded-full bg-brand/15 px-2.5 py-0.5 text-[10px] font-semibold text-brand hover:bg-brand hover:text-white cursor-pointer"
             >
               Selesai
             </button>
@@ -1127,36 +1174,36 @@ function RetouchControlsBlock({
                 key={rt.id}
                 type="button"
                 onClick={() => onActivateRetouchTool(active ? null : rt.id)}
-                className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
                   active
-                    ? "border-[#FF5364] bg-[#FF5364]/10 text-[#FF5364]"
-                    : "border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                    ? "border-brand bg-brand/10 text-brand"
+                    : "border-border bg-surface text-ink hover:border-brand/50"
                 }`}
                 title={rt.desc}
               >
-                <Icon size={14} className="shrink-0" />
-                <span className="truncate text-[11px] font-semibold">{rt.label}</span>
+                <Icon size={13} className={`shrink-0 ${active ? "text-brand" : "text-sub"}`} />
+                <span className="truncate text-[11px] font-medium">{rt.label}</span>
               </button>
             );
           })}
         </div>
 
         {activeRetouchTool === "clone" && (
-          <div className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
             {cloneSource
-              ? `Sumber Clone terkunci di (${cloneSource.x}, ${cloneSource.y}). Silakan sapukan kuas di foto.`
-              : "Tahan Alt + Klik di bagian foto untuk menentukan area sumber clone."}
+              ? `Sumber Clone di (${cloneSource.x}, ${cloneSource.y}). Sapukan di foto.`
+              : "Tahan Alt + Klik di foto untuk memilih sumber clone."}
           </div>
         )}
       </div>
 
       {/* Brush Sliders */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-        <span className="block font-bold text-slate-900 dark:text-white">Pengaturan Kuas</span>
+      <div className="space-y-2.5 rounded-xl border border-border bg-surface2/50 p-3">
+        <span className="block font-semibold text-ink">Pengaturan Kuas</span>
         <div className="space-y-1">
-          <div className="flex justify-between text-[11px] text-slate-500">
+          <div className="flex justify-between text-[11px] text-sub">
             <span>Ukuran Kuas</span>
-            <span className="font-mono tabular-nums">{brushSize}px</span>
+            <span className="font-mono text-ink tabular-nums">{brushSize}px</span>
           </div>
           <input
             type="range"
@@ -1168,9 +1215,9 @@ function RetouchControlsBlock({
           />
         </div>
         <div className="space-y-1">
-          <div className="flex justify-between text-[11px] text-slate-500">
-            <span>Opasitas Sapuan</span>
-            <span className="font-mono tabular-nums">{brushOpacity}%</span>
+          <div className="flex justify-between text-[11px] text-sub">
+            <span>Opasitas</span>
+            <span className="font-mono text-ink tabular-nums">{brushOpacity}%</span>
           </div>
           <input
             type="range"
@@ -1182,9 +1229,9 @@ function RetouchControlsBlock({
           />
         </div>
         <div className="space-y-1">
-          <div className="flex justify-between text-[11px] text-slate-500">
-            <span>Kekerasan Tepi</span>
-            <span className="font-mono tabular-nums">{brushHardness}%</span>
+          <div className="flex justify-between text-[11px] text-sub">
+            <span>Hardness</span>
+            <span className="font-mono text-ink tabular-nums">{brushHardness}%</span>
           </div>
           <input
             type="range"
@@ -1197,12 +1244,12 @@ function RetouchControlsBlock({
         </div>
         {activeRetouchTool === "brush" && (
           <div className="flex items-center justify-between pt-1">
-            <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">Warna Kuas</span>
+            <span className="text-[11px] text-sub">Warna Kuas</span>
             <input
               type="color"
               value={brushColor}
               onChange={(e) => onBrushColorChange(e.target.value)}
-              className="h-7 w-10 cursor-pointer rounded border border-slate-200 dark:border-slate-700"
+              className="h-7 w-7 shrink-0 cursor-pointer rounded-full border border-border bg-transparent"
             />
           </div>
         )}
@@ -1212,12 +1259,101 @@ function RetouchControlsBlock({
         <button
           type="button"
           onClick={() => onUpdateImageNode({ retouchedSrc: undefined })}
-          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/60 text-xs font-bold text-rose-600 hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/30 cursor-pointer"
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full border border-rose-500/35 bg-rose-500/10 text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer"
         >
-          <RotateCcw size={13} />
+          <RotateCcw size={12} />
           <span>Pulihkan Piksel Foto Asli</span>
         </button>
       )}
+    </div>
+  );
+}
+
+function AiPhotoStudioBlock({
+  imageNode,
+  aiStatus,
+  onRunAiRemoveBg,
+  onRunAiExpand,
+  aiBusy,
+}: Pick<PhotoInspectorSharedProps, "imageNode" | "aiStatus" | "onRunAiRemoveBg" | "onRunAiExpand" | "aiBusy">) {
+  const [bgSensitivity, setBgSensitivity] = useState(34);
+  const [expandRatio, setExpandRatio] = useState("4:5");
+  const [expandPrompt, setExpandPrompt] = useState("");
+
+  return (
+    <div className="space-y-3 rounded-xl border border-border bg-surface2/50 p-3">
+      <div className="flex items-center justify-between">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <Sparkles size={13} className="text-brand" /> Smart Cutout &amp; Expand
+        </span>
+        <span className="text-[10px] font-medium text-sub">
+          {aiStatus.configured ? "Cloud AI" : "Local Engine"}
+        </span>
+      </div>
+
+      <div className="space-y-2 rounded-xl border border-border bg-surface p-2.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="flex items-center gap-1.5 font-medium text-ink">
+            <Scissors size={12} className="text-brand" /> Hapus Background
+          </span>
+          <span className="font-mono text-[10px] text-sub tabular-nums">{bgSensitivity}</span>
+        </div>
+        <input
+          type="range"
+          min={14}
+          max={64}
+          value={bgSensitivity}
+          onChange={(e) => setBgSensitivity(Number(e.target.value))}
+          className="h-1.5 w-full cursor-pointer accent-[#FF5364]"
+        />
+        <button
+          type="button"
+          disabled={!imageNode || Boolean(aiBusy)}
+          onClick={() => onRunAiRemoveBg?.(bgSensitivity)}
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full bg-brand text-[11px] font-semibold text-white hover:bg-[#F14254] disabled:opacity-40 cursor-pointer"
+        >
+          {aiBusy === "remove_bg" ? <Loader2 size={13} className="animate-spin" /> : <Scissors size={13} />}
+          <span>{aiBusy === "remove_bg" ? "Memproses..." : "Hapus Background Foto"}</span>
+        </button>
+      </div>
+
+      <div className="space-y-2 rounded-xl border border-border bg-surface p-2.5">
+        <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
+          <Expand size={12} className="text-brand" /> Expand Gambar (Outpaint)
+        </span>
+        <div className="grid grid-cols-3 gap-1">
+          {["4:5", "1:1", "16:9", "9:16", "3:2", "2:3"].map((ratio) => (
+            <button
+              key={ratio}
+              type="button"
+              onClick={() => setExpandRatio(ratio)}
+              className={`h-7 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                expandRatio === ratio
+                  ? "border-brand bg-brand text-white"
+                  : "border-border bg-surface2 text-ink hover:border-brand/50"
+              }`}
+            >
+              {ratio}
+            </button>
+          ))}
+        </div>
+        <textarea
+          value={expandPrompt}
+          onChange={(e) => setExpandPrompt(e.target.value)}
+          placeholder="Suasana perluasan opsional (mis. studio minimal terang)..."
+          rows={2}
+          className="w-full resize-none rounded-lg border border-border bg-surface2 p-2 text-[11px] text-ink placeholder:text-sub/70 outline-none focus:border-brand"
+        />
+        <button
+          type="button"
+          disabled={!imageNode || Boolean(aiBusy)}
+          onClick={() => onRunAiExpand?.(expandRatio, expandPrompt)}
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full border border-brand bg-brand/10 text-[11px] font-semibold text-brand hover:bg-brand hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
+        >
+          {aiBusy === "expand" ? <Loader2 size={13} className="animate-spin" /> : <Expand size={13} />}
+          <span>{aiBusy === "expand" ? "Memperluas..." : `Expand ke ${expandRatio}`}</span>
+        </button>
+      </div>
     </div>
   );
 }
@@ -1236,12 +1372,8 @@ export const RetouchTabInspector = React.memo(function RetouchTabInspector(props
     aiBusy,
   } = props;
 
-  const [bgSensitivity, setBgSensitivity] = useState(34);
-  const [expandRatio, setExpandRatio] = useState("4:5");
-  const [expandPrompt, setExpandPrompt] = useState("");
-
   return (
-    <div className="space-y-4 text-[13px]">
+    <div className="space-y-3 text-xs">
       {!imageNode ? (
         <EmptyImagePrompt
           availableImages={availableImages}
@@ -1267,83 +1399,13 @@ export const RetouchTabInspector = React.memo(function RetouchTabInspector(props
         />
       )}
 
-      {/* Working AI Photo Studio Card: Remove Background & Expand Image */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4 dark:border-slate-800 dark:bg-slate-950/60">
-        <div className="flex items-center justify-between">
-          <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-            <Sparkles size={15} className="text-[#FF5364]" /> AI Photo Studio
-          </span>
-          <span className="rounded-lg bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-            {aiStatus.configured ? "Cloud AI" : "Smart Engine Siap"}
-          </span>
-        </div>
-
-        {/* 1. AI Remove Background */}
-        <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100">
-              <Scissors size={14} className="text-[#FF5364]" /> Hapus Background
-            </span>
-            <span className="font-mono text-[11px] text-slate-500">Sensitivitas {bgSensitivity}</span>
-          </div>
-          <input
-            type="range"
-            min={14}
-            max={64}
-            value={bgSensitivity}
-            onChange={(e) => setBgSensitivity(Number(e.target.value))}
-            className="h-2 w-full cursor-pointer accent-[#FF5364]"
-          />
-          <button
-            type="button"
-            disabled={!imageNode || Boolean(aiBusy)}
-            onClick={() => onRunAiRemoveBg?.(bgSensitivity)}
-            className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-[#FF5364] cursor-pointer"
-          >
-            {aiBusy === "remove_bg" ? <Loader2 size={14} className="animate-spin" /> : <Scissors size={14} />}
-            <span>{aiBusy === "remove_bg" ? "Menghapus Background..." : "Hapus Background Foto"}</span>
-          </button>
-        </div>
-
-        {/* 2. AI Expand Image */}
-        <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
-          <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100">
-            <Expand size={14} className="text-[#FF5364]" /> Expand Gambar (Outpaint)
-          </span>
-          <div className="grid grid-cols-3 gap-1.5">
-            {["4:5", "1:1", "16:9", "9:16", "3:2", "2:3"].map((ratio) => (
-              <button
-                key={ratio}
-                type="button"
-                onClick={() => setExpandRatio(ratio)}
-                className={`h-8 rounded-lg border text-xs font-bold cursor-pointer ${
-                  expandRatio === ratio
-                    ? "border-[#FF5364] bg-[#FF5364] text-white"
-                    : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
-                }`}
-              >
-                {ratio}
-              </button>
-            ))}
-          </div>
-          <textarea
-            value={expandPrompt}
-            onChange={(e) => setExpandPrompt(e.target.value)}
-            placeholder="Suasana perluasan opsional (mis. studio minimal putih, senja hangat, gelap moody)..."
-            rows={2}
-            className="w-full resize-none rounded-xl border border-slate-200 bg-white p-2.5 text-xs outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
-          <button
-            type="button"
-            disabled={!imageNode || Boolean(aiBusy)}
-            onClick={() => onRunAiExpand?.(expandRatio, expandPrompt)}
-            className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-[#FF5364] bg-[#FF5364]/10 text-xs font-bold text-[#FF5364] hover:bg-[#FF5364] hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
-          >
-            {aiBusy === "expand" ? <Loader2 size={14} className="animate-spin" /> : <Expand size={14} />}
-            <span>{aiBusy === "expand" ? "Memperluas Gambar..." : `Expand ke Rasio ${expandRatio}`}</span>
-          </button>
-        </div>
-      </div>
+      <AiPhotoStudioBlock
+        imageNode={imageNode}
+        aiStatus={aiStatus}
+        onRunAiRemoveBg={onRunAiRemoveBg}
+        onRunAiExpand={onRunAiExpand}
+        aiBusy={aiBusy}
+      />
     </div>
   );
 });
@@ -1357,8 +1419,8 @@ export const EffectsTabInspector = React.memo(function EffectsTabInspector({
 }) {
   if (!selectedNode) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-400 dark:border-slate-700">
-        Pilih objek atau foto di artboard untuk mengatur Blend Mode, Kernel Filters, Stroke, dan Shadow.
+      <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-sub">
+        Pilih layer di kanvas untuk mengatur Blend Mode dan Filter Foto.
       </div>
     );
   }
@@ -1366,107 +1428,41 @@ export const EffectsTabInspector = React.memo(function EffectsTabInspector({
   const filters: PhotoFilterSettings = { ...DEFAULT_PHOTO_FILTERS, ...(selectedNode.filters || {}) };
 
   return (
-    <div className="space-y-3 text-xs">
-      {/* Blend Mode & Opacity */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-        <span className="block font-bold text-slate-900 dark:text-white">Compositing &amp; Blend Mode</span>
+    <div className="space-y-3 text-xs text-ink">
+      <div className="space-y-2.5 rounded-xl border border-border bg-surface2/50 p-3">
+        <span className="block font-semibold text-ink">Blend Mode</span>
         <AppSelect
           value={selectedNode.blendMode || "source-over"}
           onValueChange={(v) => onUpdateNode({ blendMode: v as BlendModeId })}
-          options={BLEND_MODES}
-          className="h-8 w-full text-xs"
+          options={BLEND_MODES.map((m) => ({ value: m.value, label: m.label }))}
+          className="h-9 w-full text-xs"
+          aria-label="Blend Mode"
         />
-        <div className="space-y-1">
-          <div className="flex justify-between text-[11px] text-slate-500">
-            <span>Opasitas Layer</span>
-            <span className="font-mono tabular-nums">{Math.round((selectedNode.opacity ?? 1) * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={Math.round((selectedNode.opacity ?? 1) * 100)}
-            onChange={(e) => onUpdateNode({ opacity: Number(e.target.value) / 100 })}
-            className="h-1.5 w-full accent-[#FF5364]"
-          />
-        </div>
       </div>
 
-      {/* Drop Shadow & Stroke */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-        <label className="flex items-center justify-between cursor-pointer">
-          <span className="font-bold text-slate-900 dark:text-white">Drop Shadow</span>
-          <input
-            type="checkbox"
-            checked={Boolean(selectedNode.shadowEnabled)}
-            onChange={(e) => onUpdateNode({ shadowEnabled: e.target.checked })}
-            className="accent-[#FF5364]"
-          />
-        </label>
-        {selectedNode.shadowEnabled && (
-          <div className="space-y-2 pt-1">
-            <div className="space-y-0.5">
-              <div className="flex justify-between text-[10px] text-slate-500">
-                <span>Blur Shadow</span>
-                <span className="font-mono">{selectedNode.shadowBlur ?? 18}px</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={64}
-                value={selectedNode.shadowBlur ?? 18}
-                onChange={(e) => onUpdateNode({ shadowBlur: Number(e.target.value) })}
-                className="h-1.5 w-full accent-[#FF5364]"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 dark:border-slate-700">
-                <span className="text-[10px] text-slate-400">X</span>
-                <input
-                  type="number"
-                  value={selectedNode.shadowOffsetX ?? 0}
-                  onChange={(e) => onUpdateNode({ shadowOffsetX: Number(e.target.value) || 0 })}
-                  className="w-full bg-transparent text-right font-mono text-xs outline-none"
-                />
-              </label>
-              <label className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 dark:border-slate-700">
-                <span className="text-[10px] text-slate-400">Y</span>
-                <input
-                  type="number"
-                  value={selectedNode.shadowOffsetY ?? 8}
-                  onChange={(e) => onUpdateNode({ shadowOffsetY: Number(e.target.value) || 0 })}
-                  className="w-full bg-transparent text-right font-mono text-xs outline-none"
-                />
-              </label>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Kernel & Photographic Filters for Image Nodes */}
       {selectedNode.type === "image" && (
-        <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="space-y-2.5 rounded-xl border border-border bg-surface2/50 p-3">
           <div className="flex items-center justify-between">
-            <span className="font-bold text-slate-900 dark:text-white">Filter &amp; Kernel FX</span>
+            <span className="font-semibold text-ink">Filter &amp; Kernel FX</span>
             <button
               type="button"
               onClick={() => onUpdateNode({ filters: { ...DEFAULT_PHOTO_FILTERS } })}
-              className="text-[11px] font-semibold text-[#FF5364] hover:underline cursor-pointer"
+              className="text-[11px] font-semibold text-brand hover:underline cursor-pointer"
             >
               Reset
             </button>
           </div>
           {[
             { k: "gaussianBlur", label: "Gaussian Blur", max: 40 },
-            { k: "unsharpAmount", label: "Unsharp Mask (Sharpen)", max: 100 },
-            { k: "addNoise", label: "Film Grain / Add Noise", max: 100 },
+            { k: "unsharpAmount", label: "Unsharp Mask", max: 100 },
+            { k: "addNoise", label: "Film Grain", max: 100 },
             { k: "emboss", label: "Emboss Relief", max: 100 },
             { k: "findEdges", label: "Find Edges", max: 100 },
           ].map((flt) => (
             <div key={flt.k} className="space-y-0.5">
-              <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300">
+              <div className="flex justify-between text-[11px] text-sub">
                 <span>{flt.label}</span>
-                <span className="font-mono tabular-nums">{(filters as any)[flt.k]}</span>
+                <span className="font-mono text-ink tabular-nums">{(filters as any)[flt.k]}</span>
               </div>
               <input
                 type="range"

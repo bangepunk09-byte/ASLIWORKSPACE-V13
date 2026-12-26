@@ -35,6 +35,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "./ui/sheet";
 import { isSoundEnabled, setSoundEnabled, playSound } from "../lib/sound";
 import TopNotificationPopup from "./TopNotificationPopup";
 import GpsAutoActivatePrompt from "./GpsAutoActivatePrompt";
+import HolidayGreetingModal from "./HolidayGreetingModal";
 import ProfileCompletionReminderModal from "./ProfileCompletionReminderModal";
 import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton";
 import { usePWAInstall } from "../hooks/usePWAInstall";
@@ -174,6 +175,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
       orderedNav.filter(
         (n) =>
           (!n.requiresMarketplace || ws?.marketplace_enabled !== false) &&
+          (!n.requiresGames || ws?.games_enabled !== false) &&
           (!n.requiresArchiveAccess || canAccessArchives) &&
           (!n.requiresHrAccess || canAccessHr) &&
           (!n.requiresSalesAccess || canAccessSales) &&
@@ -181,7 +183,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
           (!n.requiresMiniStudioAccess || canAccessMiniStudio) &&
           (!n.requiresSuperAdmin || isSuperAdmin)
       ),
-    [orderedNav, ws?.marketplace_enabled, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, isSuperAdmin]
+    [orderedNav, ws?.marketplace_enabled, ws?.games_enabled, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, isSuperAdmin]
   );
   const currentStatusMeta = getAvailabilityStatusMeta(me?.availability_status);
   const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
@@ -701,8 +703,12 @@ function MobileNav({ openSearch, scrolled = false }) {
 
   const isSuperAdmin = me?.role === "super_admin";
   const marketplaceOn = ws?.marketplace_enabled !== false;
+  const gamesOn = ws?.games_enabled !== false;
   const collabItems = orderedNav.filter(
-    (n) => ["schedule", "directory", "groups", "marketplace", "games"].includes(n.id) && (!n.requiresMarketplace || marketplaceOn)
+    (n) =>
+      ["schedule", "directory", "groups", "marketplace", "games"].includes(n.id) &&
+      (!n.requiresMarketplace || marketplaceOn) &&
+      (!n.requiresGames || gamesOn)
   );
   const hasMultiSalesDropdown = canAccessSales && accessibleSalesPipelines.length >= 2;
   const orgItems = orderedNav.filter(
@@ -1138,6 +1144,10 @@ export default function Shell() {
   const loc = useLocation();
   const chatOpen = /^(\/w\/[^/]+)?\/messages\/.+/.test(loc.pathname);
   const isMessagesRoot = /^(\/w\/[^/]+)?\/messages\/?$/.test(loc.pathname);
+  const isMiniStudioRoute = /^(\/w\/[^/]+)?\/mini-studio\/?$/.test(loc.pathname);
+  const isEmbeddedAsliStudio =
+    isMiniStudioRoute && new URLSearchParams(loc.search).get("mode") === "aslistudio";
+  const isFullBleedWorkspace = chatOpen || isMessagesRoot || isMiniStudioRoute;
   const pageTransitionKey = useMemo(() => {
     const stripped = loc.pathname.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
     if (stripped === "/messages" || stripped.startsWith("/messages/")) return "/messages";
@@ -1483,6 +1493,7 @@ export default function Shell() {
     <>
       <TopNotificationPopup notif={topNotif} onClose={closeTopNotif} />
       <GpsAutoActivatePrompt />
+      <HolidayGreetingModal mode={resolvedThemeMode} />
       <ProfileCompletionReminderModal />
       <OfflineIndicator />
       <div aria-hidden="true" className="md:hidden fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top,0px)] bg-surface pointer-events-none" />
@@ -1519,14 +1530,15 @@ export default function Shell() {
             ref={mainScrollRef}
             data-scroll-container="workspace"
             className={`relative z-10 min-w-0 min-h-0 flex-1 w-full max-w-full bg-transparent overflow-x-hidden overscroll-y-contain ${
-              chatOpen || isMessagesRoot
+              isFullBleedWorkspace
                 ? "overflow-hidden"
                 : "overflow-y-auto pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0"
             } print:!pb-0 print:overflow-visible print:bg-white`}
           >
-            <div className={`${chatOpen || isMessagesRoot ? "h-full max-h-full" : "min-h-full"} w-full max-w-full min-w-0 overflow-x-clip`}>
-              {(platformNotices?.maintenance?.enabled ||
-                (platformNotices?.announcements || []).some((a) => !dismissedAnnouncementIds?.includes(a.id))) && (
+            <div className={`${isFullBleedWorkspace ? "h-full max-h-full" : "min-h-full"} w-full max-w-full min-w-0 overflow-x-clip`}>
+              {!isEmbeddedAsliStudio &&
+                (platformNotices?.maintenance?.enabled ||
+                  (platformNotices?.announcements || []).some((a) => !dismissedAnnouncementIds?.includes(a.id))) && (
                 <div className="space-y-2 px-4 pt-3 sm:px-6 print:hidden" data-testid="platform-notices-bar">
                   {platformNotices?.maintenance?.enabled && (
                     <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50/95 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-100">
@@ -1570,14 +1582,14 @@ export default function Shell() {
               <Suspense fallback={<div className="min-h-[40vh]" />}>
                 <div
                   key={pageTransitionKey}
-                  className={`${chatOpen || isMessagesRoot ? "h-full max-h-full" : "min-h-full"} animate-route-enter`}
+                  className={`${isFullBleedWorkspace ? "h-full max-h-full" : "min-h-full"} animate-route-enter`}
                 >
                   <Outlet />
                 </div>
               </Suspense>
             </div>
           </main>
-          {!chatOpen && !isMessagesRoot && (
+          {!isFullBleedWorkspace && (
             <button
               type="button"
               onClick={() => mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}

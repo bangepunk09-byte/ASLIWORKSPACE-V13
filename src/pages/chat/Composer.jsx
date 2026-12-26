@@ -9,7 +9,6 @@ import { playSound } from "../../lib/sound";
 import { fetchCircleCatalog } from "./CircleFeatureHub";
 import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../../components/SmartLinkPrompt";
 import { useDraftPersistence } from "../../hooks/useDraft";
-import { requestImageCrop } from "../../components/GlobalImageCropper";
 import UnifiedMediaPicker, { StickerTile, StickerMaker } from "./UnifiedMediaPicker";
 
 export { StickerTile, StickerMaker };
@@ -474,10 +473,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
           .filter(Boolean);
     if (fallbackFiles.length > 0) {
       e.preventDefault();
-      const processed = await requestImageCrop(fallbackFiles);
-      if (processed && processed.length > 0) {
-        addFiles(processed);
-      }
+      addFiles(fallbackFiles);
       return;
     }
     smartLinkPrompt.handlePasteText(e);

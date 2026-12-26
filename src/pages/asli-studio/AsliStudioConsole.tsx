@@ -1,67 +1,41 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  ArrowRight,
-  Bell,
-  BookmarkPlus,
   Check,
-  ChevronDown,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   Clock,
-  Cloud,
   Copy,
   Download,
-  FileCheck2,
-  FilePlus2,
-  FileText,
-  Film,
+  FileImage,
   Folder,
-  FolderOpen,
   FolderPlus,
+  Frame,
   Grid,
-  History,
+  Home,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
   LayoutTemplate,
   List,
-  Menu,
-  MessageSquare,
-  Moon,
-  MoreHorizontal,
+  Loader2,
+  Mail,
   Palette,
   PenTool,
-  Play,
   Plus,
-  Presentation,
-  Redo2,
   RotateCcw,
-  Save,
   Search,
-  Send,
-  Share2,
+  Settings2,
   ShieldCheck,
   Sliders,
-  SlidersHorizontal,
   Sparkles,
   Star,
-  Sun,
   Trash2,
-  Undo2,
   Upload,
-  Wand2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "../../lib/api";
-import { useApp } from "../../context/AppContext";
-import { Avatar, VerifiedBadge, getAvailabilityStatusMeta } from "../../components/common";
+import { api, fileUrl, uploadFile } from "../../lib/api";
 import { AppSelect } from "../../components/ui/select";
-
-const UserAvatar = Avatar as React.ComponentType<{ user?: any; size?: number; showStatus?: boolean; className?: string }>;
-const UserVerifiedBadge = VerifiedBadge as React.ComponentType<{ user?: any; size?: number; className?: string }>;
+import { useApp } from "../../context/AppContext";
 import {
   type AiStatusInfo,
   type BrandKit,
@@ -82,78 +56,48 @@ import {
   photoProjectToGraphicProject,
 } from "./studioTemplatesData";
 import { triggerDownload } from "./studioExporters";
+import {
+  formatBytesShort,
+  stripImageMetadataAndBuildBlob,
+  type MetadataStripResult,
+} from "./metadataCleaner";
 import GraphicDesignEditor from "./modules/GraphicDesignEditor";
 import VideoEditor from "./modules/VideoEditor";
 import PresentationBuilder from "./modules/PresentationBuilder";
 import DocumentEditor from "./modules/DocumentEditor";
+import EmailBuilderEditor from "./modules/EmailBuilderEditor";
+import { createBlankEmailData } from "./email/emailTemplates";
+import { loadInstalledCustomFonts } from "./customFontsStore";
+import {
+  deleteStudioDraftLocal,
+  loadAllStudioDraftsLocal,
+  loadStudioSession,
+  saveStudioDraftLocal,
+  saveStudioSession,
+} from "./studioDraftStore";
+import UiUxTemplateThumb from "./components/UiUxTemplateThumb";
+import {
+  UI_UX_TEMPLATES,
+  UI_UX_CATEGORIES,
+  UI_UX_COMPLEXITY_FILTERS,
+  buildUiUxNodes,
+  type UiUxCategory,
+  type UiUxComplexity,
+  type UiUxTemplate,
+} from "./uiUxKitData";
 
-type HubSection = "projects" | "templates" | "brand" | "assets" | "trash" | "exports";
-
-const MODULE_META: Record<
-  StudioModuleId,
-  { label: string; short: string; desc: string; icon: any; accent: string }
-> = {
-  graphic: {
-    label: "Graphic & Photo Studio",
-    short: "Desain & Foto",
-    desc: "Multi-artboard, retouch foto, color grading, vektor & ekspor presisi",
-    icon: PenTool,
-    accent: "#FF5364",
-  },
-  photo: {
-    label: "Photo Studio",
-    short: "Edit Foto",
-    desc: "Retouching non-destruktif, Curves, Levels, HSL, Filter & Layer",
-    icon: SlidersHorizontal,
-    accent: "#0F172A",
-  },
-  video: {
-    label: "Video Editor",
-    short: "Video",
-    desc: "Timeline multitrack, keyframe, transisi & render WebM",
-    icon: Film,
-    accent: "#7C3AED",
-  },
-  presentation: {
-    label: "Presentation Builder",
-    short: "Presentasi",
-    desc: "Slide 16:9, grafik data, tabel, presenter mode & ekspor PPTX/PDF",
-    icon: Presentation,
-    accent: "#2563EB",
-  },
-  document: {
-    label: "Document Editor",
-    short: "Dokumen",
-    desc: "Dokumen A4/Letter berhalaman, outline otomatis & ekspor DOCX/PDF",
-    icon: FileText,
-    accent: "#16A34A",
-  },
-};
+type HubSection = "projects" | "templates" | "metadata" | "brand_assets" | "exports" | "trash";
 
 const TEMPLATE_CATEGORIES = [
   "Semua",
-  "Sosial Media",
-  "Presentasi",
-  "Konten Video",
-  "Digital Ads",
-  "Cetak",
-  "Branding",
-  "Event",
-  "Lainnya",
+  "Biometrik & e-KYC",
+  "Ticketing & Booking",
+  "Social Media",
+  "YouTube",
+  "Print & Poster",
+  "Product Photo",
+  "Color Grading",
 ];
-
-interface QuickPresetCard {
-  id: string;
-  label: string;
-  dimLabel: string;
-  category: string;
-  icon: any;
-  bgTint: string;
-  iconBg: string;
-  iconColor: string;
-  isBlank?: boolean;
-  onLaunch: () => void;
-}
 
 function formatDateShort(iso?: string): string {
   if (!iso) return "Baru saja";
@@ -164,158 +108,91 @@ function formatDateShort(iso?: string): string {
   }
 }
 
-function getImageDimensionsFromUrl(url: string): Promise<{ width: number; height: number }> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve({ width: img.naturalWidth || 1200, height: img.naturalHeight || 800 });
-    img.onerror = () => resolve({ width: 1200, height: 800 });
-    img.src = url;
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Gagal membaca file lokal."));
+    reader.readAsDataURL(file);
   });
 }
 
-function normalizeProjectForUnifiedEditor(proj: StudioProject): StudioProject {
+function getImageDimensionsFromUrl(url: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve({ width: img.naturalWidth || 1080, height: img.naturalHeight || 1350 });
+    img.onerror = () => resolve({ width: 1080, height: 1350 });
+    img.src = fileUrl(url);
+  });
+}
+
+function StudioSafeImage({
+  src,
+  alt,
+  className = "",
+  fallbackLabel,
+}: {
+  src?: string;
+  alt: string;
+  className?: string;
+  fallbackLabel?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const resolved = src ? fileUrl(src) : "";
+  useEffect(() => {
+    setFailed(false);
+  }, [resolved]);
+
+  if (!resolved || failed) {
+    return (
+      <div
+        className={`flex flex-col items-center justify-center gap-1 bg-surface2 text-sub ${className}`}
+        aria-label={alt}
+      >
+        <FileImage size={20} className="opacity-60" />
+        {fallbackLabel && <span className="max-w-[90%] truncate text-[10px] opacity-75">{fallbackLabel}</span>}
+      </div>
+    );
+  }
+  return (
+    <img
+      src={resolved}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      className={className}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function normalizeProjectForEditor(proj: StudioProject): StudioProject {
   if (proj.module === "photo" && proj.data && !proj.data.artboards) {
     return {
       ...proj,
+      module: "graphic",
       data: photoProjectToGraphicProject(proj.data, proj.name),
     };
   }
   return proj;
 }
 
-function formatBytesShort(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function scanImageMetadataMarkers(bytes: Uint8Array, mime: string): string[] {
-  const found = new Set<string>();
-  const asciiSlice = (start: number, len: number) => {
-    let out = "";
-    const end = Math.min(bytes.length, start + len);
-    for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]);
-    return out;
-  };
-  if (mime.includes("jpeg") || mime.includes("jpg") || (bytes[0] === 0xff && bytes[1] === 0xd8)) {
-    let i = 2;
-    while (i + 4 < bytes.length) {
-      if (bytes[i] !== 0xff) break;
-      const marker = bytes[i + 1];
-      if (marker === 0xda || marker === 0xd9) break;
-      const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
-      if (marker === 0xe1) {
-        const hdr = asciiSlice(i + 4, 30);
-        if (hdr.startsWith("Exif")) found.add("EXIF / Kamera");
-        if (hdr.includes("ns.adobe.com/xap")) found.add("Adobe XMP");
-      } else if (marker === 0xed) {
-        found.add("IPTC / Photoshop");
-      } else if (marker === 0xfe) {
-        found.add("Komentar JPEG");
-      }
-      i += 2 + Math.max(2, segLen);
-    }
-    const maxScan = Math.min(bytes.length, 65536);
-    for (let j = 0; j < maxScan - 4; j++) {
-      if (bytes[j] === 71 && bytes[j + 1] === 80 && bytes[j + 2] === 83 && bytes[j + 3] === 0) {
-        found.add("Koordinat GPS");
-        break;
-      }
-    }
-  } else if (mime.includes("png") || (bytes[0] === 0x89 && bytes[1] === 0x50)) {
-    let i = 8;
-    while (i + 8 < bytes.length) {
-      const len = (bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3];
-      const tag = asciiSlice(i + 4, 4);
-      if (tag === "eXIf") found.add("PNG EXIF");
-      if (tag === "tEXt" || tag === "iTXt" || tag === "zTXt") found.add("PNG Text / Author Metadata");
-      if (tag === "IEND" || len < 0) break;
-      i += 12 + len;
-    }
-  } else if (mime.includes("webp")) {
-    const hdr = asciiSlice(0, Math.min(bytes.length, 1024));
-    if (hdr.includes("EXIF")) found.add("WebP EXIF");
-    if (hdr.includes("XMP")) found.add("WebP XMP");
-  }
-  return Array.from(found);
-}
-
-interface MetadataStripResult {
-  originalName: string;
-  cleanFilename: string;
-  width: number;
-  height: number;
-  originalSize: number;
-  cleanSize: number;
-  removedTags: string[];
-  cleanBlob: Blob;
-}
-
-async function stripImageMetadataAndBuildBlob(file: File): Promise<MetadataStripResult> {
-  const buf = await file.arrayBuffer();
-  const removedTags = scanImageMetadataMarkers(new Uint8Array(buf), file.type || file.name.toLowerCase());
-  const objUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("File gambar tidak dapat dibaca."));
-      el.src = objUrl;
-    });
-    const w = Math.max(1, img.naturalWidth || 1080);
-    const h = Math.max(1, img.naturalHeight || 1350);
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d")!;
-    ctx.drawImage(img, 0, 0, w, h);
-
-    const outMime =
-      file.type === "image/png"
-        ? "image/png"
-        : file.type === "image/webp"
-          ? "image/webp"
-          : "image/jpeg";
-    const ext = outMime === "image/png" ? "png" : outMime === "image/webp" ? "webp" : "jpg";
-    const cleanBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error("Gagal menulis file gambar bersih."))),
-        outMime,
-        outMime === "image/png" ? undefined : 0.95
-      );
-    });
-    const baseName = file.name.replace(/\.[^/.]+$/, "") || "foto";
-    return {
-      originalName: file.name,
-      cleanFilename: `${baseName}-clean.${ext}`,
-      width: w,
-      height: h,
-      originalSize: file.size,
-      cleanSize: cleanBlob.size,
-      removedTags,
-      cleanBlob,
-    };
-  } finally {
-    URL.revokeObjectURL(objUrl);
-  }
-}
-
-function createMultiArtboardCampaignData(): GraphicProjectData {
-  const base = createBlankGraphicData(1080, 1350, "Instagram Post 1080×1350");
+function createMultiFrameCampaignData(): GraphicProjectData {
+  const base = createBlankGraphicData(1080, 1350, "Slide 1 · IG Post");
   base.artboards.push(
     {
       id: "ab_2",
-      name: "Story 1080×1920",
+      name: "Slide 2 · IG Story",
       x: 1320,
       y: 100,
       width: 1080,
       height: 1920,
-      background: { type: "solid", color: "#0F172A" },
+      background: { type: "solid", color: "#141519" },
     },
     {
       id: "ab_3",
-      name: "Banner 1920×1080",
-      x: 2520,
+      name: "Slide 3 · Banner",
+      x: 2540,
       y: 100,
       width: 1920,
       height: 1080,
@@ -347,54 +224,61 @@ function createMultiArtboardCampaignData(): GraphicProjectData {
       id: "nd_ab3_title",
       artboardId: "ab_3",
       type: "text",
-      name: "Banner Title",
+      name: "Banner Headline",
       x: 120,
       y: 360,
-      width: 1280,
-      height: 180,
+      width: 1200,
+      height: 200,
       rotation: 0,
       opacity: 1,
       fill: { type: "solid", color: "#0F172A" },
-      text: "Multi-Format Campaign Ready",
+      text: "Kampanye Visual Terpadu",
       fontFamily: "DM Sans",
-      fontSize: 68,
+      fontSize: 82,
       fontWeight: 700,
-      lineHeight: 1.12,
-      letterSpacing: -1.2,
+      lineHeight: 1.1,
+      letterSpacing: -1.5,
       textAlign: "left",
     }
   );
   return base;
 }
 
-export default function AsliStudioConsole() {
-  const { me, ws, currentRoomSlug } = useApp() as any;
+export interface AsliStudioConsoleProps {
+  embedded?: boolean;
+  isActive?: boolean;
+  modeSwitcher?: React.ReactNode;
+  onSwitchToMiniStudio?: (e?: React.MouseEvent<HTMLButtonElement>) => void;
+}
 
-  // Theme state (default Light Mode per aslistudio direction)
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("asli_studio_theme") === "dark";
-    } catch {
-      return false;
-    }
-  });
+export default function AsliStudioConsole({
+  embedded = false,
+  isActive = true,
+  modeSwitcher,
+  onSwitchToMiniStudio,
+}: AsliStudioConsoleProps = {}) {
+  const { me, ws, platformNotices } = useApp() as any;
 
   useEffect(() => {
-    document.title = "aslistudio — ASLISPACE";
-    const root = document.documentElement;
-    const prevHadDark = root.classList.contains("dark");
-    if (darkMode) root.classList.add("dark");
-    else root.classList.remove("dark");
-    try {
-      localStorage.setItem("asli_studio_theme", darkMode ? "dark" : "light");
-    } catch {}
-    return () => {
-      if (prevHadDark) root.classList.add("dark");
-      else root.classList.remove("dark");
-    };
-  }, [darkMode]);
+    if (!embedded || isActive) {
+      document.title = "aslistudio — Layout & Photo Studio";
+    }
+  }, [embedded, isActive]);
 
-  // Bootstrap state
+  // Lazy-load extended Google Fonts + persisted user-installed custom fonts
+  useEffect(() => {
+    loadInstalledCustomFonts().catch(() => {});
+    if (typeof document === "undefined") return;
+    if (document.getElementById("aslistudio-extended-fonts-v3")) return;
+    const link = document.createElement("link");
+    link.id = "aslistudio-extended-fonts-v3";
+    link.rel = "stylesheet";
+    link.href =
+      "https://fonts.googleapis.com/css2?family=Alex+Brush&family=Anton&family=Archivo+Black&family=Barlow+Condensed:wght@600;700;800&family=Bebas+Neue&family=Big+Shoulders+Display:wght@700;800&family=Bodoni+Moda:ital,wght@0,500;0,700;1,500;1,700&family=Caveat:wght@600;700&family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,700&family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=DM+Serif+Display:ital@0;1&family=Dancing+Script:wght@600;700&family=Fraunces:ital,wght@0,600;0,700;1,600;1,700&family=Great+Vibes&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,600;0,700;1,400;1,600&family=Manrope:wght@500;600;700;800&family=Montserrat:wght@400;500;600;700;800&family=Oswald:wght@500;600;700&family=Outfit:wght@500;600;700;800&family=Pacifico&family=Playfair+Display:ital,wght@0,500;0,700;1,500;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&family=Sacramento&family=Space+Grotesk:wght@500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@600;700;800&family=Unbounded:wght@500;700;800&display=swap";
+    document.head.appendChild(link);
+  }, []);
+
+  // Bootstrap Data
   const [loading, setLoading] = useState(true);
   const [projects, setProjects] = useState<StudioProjectSummary[]>([]);
   const [customTemplates, setCustomTemplates] = useState<StudioTemplate[]>([]);
@@ -403,13 +287,13 @@ export default function AsliStudioConsole() {
   const [brandKit, setBrandKit] = useState<BrandKit>({
     brand_name: "ASLISPACE",
     colors: [
-      { id: "c1", name: "Deep Navy", hex: "#0F172A" },
-      { id: "c2", name: "ASLISPACE Red", hex: "#FF5364" },
-      { id: "c3", name: "Slate Ink", hex: "#334155" },
+      { id: "c1", name: "Obsidian Ink", hex: "#141519" },
+      { id: "c2", name: "Coral Signal", hex: "#FF5722" },
+      { id: "c3", name: "Crimson Brand", hex: "#FF5364" },
       { id: "c4", name: "Pure Surface", hex: "#FFFFFF" },
     ],
     fonts: [{ id: "f1", role: "Heading", family: "DM Sans", weight: 700 }],
-    logos: [{ id: "l1", name: "ASLISPACE Mark", url: "/assets/aistudio/Asset_1_2x_7df3eec2.png", variant: "dark" }],
+    logos: [],
   });
   const [studioConfig, setStudioConfig] = useState<StudioConsoleConfig>({
     hero_eyebrow: "Mulai Membuat",
@@ -418,109 +302,94 @@ export default function AsliStudioConsole() {
     hero_banner_url: "",
     studio_logo_url: "",
   });
+  const platformStudioBanner = platformNotices?.login_branding;
+  const effectiveHeroBanner = {
+    eyebrow:
+      (typeof platformStudioBanner?.asli_studio_banner_eyebrow === "string" &&
+        platformStudioBanner.asli_studio_banner_eyebrow.trim()) ||
+      studioConfig.hero_eyebrow ||
+      "Mulai Membuat",
+    title:
+      (typeof platformStudioBanner?.asli_studio_banner_title === "string" &&
+        platformStudioBanner.asli_studio_banner_title.trim()) ||
+      studioConfig.hero_title ||
+      "Desain, Edit Foto, dalam Satu Editor",
+    subtitle:
+      (typeof platformStudioBanner?.asli_studio_banner_subtitle === "string" &&
+        platformStudioBanner.asli_studio_banner_subtitle.trim()) ||
+      studioConfig.hero_subtitle ||
+      "Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace.",
+    url:
+      typeof platformStudioBanner?.asli_studio_banner_url === "string"
+        ? platformStudioBanner.asli_studio_banner_url.trim()
+        : studioConfig.hero_banner_url || "",
+  };
   const [exportsLog, setExportsLog] = useState<any[]>([]);
   const [aiStatus, setAiStatus] = useState<AiStatusInfo>({
     configured: false,
     provider: null,
-    message: "AI Photo Studio siap (Hapus Background & Expand Gambar).",
+    message: "Smart Photo Engine siap digunakan.",
   });
 
-  // Hub UI state
-  const [hubSection, setHubSection] = useState<HubSection>("projects");
-  const [activeFolderId, setActiveFolderId] = useState<string>("all");
-  const [moduleFilter, setModuleFilter] = useState<string>("all");
-  const [templateCategory, setTemplateCategory] = useState<string>("Semua");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [sortBy, setSortBy] = useState<"updated" | "name">("updated");
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-  const [sidebarCompact, setSidebarCompact] = useState(false);
-  const [newFolderName, setNewFolderName] = useState("");
-  const [creatingFolder, setCreatingFolder] = useState(false);
-  const [customizeModalOpen, setCustomizeModalOpen] = useState(false);
-  const [configDraft, setConfigDraft] = useState<StudioConsoleConfig>({
-    hero_eyebrow: "Mulai Membuat",
-    hero_title: "Desain, Edit Foto, dalam Satu Editor",
-    hero_subtitle: "Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace.",
-    hero_banner_url: "",
-    studio_logo_url: "",
-  });
-  const [savingConfig, setSavingConfig] = useState(false);
-  const [strippingMeta, setStrippingMeta] = useState(false);
-  const [strippedMetaResult, setStrippedMetaResult] = useState<MetadataStripResult | null>(null);
-
-  // Hub Popovers & Refs
-  const [newDesignMenuOpen, setNewDesignMenuOpen] = useState(false);
-  const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
-  const [projectMenuOpenId, setProjectMenuOpenId] = useState<string | null>(null);
-  const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
-
-  // Active Project Editor state + Undo/Redo stack
-  const [activeProject, setActiveProject] = useState<StudioProject | null>(null);
+  // Figma-style Multi-Tab State (Home tab = null, or active project ID)
+  const [openTabs, setOpenTabs] = useState<StudioProject[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [editorInitialTab, setEditorInitialTab] = useState<"properties" | "adjust" | "effects" | "retouch" | "layers">("properties");
-  const [editorDrawerOpen, setEditorDrawerOpen] = useState(true);
-  const [undoStack, setUndoStack] = useState<any[]>([]);
-  const [redoStack, setRedoStack] = useState<any[]>([]);
-  const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved">("saved");
-  const [editorZoom, setEditorZoom] = useState(0.58);
+
+  // Per-active-tab Editor Undo/Redo & Zoom
+  const [undoMap, setUndoMap] = useState<Record<string, any[]>>({});
+  const [redoMap, setRedoMap] = useState<Record<string, any[]>>({});
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved");
+  const [editorZoom, setEditorZoom] = useState(0.56);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [presenterMode, setPresenterMode] = useState(false);
-  const [shareModalOpen, setShareModalOpen] = useState(false);
-  const [versionsModalOpen, setVersionsModalOpen] = useState(false);
-  const [saveTplModalOpen, setSaveTplModalOpen] = useState(false);
-  const [tplNameDraft, setTplNameDraft] = useState("");
-  const [tplCatDraft, setTplCatDraft] = useState("Kustom Tim");
-  const [commentText, setCommentText] = useState("");
-  const [newBrandColorHex, setNewBrandColorHex] = useState("#2563EB");
-  const [newBrandColorName, setNewBrandColorName] = useState("");
+  const [openingTransition, setOpeningTransition] = useState<{ title: string; subtitle: string } | null>(null);
 
-  const autosaveTimerRef = useRef<any>(null);
+  // Hub Navigation & Filtering
+  const [hubSection, setHubSection] = useState<HubSection>("projects");
+  const [activeFolderId, setActiveFolderId] = useState<string>("all");
+  const [templateCategory, setTemplateCategory] = useState<string>("Semua");
+  const [hubUiUxCat, setHubUiUxCat] = useState<"Semua" | UiUxCategory>("Semua");
+  const [hubUiUxLvl, setHubUiUxLvl] = useState<"Semua" | UiUxComplexity>("Semua");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+
+  // Metadata Stripper State (Homepage Quick Card + Dedicated Metadata View)
+  const [strippingMeta, setStrippingMeta] = useState(false);
+  const [metaHistory, setMetaHistory] = useState<MetadataStripResult[]>([]);
+
+  // Studio Banner / Logo Customizer Modal
+  const [customizeModalOpen, setCustomizeModalOpen] = useState(false);
+  const [configDraft, setConfigDraft] = useState<StudioConsoleConfig>(studioConfig);
+  const [savingConfig, setSavingConfig] = useState(false);
+
+  // Brand Kit quick add
+  const [newColorHex, setNewColorHex] = useState("#FF5722");
+  const [newColorName, setNewColorName] = useState("");
+
+  // Save As Template modal
+  const [saveTplOpen, setSaveTplOpen] = useState(false);
+  const [tplNameDraft, setTplNameDraft] = useState("");
+
+  // Refs
+  const autosaveRef = useRef<any>(null);
+  const dirtyProjectsRef = useRef<Map<string, StudioProject>>(new Map());
+  const sessionRestoredRef = useRef(false);
   const lastUndoAtRef = useRef<number>(0);
+  const deviceImportRef = useRef<HTMLInputElement>(null);
+  const metaDropInputRef = useRef<HTMLInputElement>(null);
   const assetUploadRef = useRef<HTMLInputElement>(null);
   const brandLogoUploadRef = useRef<HTMLInputElement>(null);
-  const deviceImportInputRef = useRef<HTMLInputElement>(null);
-  const metaStripInputRef = useRef<HTMLInputElement>(null);
   const heroBannerUploadRef = useRef<HTMLInputElement>(null);
   const studioLogoUploadRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const presetStripRef = useRef<HTMLDivElement>(null);
 
-  // Lazy-load decorative aslistudio fonts when Console mounts (keeps main ASLISPACE boot fast)
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    if (document.getElementById("aslistudio-extended-fonts")) return;
-    const link = document.createElement("link");
-    link.id = "aslistudio-extended-fonts";
-    link.rel = "stylesheet";
-    link.href =
-      "https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Big+Shoulders+Display:wght@700;800&family=Bodoni+Moda:ital,wght@0,500;0,700;1,500;1,700&family=Caveat:wght@600;700&family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,700&family=DM+Serif+Display:ital@0;1&family=Dancing+Script:wght@600;700&family=Fraunces:ital,wght@0,600;0,700;1,600;1,700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,600;0,700;1,400;1,600&family=Manrope:wght@500;600;700;800&family=Oswald:wght@500;600;700&family=Outfit:wght@500;600;700;800&family=Pacifico&family=Sacramento&family=Space+Grotesk:wght@500;600;700&family=Syne:wght@600;700;800&family=Unbounded:wght@500;700;800&display=swap";
-    document.head.appendChild(link);
-  }, []);
-
-  // Close open popovers/dropdowns on outside pointerdown or Escape
-  useEffect(() => {
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest("[data-studio-popover='true']")) return;
-      setNewDesignMenuOpen(false);
-      setNotifPopoverOpen(false);
-      setProjectMenuOpenId(null);
-      setHeaderMoreOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setNewDesignMenuOpen(false);
-        setNotifPopoverOpen(false);
-        setProjectMenuOpenId(null);
-        setHeaderMoreOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, []);
+  const activeProject = useMemo(
+    () => (activeTabId ? openTabs.find((t) => t.id === activeTabId) || null : null),
+    [openTabs, activeTabId]
+  );
 
   const canAccessStudio = useMemo(() => {
     if (!me?.user_id) return false;
@@ -529,10 +398,47 @@ export default function AsliStudioConsole() {
     return role === "super_admin" || me?.can_access_mini_studio === true;
   }, [me, ws]);
 
+  // Persist Active Project (Backend + Local Draft Cleanup)
+  const persistProjectNow = useCallback(async (proj: StudioProject) => {
+    setSaveState("saving");
+    saveStudioDraftLocal(proj).catch(() => {});
+    try {
+      const { data } = await api.patch(`/asli-studio/projects/${proj.id}`, {
+        name: proj.name,
+        data: proj.data,
+        share_settings: proj.share_settings,
+      });
+      dirtyProjectsRef.current.delete(proj.id);
+      setProjects((prev) =>
+        prev.map((p) => (p.id === proj.id ? { ...p, name: data.name, updated_at: data.updated_at } : p))
+      );
+      setSaveState("saved");
+    } catch {
+      setSaveState("dirty");
+    }
+  }, []);
+
+  const flushDirtyProjects = useCallback(() => {
+    if (autosaveRef.current) {
+      clearTimeout(autosaveRef.current);
+      autosaveRef.current = null;
+    }
+    const pending = Array.from(dirtyProjectsRef.current.values());
+    if (pending.length === 0) return;
+    pending.forEach((proj) => {
+      saveStudioDraftLocal(proj).catch(() => {});
+      persistProjectNow(proj);
+    });
+  }, [persistProjectNow]);
+
   const fetchBootstrap = useCallback(async () => {
     try {
-      const { data } = await api.get("/asli-studio/bootstrap");
-      setProjects(data.projects || []);
+      const [{ data }, localDrafts] = await Promise.all([
+        api.get("/asli-studio/bootstrap"),
+        loadAllStudioDraftsLocal(),
+      ]);
+      const serverProjects: StudioProjectSummary[] = data.projects || [];
+      setProjects(serverProjects);
       setCustomTemplates(data.custom_templates || []);
       setFolders(data.folders || []);
       setAssets(data.assets || []);
@@ -543,22 +449,114 @@ export default function AsliStudioConsole() {
       }
       setExportsLog(data.exports || []);
       if (data.ai_status) setAiStatus(data.ai_status);
+
+      // Restore previous open editor session & unsaved IndexedDB drafts after refresh or menu navigation
+      if (!sessionRestoredRef.current) {
+        sessionRestoredRef.current = true;
+        const savedSession = loadStudioSession();
+        const validHubSections: HubSection[] = ["projects", "templates", "metadata", "brand_assets", "exports", "trash"];
+        if (savedSession?.hubSection && validHubSections.includes(savedSession.hubSection as HubSection)) {
+          setHubSection(savedSession.hubSection as HubSection);
+        }
+
+        const draftById = new Map(localDrafts.map((d) => [d.id, d]));
+        const aliveIds = new Set(serverProjects.filter((p) => !p.trashed).map((p) => p.id));
+        const idsToRestore = (savedSession?.openTabIds || []).filter((id) => aliveIds.has(id) || draftById.has(id));
+        if (savedSession?.activeTabId && !idsToRestore.includes(savedSession.activeTabId) && (aliveIds.has(savedSession.activeTabId) || draftById.has(savedSession.activeTabId))) {
+          idsToRestore.push(savedSession.activeTabId);
+        }
+
+        if (idsToRestore.length > 0) {
+          const restoredTabs: StudioProject[] = [];
+          await Promise.all(
+            idsToRestore.slice(0, 6).map(async (id) => {
+              const localDraft = draftById.get(id);
+              let serverProj: StudioProject | null = null;
+              if (aliveIds.has(id)) {
+                try {
+                  const res = await api.get(`/asli-studio/projects/${id}`);
+                  serverProj = normalizeProjectForEditor(res.data);
+                } catch {
+                  // fallback to local draft
+                }
+              }
+              if (localDraft && serverProj) {
+                const srvTs = serverProj.updated_at ? new Date(serverProj.updated_at).getTime() : 0;
+                const chosen = localDraft.savedAt > srvTs + 1500 ? normalizeProjectForEditor(localDraft.project) : serverProj;
+                restoredTabs.push(chosen);
+                if (localDraft.savedAt > srvTs + 1500) {
+                  persistProjectNow(chosen);
+                }
+              } else if (localDraft) {
+                restoredTabs.push(normalizeProjectForEditor(localDraft.project));
+              } else if (serverProj) {
+                restoredTabs.push(serverProj);
+              }
+            })
+          );
+
+          if (restoredTabs.length > 0) {
+            setOpenTabs(restoredTabs);
+            const targetActive =
+              savedSession?.activeTabId && restoredTabs.some((t) => t.id === savedSession.activeTabId)
+                ? savedSession.activeTabId
+                : null;
+            if (targetActive) {
+              const act = restoredTabs.find((t) => t.id === targetActive);
+              const onlyImg =
+                act &&
+                (act.module === "photo" ||
+                  (act.data?.nodes?.length > 0 && act.data.nodes.every((n: any) => n.type === "image")));
+              setEditorInitialTab(onlyImg ? "adjust" : "properties");
+              setActiveTabId(targetActive);
+            }
+          }
+        }
+      }
     } catch (err: any) {
-      toast.error(err?.response?.data?.detail || "Gagal memuat aslistudio.");
+      toast.error(err?.response?.data?.detail || "Gagal memuat data aslistudio.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [persistProjectNow]);
 
   useEffect(() => {
-    if (canAccessStudio) {
-      fetchBootstrap();
-    } else {
-      setLoading(false);
-    }
+    if (canAccessStudio) fetchBootstrap();
+    else setLoading(false);
   }, [canAccessStudio, fetchBootstrap]);
 
-  // Ctrl+K shortcut in Homepage Console to focus Search
+  // Persist active editing session (open tabs, active project, hub section) so switching menus or refreshing never loses place
+  useEffect(() => {
+    if (!sessionRestoredRef.current) return;
+    saveStudioSession({
+      activeTabId,
+      openTabIds: openTabs.map((t) => t.id),
+      hubSection,
+    });
+  }, [activeTabId, openTabs, hubSection]);
+
+  // Flush dirty drafts immediately on tab hide, page reload, studio switch, or component unmount
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") flushDirtyProjects();
+    };
+    const onBeforeUnload = () => flushDirtyProjects();
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", onBeforeUnload);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", onBeforeUnload);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      flushDirtyProjects();
+    };
+  }, [flushDirtyProjects]);
+
+  useEffect(() => {
+    if (!isActive) flushDirtyProjects();
+  }, [isActive, flushDirtyProjects]);
+
+  // Ctrl+K search shortcut on Home Hub
   useEffect(() => {
     if (activeProject) return;
     const onKey = (e: KeyboardEvent) => {
@@ -571,240 +569,444 @@ export default function AsliStudioConsole() {
     return () => window.removeEventListener("keydown", onKey);
   }, [activeProject]);
 
-  // Autosave active project after 1.1s idle
-  const persistProjectNow = useCallback(async (proj: StudioProject) => {
-    setSaveState("saving");
-    try {
-      const { data } = await api.patch(`/asli-studio/projects/${proj.id}`, {
-        name: proj.name,
-        data: proj.data,
-        share_settings: proj.share_settings,
-      });
-      setProjects((prev) =>
-        prev.map((p) => (p.id === proj.id ? { ...p, name: data.name, updated_at: data.updated_at } : p))
-      );
-      setSaveState("saved");
-    } catch {
-      setSaveState("unsaved");
-    }
-  }, []);
-
+  // Update Active Project Data with Undo Stack & Instant Local + Fast Cloud Autosave
   const handleProjectDataChange = useCallback(
     (nextData: any) => {
+      if (!activeTabId) return;
       const now = Date.now();
-      const shouldPushUndo = now - lastUndoAtRef.current > 450;
+      const shouldPushUndo = now - lastUndoAtRef.current > 420;
       lastUndoAtRef.current = now;
 
-      setActiveProject((prev) => {
-        if (!prev) return prev;
-        if (shouldPushUndo) {
-          setUndoStack((u) => [...u.slice(-29), prev.data]);
-          setRedoStack([]);
-        }
-        const updated = { ...prev, data: nextData, updated_at: new Date().toISOString() };
-        setSaveState("unsaved");
-        if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-        autosaveTimerRef.current = setTimeout(() => {
-          persistProjectNow(updated);
-        }, 1400);
-        return updated;
-      });
+      setOpenTabs((tabs) =>
+        tabs.map((tab) => {
+          if (tab.id !== activeTabId) return tab;
+          if (shouldPushUndo) {
+            setUndoMap((prev) => ({
+              ...prev,
+              [tab.id]: [...(prev[tab.id] || []).slice(-29), tab.data],
+            }));
+            setRedoMap((prev) => ({ ...prev, [tab.id]: [] }));
+          }
+          const updated: StudioProject = { ...tab, data: nextData, updated_at: new Date().toISOString() };
+          dirtyProjectsRef.current.set(updated.id, updated);
+          saveStudioDraftLocal(updated).catch(() => {});
+          setSaveState("dirty");
+          if (autosaveRef.current) clearTimeout(autosaveRef.current);
+          autosaveRef.current = setTimeout(() => persistProjectNow(updated), 650);
+          return updated;
+        })
+      );
     },
-    [persistProjectNow]
+    [activeTabId, persistProjectNow]
+  );
+
+  const handleRenameActiveProject = useCallback(
+    (nextName: string) => {
+      if (!activeProject) return;
+      const updated = { ...activeProject, name: nextName, updated_at: new Date().toISOString() };
+      dirtyProjectsRef.current.set(updated.id, updated);
+      setOpenTabs((tabs) => tabs.map((t) => (t.id === activeProject.id ? updated : t)));
+      persistProjectNow(updated);
+    },
+    [activeProject, persistProjectNow]
   );
 
   const handleUndo = useCallback(() => {
-    if (!activeProject || undoStack.length === 0) return;
-    const prevData = undoStack[undoStack.length - 1];
-    setUndoStack((u) => u.slice(0, -1));
-    setRedoStack((r) => [...r, activeProject.data]);
-    const updated = { ...activeProject, data: prevData };
-    setActiveProject(updated);
+    if (!activeProject) return;
+    const stack = undoMap[activeProject.id] || [];
+    if (stack.length === 0) return;
+    const prevData = stack[stack.length - 1];
+    setUndoMap((m) => ({ ...m, [activeProject.id]: stack.slice(0, -1) }));
+    setRedoMap((m) => ({ ...m, [activeProject.id]: [...(m[activeProject.id] || []), activeProject.data] }));
+    const updated = { ...activeProject, data: prevData, updated_at: new Date().toISOString() };
+    dirtyProjectsRef.current.set(updated.id, updated);
+    setOpenTabs((tabs) => tabs.map((t) => (t.id === activeProject.id ? updated : t)));
     persistProjectNow(updated);
-  }, [activeProject, undoStack, persistProjectNow]);
+  }, [activeProject, undoMap, persistProjectNow]);
 
   const handleRedo = useCallback(() => {
-    if (!activeProject || redoStack.length === 0) return;
-    const nextData = redoStack[redoStack.length - 1];
-    setRedoStack((r) => r.slice(0, -1));
-    setUndoStack((u) => [...u, activeProject.data]);
-    const updated = { ...activeProject, data: nextData };
-    setActiveProject(updated);
-    persistProjectNow(updated);
-  }, [activeProject, redoStack, persistProjectNow]);
-
-  // Global Undo/Redo/Save shortcuts when editing
-  useEffect(() => {
     if (!activeProject) return;
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-        return;
-      }
-      const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
-        e.preventDefault();
-        handleUndo();
-      } else if ((mod && e.key.toLowerCase() === "y") || (mod && e.shiftKey && e.key.toLowerCase() === "z")) {
-        e.preventDefault();
-        handleRedo();
-      } else if (mod && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        persistProjectNow(activeProject);
-        toast.success("Proyek tersimpan.");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [activeProject, handleUndo, handleRedo, persistProjectNow]);
+    const stack = redoMap[activeProject.id] || [];
+    if (stack.length === 0) return;
+    const nextData = stack[stack.length - 1];
+    setRedoMap((m) => ({ ...m, [activeProject.id]: stack.slice(0, -1) }));
+    setUndoMap((m) => ({ ...m, [activeProject.id]: [...(m[activeProject.id] || []), activeProject.data] }));
+    const updated = { ...activeProject, data: nextData, updated_at: new Date().toISOString() };
+    dirtyProjectsRef.current.set(updated.id, updated);
+    setOpenTabs((tabs) => tabs.map((t) => (t.id === activeProject.id ? updated : t)));
+    persistProjectNow(updated);
+  }, [activeProject, redoMap, persistProjectNow]);
 
-  // Create & Open Project (Routes photo templates/actions smoothly into unified Graphic + Photo flow)
+  // Open / Create Project in Figma Tab Bar
+  const openProjectInTab = useCallback(
+    (proj: StudioProject, initTab: "properties" | "adjust" | "effects" | "retouch" | "layers" = "properties") => {
+      const normalized = normalizeProjectForEditor(proj);
+      setOpenTabs((prev) => {
+        const exists = prev.some((t) => t.id === normalized.id);
+        return exists ? prev.map((t) => (t.id === normalized.id ? normalized : t)) : [...prev, normalized];
+      });
+      setEditorInitialTab(initTab);
+      setActiveTabId(normalized.id);
+      setSaveState("saved");
+      setEditorZoom(normalized.module === "email" ? 1 : 0.56);
+    },
+    []
+  );
+
   const createAndOpenProject = useCallback(
     async (
-      moduleId: StudioModuleId,
+      moduleId: StudioModuleId = "graphic",
       name?: string,
       templateData?: any,
       initialTab: "properties" | "adjust" | "effects" | "retouch" | "layers" = "properties"
     ) => {
+      const isPhotoFlow = moduleId === "photo";
+      const isEmailFlow = moduleId === "email";
+      const displayName =
+        name || (isPhotoFlow ? "Retouch Foto Baru" : isEmailFlow ? "Email Campaign Baru" : "Desain Layout Baru");
+      setOpeningTransition({
+        title: displayName,
+        subtitle: isPhotoFlow
+          ? "Menyiapkan ruang retouch foto..."
+          : isEmailFlow
+            ? "Menyiapkan Email Builder..."
+            : "Menyiapkan kanvas kerja aslistudio...",
+      });
       try {
-        const isUnifiedPhoto = moduleId === "photo";
-        const effectiveModule: StudioModuleId = isUnifiedPhoto ? "graphic" : moduleId;
+        const effectiveModule: StudioModuleId = isPhotoFlow ? "graphic" : moduleId;
         let preparedData: any;
         if (templateData) {
           const cloned = JSON.parse(JSON.stringify(templateData));
-          preparedData = isUnifiedPhoto && !cloned.artboards ? photoProjectToGraphicProject(cloned, name || "Edit Foto") : cloned;
+          preparedData = isPhotoFlow && !cloned.artboards ? photoProjectToGraphicProject(cloned, name || "Retouch Foto") : cloned;
         } else {
-          preparedData = isUnifiedPhoto ? createPhotoGraphicData() : createDefaultDataForModule(effectiveModule);
+          preparedData = isPhotoFlow
+            ? createPhotoGraphicData()
+            : effectiveModule === "graphic"
+              ? createBlankGraphicData(1080, 1350, "Slide 1")
+              : createDefaultDataForModule(effectiveModule);
         }
 
         const payload = {
           module: effectiveModule,
-          name: name || (isUnifiedPhoto ? "Edit Foto Studio" : "Graphic Design Baru"),
+          name: displayName,
           folder_id: activeFolderId !== "all" && activeFolderId !== "starred" ? activeFolderId : null,
           data: preparedData,
         };
-        const { data } = await api.post("/asli-studio/projects", payload);
+        const [{ data }] = await Promise.all([
+          api.post("/asli-studio/projects", payload),
+          new Promise<void>((resolve) => setTimeout(resolve, 1950)),
+        ]);
         setProjects((prev) => [data, ...prev]);
-        setEditorInitialTab(isUnifiedPhoto ? (initialTab === "properties" ? "adjust" : initialTab) : initialTab);
-        setEditorDrawerOpen(true);
-        setActiveProject(normalizeProjectForUnifiedEditor(data));
-        setUndoStack([]);
-        setRedoStack([]);
-        setSaveState("saved");
-        setEditorZoom(isUnifiedPhoto ? 0.68 : 0.56);
-        setNewDesignMenuOpen(false);
-        setHeaderMoreOpen(false);
+        openProjectInTab(data, isPhotoFlow ? "adjust" : initialTab);
       } catch (err: any) {
-        toast.error(err?.response?.data?.detail || "Gagal membuat proyek baru.");
+        toast.error(err?.response?.data?.detail || "Gagal membuat desain baru.");
+      } finally {
+        setOpeningTransition(null);
       }
     },
-    [activeFolderId]
+    [activeFolderId, openProjectInTab]
   );
 
-  const openExistingProject = useCallback(async (id: string) => {
-    try {
-      const { data } = await api.get(`/asli-studio/projects/${id}`);
-      const normalized = normalizeProjectForUnifiedEditor(data);
-      const hasOnlyImage =
-        (data.module === "photo") ||
-        (normalized.data?.nodes?.length > 0 && normalized.data.nodes.every((n: any) => n.type === "image"));
-      setEditorInitialTab(hasOnlyImage ? "adjust" : "properties");
-      setEditorDrawerOpen(true);
-      setActiveProject(normalized);
-      setUndoStack([]);
-      setRedoStack([]);
-      setSaveState("saved");
-      setEditorZoom(0.58);
-      setHeaderMoreOpen(false);
-    } catch {
-      toast.error("Gagal membuka proyek.");
-    }
-  }, []);
-
-  // Shared Asset Uploader across all modules
-  const handleUploadAsset = useCallback(async (file: File): Promise<StudioAsset | null> => {
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const { data: up } = await api.post("/upload", fd, {
-        headers: { "Content-Type": "multipart/form-data" },
+  const openExistingProject = useCallback(
+    async (id: string) => {
+      const already = openTabs.find((t) => t.id === id);
+      const summary = projects.find((p) => p.id === id);
+      if (already) {
+        setOpeningTransition({
+          title: already.name,
+          subtitle: "Membuka ruang kerja desain...",
+        });
+        await new Promise<void>((resolve) => setTimeout(resolve, 420));
+        setActiveTabId(already.id);
+        setOpeningTransition(null);
+        return;
+      }
+      setOpeningTransition({
+        title: summary?.name || "Membuka Desain",
+        subtitle: "Memuat layer dan kanvas aslistudio...",
       });
-      const url = up.url || `/api/files/${up.id}`;
-      const type: StudioAsset["type"] = file.type.startsWith("video/")
-        ? "video"
-        : file.type.startsWith("audio/")
-          ? "audio"
-          : file.type.includes("svg")
-            ? "vector"
-            : "image";
+      try {
+        const [{ data }, localDrafts] = await Promise.all([
+          api.get(`/asli-studio/projects/${id}`),
+          loadAllStudioDraftsLocal(),
+          new Promise<void>((resolve) => setTimeout(resolve, 1950)),
+        ]);
+        let normalized = normalizeProjectForEditor(data);
+        const localDraft = localDrafts.find((d) => d.id === id);
+        if (localDraft) {
+          const srvTs = normalized.updated_at ? new Date(normalized.updated_at).getTime() : 0;
+          if (localDraft.savedAt > srvTs + 1500) {
+            normalized = normalizeProjectForEditor(localDraft.project);
+            persistProjectNow(normalized);
+          }
+        }
+        const onlyImg =
+          data.module === "photo" ||
+          (normalized.data?.nodes?.length > 0 && normalized.data.nodes.every((n: any) => n.type === "image"));
+        openProjectInTab(normalized, onlyImg ? "adjust" : "properties");
+      } catch {
+        toast.error("Gagal membuka proyek.");
+      } finally {
+        setOpeningTransition(null);
+      }
+    },
+    [openTabs, projects, openProjectInTab, persistProjectNow]
+  );
+
+  const closeTab = (tabId: string) => {
+    const dirty = dirtyProjectsRef.current.get(tabId);
+    if (dirty) persistProjectNow(dirty);
+    setOpenTabs((prev) => {
+      const next = prev.filter((t) => t.id !== tabId);
+      if (activeTabId === tabId) {
+        setActiveTabId(next.length > 0 ? next[next.length - 1].id : null);
+      }
+      return next;
+    });
+  };
+
+  // Asset Upload (uses official ASLISPACE uploadFile — preserves multipart boundary!)
+  const handleUploadAsset = useCallback(async (file: File): Promise<StudioAsset | null> => {
+    const type: StudioAsset["type"] = file.type.startsWith("video/")
+      ? "video"
+      : file.type.startsWith("audio/")
+        ? "audio"
+        : file.type.includes("svg")
+          ? "vector"
+          : "image";
+    try {
+      const up = await uploadFile(file, { skipCompress: type !== "image" });
+      const rawUrl = up?.url || (up?.id ? `/api/files/${up.id}` : "");
+      if (!rawUrl || rawUrl.includes("undefined")) {
+        throw new Error("Respon unggah tidak memiliki URL file.");
+      }
       const { data: saved } = await api.post("/asli-studio/assets", {
         name: file.name,
         type,
         category: "Unggahan",
-        url,
-        mime_type: file.type,
+        url: rawUrl,
+        mime_type: file.type || up?.content_type || "image/png",
         size: file.size,
       });
       setAssets((prev) => [saved, ...prev]);
-      toast.success(`Aset "${file.name}" ditambahkan ke pustaka.`);
       return saved;
-    } catch {
-      toast.error("Gagal mengunggah aset.");
+    } catch (err: any) {
+      // Resilient local fallback for images so importing a photo into the canvas NEVER stalls
+      if (type === "image") {
+        try {
+          const dataUrl = await readFileAsDataUrl(file);
+          toast.warning("Disisipkan langsung dari perangkat (mode lokal)");
+          return {
+            id: `local_${Date.now()}`,
+            name: file.name,
+            type: "image",
+            category: "Lokal",
+            url: dataUrl,
+            mime_type: file.type || "image/png",
+            size: file.size,
+            starred: false,
+            created_at: new Date().toISOString(),
+          };
+        } catch {
+          // fall through
+        }
+      }
+      toast.error(err?.response?.data?.detail || "Gagal mengunggah aset.");
       return null;
     }
   }, []);
 
-  // Device file import -> opens directly inside Unified Graphic + Photo Editor on Adjust tab!
-  const handleOpenDeviceImageFile = useCallback(
-    async (file: File) => {
-      const saved = await handleUploadAsset(file);
-      if (!saved) return;
-      const dims = await getImageDimensionsFromUrl(saved.url);
-      const cleanName = file.name.replace(/\.[^/.]+$/, "") || "Foto Impor";
-      const data = createPhotoGraphicData(saved.url, Math.min(2400, Math.max(600, dims.width)), Math.min(2400, Math.max(450, dims.height)));
-      await createAndOpenProject("graphic", cleanName, data, "adjust");
-    },
-    [handleUploadAsset, createAndOpenProject]
-  );
+  const handleDeleteAsset = useCallback(async (assetId: string) => {
+    setAssets((prev) => prev.filter((a) => a.id !== assetId));
+    if (!assetId.startsWith("local_")) {
+      try {
+        await api.delete(`/asli-studio/assets/${assetId}`);
+        toast.success("Aset dihapus dari pustaka");
+      } catch {
+        toast.error("Gagal menghapus aset di server.");
+      }
+    }
+  }, []);
 
-  const handleStripImageMetadataFile = useCallback(async (file: File) => {
-    if (!file.type.startsWith("image/")) {
-      toast.error("Pilih file gambar JPG, PNG, atau WebP.");
+  const handleImportImageToEditor = async (file: File) => {
+    const saved = await handleUploadAsset(file);
+    let imgSrc = saved?.url || "";
+    if (!imgSrc) {
+      try {
+        imgSrc = await readFileAsDataUrl(file);
+      } catch {
+        toast.error("Gagal membaca file foto.");
+        return;
+      }
+    }
+    const resolved = fileUrl(imgSrc);
+    const dims = await getImageDimensionsFromUrl(resolved);
+    const cleanName = file.name.replace(/\.[^/.]+$/, "") || "Foto Studio";
+    const data = createPhotoGraphicData(
+      resolved,
+      Math.min(2400, Math.max(600, dims.width)),
+      Math.min(2400, Math.max(450, dims.height))
+    );
+    await createAndOpenProject("graphic", cleanName, data, "adjust");
+    toast.success(`Foto "${cleanName}" berhasil diimpor ke kanvas`);
+  };
+
+  // Remove Metadata Handler (Single or Batch)
+  const handleCleanMetadataFiles = async (files: FileList | File[]) => {
+    const imgs = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (imgs.length === 0) {
+      toast.error("Pilih file gambar (JPG, PNG, atau WebP).");
       return;
     }
     setStrippingMeta(true);
     try {
-      const res = await stripImageMetadataAndBuildBlob(file);
-      setStrippedMetaResult(res);
-      triggerDownload(res.cleanBlob, res.cleanFilename);
-      toast.success(`Metadata bersih! Mengunduh ${res.cleanFilename}`);
+      const batch: MetadataStripResult[] = [];
+      for (const file of imgs) {
+        const res = await stripImageMetadataAndBuildBlob(file);
+        triggerDownload(res.cleanBlob, res.cleanFilename);
+        batch.push(res);
+      }
+      setMetaHistory((prev) => [...batch, ...prev].slice(0, 20));
+      toast.success(`${batch.length} gambar bersih tanpa EXIF/GPS & otomatis diunduh`);
     } catch (err: any) {
       toast.error(err?.message || "Gagal membersihkan metadata gambar.");
     } finally {
       setStrippingMeta(false);
     }
-  }, []);
+  };
+
+  // Project Actions (Star, Duplicate, Trash, Restore, Delete Permanently)
+  const toggleStarProject = async (proj: StudioProjectSummary) => {
+    try {
+      await api.patch(`/asli-studio/projects/${proj.id}`, { starred: !proj.starred });
+      setProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, starred: !proj.starred } : p)));
+    } catch {}
+  };
+
+  const duplicateProject = async (proj: StudioProjectSummary) => {
+    try {
+      const { data: full } = await api.get(`/asli-studio/projects/${proj.id}`);
+      const { data: copy } = await api.post("/asli-studio/projects", {
+        module: full.module,
+        name: `${full.name} (Salinan)`,
+        folder_id: full.folder_id || null,
+        data: full.data,
+      });
+      setProjects((prev) => [copy, ...prev]);
+      toast.success("Proyek diduplikasi");
+    } catch {
+      toast.error("Gagal menduplikasi proyek");
+    }
+  };
+
+  const trashProject = async (id: string) => {
+    try {
+      await api.patch(`/asli-studio/projects/${id}`, { trashed: true });
+      setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, trashed: true } : p)));
+      closeTab(id);
+      toast.success("Proyek dipindahkan ke Sampah");
+    } catch {}
+  };
+
+  const restoreProject = async (id: string) => {
+    try {
+      await api.patch(`/asli-studio/projects/${id}`, { trashed: false });
+      setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, trashed: false } : p)));
+      toast.success("Proyek dipulihkan");
+    } catch {}
+  };
+
+  const deleteProjectPermanently = async (id: string) => {
+    try {
+      await api.delete(`/asli-studio/projects/${id}`);
+      deleteStudioDraftLocal(id).catch(() => {});
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+      toast.success("Proyek dihapus permanen");
+    } catch {}
+  };
+
+  // Folder Create
+  const handleCreateFolder = async () => {
+    const clean = newFolderName.trim();
+    if (!clean) return;
+    try {
+      const { data } = await api.post("/asli-studio/folders", { name: clean, scope: "projects" });
+      setFolders((prev) => [...prev, data]);
+      setNewFolderName("");
+      setCreatingFolder(false);
+      toast.success(`Folder "${clean}" dibuat`);
+    } catch {
+      toast.error("Gagal membuat folder");
+    }
+  };
+
+  // Studio Banner & Logo Customizer Save
+  const handleUploadConfigImage = async (file: File, field: "hero_banner_url" | "studio_logo_url") => {
+    const saved = await handleUploadAsset(file);
+    if (saved?.url) {
+      setConfigDraft((prev) => ({ ...prev, [field]: saved.url }));
+      toast.success("Gambar berhasil diunggah");
+    }
+  };
 
   const handleSaveStudioConfig = async () => {
-    if (savingConfig) return;
     setSavingConfig(true);
     try {
-      const { data } = await api.patch("/asli-studio/config", configDraft);
+      const { data } = await api.patch("/asli-studio/config", {
+        studio_logo_url: configDraft.studio_logo_url || "",
+      });
       setStudioConfig(data);
       setConfigDraft(data);
       setCustomizeModalOpen(false);
-      toast.success("Tampilan beranda & logo aslistudio diperbarui.");
-    } catch (err: any) {
-      toast.error(err?.response?.data?.detail || "Gagal menyimpan kustomisasi tampilan.");
+      toast.success("Logo aslistudio diperbarui");
+    } catch {
+      toast.error("Gagal menyimpan kustomisasi");
     } finally {
       setSavingConfig(false);
     }
   };
 
-  const handleLogExport = useCallback(
+  // Brand Kit Updates
+  const handleAddBrandColor = async () => {
+    const nextColors = [
+      ...brandKit.colors,
+      { id: `c_${Date.now()}`, name: newColorName.trim() || newColorHex.toUpperCase(), hex: newColorHex },
+    ];
+    const nextKit = { ...brandKit, colors: nextColors };
+    setBrandKit(nextKit);
+    setNewColorName("");
+    try {
+      await api.patch("/asli-studio/brand-kit", nextKit);
+      toast.success("Warna ditambahkan ke Brand Kit");
+    } catch {}
+  };
+
+  const handleRemoveBrandColor = async (id: string) => {
+    const nextKit = { ...brandKit, colors: brandKit.colors.filter((c) => c.id !== id) };
+    setBrandKit(nextKit);
+    try {
+      await api.patch("/asli-studio/brand-kit", nextKit);
+    } catch {}
+  };
+
+  const handleUploadBrandLogo = async (file: File) => {
+    const saved = await handleUploadAsset(file);
+    if (!saved) return;
+    const nextKit = {
+      ...brandKit,
+      logos: [...brandKit.logos, { id: `lg_${Date.now()}`, name: file.name.replace(/\.[^/.]+$/, ""), url: saved.url, variant: "custom" }],
+    };
+    setBrandKit(nextKit);
+    try {
+      await api.patch("/asli-studio/brand-kit", nextKit);
+      toast.success("Logo ditambahkan ke Brand Kit");
+    } catch {}
+  };
+
+  // Log Export & Save Snapshot / Template
+  const handleExportLogged = useCallback(
     async (format: string, detail: string) => {
       if (!activeProject) return;
-      toast.success(`Ekspor ${format} berhasil (${detail}).`);
       try {
         const { data } = await api.post("/asli-studio/exports", {
           project_id: activeProject.id,
@@ -819,2258 +1021,1406 @@ export default function AsliStudioConsole() {
     [activeProject]
   );
 
-  const handleSaveAsTemplate = async () => {
+  const handleSaveSnapshot = async () => {
     if (!activeProject) return;
     try {
-      const { data } = await api.post("/asli-studio/templates", {
-        name: tplNameDraft.trim() || `${activeProject.name} Template`,
-        module: activeProject.module,
-        category: tplCatDraft.trim() || "Kustom Tim",
-        description: `Template dari proyek ${activeProject.name}`,
-        accent: MODULE_META[activeProject.module].accent,
-        data: activeProject.data,
-      });
-      setCustomTemplates((prev) => [data, ...prev]);
-      setSaveTplModalOpen(false);
-      setTplNameDraft("");
-      toast.success("Template kustom berhasil dipublikasikan ke Template Center.");
-    } catch {
-      toast.error("Gagal menyimpan template.");
-    }
-  };
-
-  const handleCreateSnapshot = async () => {
-    if (!activeProject) return;
-    try {
-      const { data } = await api.post(`/asli-studio/projects/${activeProject.id}/versions`, {
+      await api.post(`/asli-studio/projects/${activeProject.id}/versions`, {
         label: `Snapshot ${new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`,
         data: activeProject.data,
       });
-      setActiveProject((p) => (p ? { ...p, versions: data.versions } : p));
-      toast.success("Versi snapshot disimpan.");
+      toast.success("Versi snapshot disimpan");
     } catch {
-      toast.error("Gagal menyimpan versi.");
+      toast.error("Gagal menyimpan snapshot");
     }
   };
 
-  const handleAddComment = async () => {
-    if (!activeProject || !commentText.trim()) return;
+  const handleSaveAsTemplate = async () => {
+    if (!activeProject || !tplNameDraft.trim()) return;
+    const isEmail = activeProject.module === "email";
     try {
-      const { data } = await api.post(`/asli-studio/projects/${activeProject.id}/comments`, {
-        text: commentText.trim(),
+      const { data } = await api.post("/asli-studio/templates", {
+        name: tplNameDraft.trim(),
+        module: activeProject.module,
+        category: isEmail ? "Email Kustom" : "Kustom Tim",
+        description: `Template dari ${activeProject.name}`,
+        accent: isEmail
+          ? activeProject.data?.theme?.accentColor || "#FF5364"
+          : "#FF5722",
+        data: activeProject.data,
       });
-      setActiveProject((p) => (p ? { ...p, comments: data.comments } : p));
-      setCommentText("");
+      setCustomTemplates((prev) => [data, ...prev]);
+      setSaveTplOpen(false);
+      setTplNameDraft("");
+      toast.success(isEmail ? "Disimpan ke Template Email" : "Disimpan ke Template Layout");
     } catch {
-      toast.error("Gagal mengirim komentar.");
+      toast.error("Gagal menyimpan template");
     }
   };
 
-  const closeActiveEditorToConsole = useCallback(() => {
-    if (activeProject) {
-      persistProjectNow(activeProject);
+  const handleDeleteTemplate = async (templateId: string) => {
+    try {
+      await api.delete(`/asli-studio/templates/${templateId}`);
+      setCustomTemplates((prev) => prev.filter((t) => t.id !== templateId));
+      toast.success("Template dihapus");
+    } catch {
+      toast.error("Gagal menghapus template");
     }
-    setActiveProject(null);
-    setPresenterMode(false);
-    setExportModalOpen(false);
-    setHeaderMoreOpen(false);
-  }, [activeProject, persistProjectNow]);
+  };
 
-  const allTemplates = useMemo(
-    () => [...customTemplates, ...BUILTIN_STUDIO_TEMPLATES],
-    [customTemplates]
-  );
-
-  const filteredProjects = useMemo(() => {
+  // Filtered Lists for Hub
+  const activeProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return projects
-      .filter((p) => (hubSection === "trash" ? Boolean(p.trashed) : !p.trashed))
+      .filter((p) => !p.trashed)
       .filter((p) => {
-        if (moduleFilter === "all") return true;
-        if (moduleFilter === "graphic") return p.module === "graphic" || p.module === "photo";
-        return p.module === moduleFilter;
-      })
-      .filter((p) => {
-        if (hubSection !== "projects") return true;
         if (activeFolderId === "starred") return Boolean(p.starred);
         if (activeFolderId !== "all") return p.folder_id === activeFolderId;
         return true;
       })
       .filter((p) => (!q ? true : p.name.toLowerCase().includes(q)))
-      .sort((a, b) =>
-        sortBy === "name"
-          ? a.name.localeCompare(b.name)
-          : new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime()
-      );
-  }, [projects, hubSection, moduleFilter, activeFolderId, searchQuery, sortBy]);
+      .sort((a, b) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime());
+  }, [projects, searchQuery, activeFolderId]);
 
-  const filteredTemplates = useMemo(() => {
+  const trashedProjects = useMemo(() => projects.filter((p) => p.trashed), [projects]);
+
+  const allTemplates = useMemo(() => {
+    const merged = [
+      ...customTemplates.filter((t) => t.module === "graphic" || t.module === "photo"),
+      ...BUILTIN_STUDIO_TEMPLATES.filter((t) => t.module === "graphic" || t.module === "photo"),
+    ];
     const q = searchQuery.trim().toLowerCase();
-    return allTemplates
-      .filter((t) => {
-        if (moduleFilter === "all") return true;
-        if (moduleFilter === "graphic") return t.module === "graphic" || t.module === "photo";
-        return t.module === moduleFilter;
-      })
-      .filter((t) =>
-        !q
-          ? true
-          : t.name.toLowerCase().includes(q) ||
-            t.category.toLowerCase().includes(q) ||
-            t.description.toLowerCase().includes(q)
-      );
-  }, [allTemplates, moduleFilter, searchQuery]);
+    return merged.filter((t) => {
+      if (templateCategory !== "Semua" && t.category !== templateCategory) return false;
+      if (q && !`${t.name} ${t.category} ${t.description}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [customTemplates, templateCategory, searchQuery]);
 
-  // Preset Strip matching image_3e984a21.png
-  const quickPresets: QuickPresetCard[] = useMemo(
-    () => [
-      {
-        id: "preset_blank",
-        label: "Buat dari Kosong",
-        dimLabel: "1080 × 1350",
-        category: "Semua",
-        icon: Plus,
-        bgTint: "#F8FAFC",
-        iconBg: "transparent",
-        iconColor: "#64748B",
-        isBlank: true,
-        onLaunch: () => createAndOpenProject("graphic", "Desain Baru", createBlankGraphicData(1080, 1350, "Instagram Post"), "properties"),
-      },
-      {
-        id: "preset_ig_post",
-        label: "Instagram Post",
-        dimLabel: "(1080 × 1350)",
-        category: "Sosial Media",
-        icon: ImageIcon,
-        bgTint: "#FCE7F3",
-        iconBg: "#EC4899",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("graphic", "Instagram Post", createBlankGraphicData(1080, 1350, "Instagram Post"), "properties"),
-      },
-      {
-        id: "preset_ig_story",
-        label: "Instagram Story",
-        dimLabel: "(1080 × 1920)",
-        category: "Sosial Media",
-        icon: LayoutTemplate,
-        bgTint: "#FFEDD5",
-        iconBg: "#F97316",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("graphic", "Instagram Story", createBlankGraphicData(1080, 1920, "Instagram Story"), "properties"),
-      },
-      {
-        id: "preset_reels",
-        label: "Reels / Short Video",
-        dimLabel: "(1080 × 1920)",
-        category: "Konten Video",
-        icon: Play,
-        bgTint: "#F3E8FF",
-        iconBg: "#9333EA",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("video", "Reels / Short Video"),
-      },
-      {
-        id: "preset_presentation",
-        label: "Presentasi",
-        dimLabel: "(16:9)",
-        category: "Presentasi",
-        icon: Presentation,
-        bgTint: "#DBEAFE",
-        iconBg: "#3B82F6",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("presentation", "Presentasi 16:9"),
-      },
-      {
-        id: "preset_poster",
-        label: "Poster",
-        dimLabel: "(A3)",
-        category: "Cetak",
-        icon: Layers,
-        bgTint: "#FFE4E6",
-        iconBg: "#FF5364",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("graphic", "Poster A3", createBlankGraphicData(1191, 1684, "Poster A3"), "properties"),
-      },
-      {
-        id: "preset_banner",
-        label: "Banner",
-        dimLabel: "(1920 × 1080)",
-        category: "Digital Ads",
-        icon: Sparkles,
-        bgTint: "#DCFCE7",
-        iconBg: "#22C55E",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("graphic", "Banner 1920×1080", createBlankGraphicData(1920, 1080, "Banner Wide"), "properties"),
-      },
-      {
-        id: "preset_doc",
-        label: "Dokumen",
-        dimLabel: "(A4)",
-        category: "Branding",
-        icon: FileText,
-        bgTint: "#EDE9FE",
-        iconBg: "#7C3AED",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("document", "Dokumen A4"),
-      },
-      {
-        id: "preset_brand_card",
-        label: "Brand Kit & Kartu",
-        dimLabel: "(1050 × 600)",
-        category: "Branding",
-        icon: Sparkles,
-        bgTint: "#FEF3C7",
-        iconBg: "#D97706",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("graphic", "Brand Card", createBlankGraphicData(1050, 600, "Brand Card"), "properties"),
-      },
-      {
-        id: "preset_event_flyer",
-        label: "Undangan & Event",
-        dimLabel: "(1080 × 1350)",
-        category: "Event",
-        icon: BookmarkPlus,
-        bgTint: "#FCE7F3",
-        iconBg: "#E11D48",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("graphic", "Poster Event", createBlankGraphicData(1080, 1350, "Event Flyer"), "properties"),
-      },
-      {
-        id: "preset_yt_thumb",
-        label: "Thumbnail & Lainnya",
-        dimLabel: "(1280 × 720)",
-        category: "Lainnya",
-        icon: LayoutTemplate,
-        bgTint: "#E0F2FE",
-        iconBg: "#0284C7",
-        iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("graphic", "YouTube Thumbnail", createBlankGraphicData(1280, 720, "YouTube Thumbnail"), "properties"),
-      },
-    ],
-    [createAndOpenProject]
-  );
+  const hubUiUxTemplates = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return UI_UX_TEMPLATES.filter((tpl) => {
+      if (hubUiUxCat !== "Semua" && tpl.category !== hubUiUxCat) return false;
+      if (hubUiUxLvl !== "Semua" && tpl.level !== hubUiUxLvl) return false;
+      if (!q) return true;
+      const hay = `${tpl.name} ${tpl.category} ${tpl.level} ${tpl.description} ${tpl.tags.join(" ")}`.toLowerCase();
+      return q.split(/\s+/).every((part) => hay.includes(part));
+    });
+  }, [searchQuery, hubUiUxCat, hubUiUxLvl]);
 
-  const visiblePresets = useMemo(() => {
-    if (templateCategory === "Semua") return quickPresets;
-    const matched = quickPresets.filter((p) => p.isBlank || p.category === templateCategory);
-    return matched.length > 1 ? matched : quickPresets;
-  }, [quickPresets, templateCategory]);
+  const openUiUxTemplateOnCanvas = (tpl: UiUxTemplate) => {
+    const padX = Math.max(240, Math.round(tpl.boxWidth * 0.45));
+    const padY = Math.max(240, Math.round(tpl.boxHeight * 0.45));
+    const w = Math.max(1080, Math.round(tpl.boxWidth + padX));
+    const h = Math.max(1080, Math.round(tpl.boxHeight + padY));
+    const blank = createBlankGraphicData(w, h, tpl.name);
+    blank.artboards[0].background = { type: "solid", color: tpl.previewBg || "#F8FAFC" };
+    blank.nodes = buildUiUxNodes(tpl, blank.artboards[0]);
+    void createAndOpenProject("graphic", tpl.name, blank);
+  };
 
   // Access Gate
   if (!loading && !canAccessStudio) {
-    const backHref = currentRoomSlug ? `/w/${currentRoomSlug}` : "/";
     return (
       <div
-        className="flex h-[100dvh] w-full items-center justify-center bg-[#F5F7FB] p-6 text-slate-900 dark:bg-[#0D121D] dark:text-white"
-        style={{ fontFamily: '"DM Sans", "Plus Jakarta Sans", sans-serif' }}
+        className={`flex ${embedded ? "h-full" : "h-screen"} w-full flex-col items-center justify-center bg-background p-6 text-center text-ink`}
       >
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm dark:border-slate-800 dark:bg-[#151C2C]">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-[#0F172A] text-[#FF5364]">
-            <Palette size={22} />
+        <div className="max-w-sm space-y-4 rounded-2xl border border-border bg-surface p-6 shadow-sm">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-brand/10 text-brand">
+            <PenTool size={22} />
           </div>
-          <h1 className="text-base font-bold">Akses Terbatas — aslistudio</h1>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            Platform aslistudio hanya dapat diakses oleh anggota yang memiliki izin Studio dari Super Admin.
+          <h2 className="text-base font-semibold text-ink">Akses aslistudio Dibatasi</h2>
+          <p className="text-xs leading-relaxed text-sub">
+            Akun Anda belum diaktifkan untuk mengakses aslistudio. Hubungi Super Admin workspace Anda.
           </p>
-          <a
-            href={backHref}
-            className="mt-5 inline-flex h-9 items-center justify-center rounded-lg bg-[#0F172A] px-5 text-xs font-bold text-white hover:bg-slate-800 dark:bg-[#FF5364]"
-          >
-            Kembali ke Workspace
-          </a>
+          {embedded && onSwitchToMiniStudio ? (
+            <button
+              type="button"
+              onClick={(e) => onSwitchToMiniStudio(e)}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-brand px-5 text-xs font-semibold text-white hover:bg-brand/90 cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Kembali ke Mini Studio
+            </button>
+          ) : (
+            <a
+              href="/"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-brand px-5 text-xs font-semibold text-white hover:bg-brand/90"
+            >
+              <ArrowLeft size={14} /> Kembali ke ASLISPACE
+            </a>
+          )}
         </div>
       </div>
     );
   }
 
+  const folderOptions = [
+    { value: "all", label: "Semua Folder" },
+    { value: "starred", label: "Berbintang" },
+    ...folders
+      .filter((f) => f.scope === "projects")
+      .map((f) => ({ value: f.id, label: f.name })),
+  ];
+
   return (
     <div
-      className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F5F7FB] text-slate-900 dark:bg-[#0D121D] dark:text-slate-100 animate-crossfade"
-      style={{ fontFamily: '"DM Sans", "Plus Jakarta Sans", sans-serif' }}
-      data-testid="asli-studio-console"
+      className={`relative flex ${embedded ? "h-full" : "h-screen"} w-full flex-col overflow-hidden bg-background text-ink`}
     >
-      {/* Hidden device file picker shared across Hero & Quick Actions */}
+      {/* Smooth 2-Second Studio Opening Transition Overlay */}
+      {openingTransition && (
+        <div className="animate-fadeIn absolute inset-0 z-[120] flex flex-col items-center justify-center bg-background px-6 text-center">
+          <div className="flex w-full max-w-xs flex-col items-center">
+            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-white shadow-lg">
+              <PenTool size={24} />
+            </div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-brand">aslistudio</p>
+            <h3 className="mt-1.5 max-w-full truncate text-base font-bold text-ink">{openingTransition.title}</h3>
+            <p className="mt-1 text-xs text-sub">{openingTransition.subtitle}</p>
+            <div className="mt-5 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
+              <div className="animate-studio-loader-progress h-full w-full rounded-full bg-brand" />
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Hidden File Inputs */}
       <input
-        ref={deviceImportInputRef}
+        ref={deviceImportRef}
         type="file"
-        accept="image/*,.svg"
+        accept="image/*"
         className="hidden"
-        onChange={async (e) => {
+        onChange={(e) => {
           const f = e.target.files?.[0];
+          if (f) void handleImportImageToEditor(f);
           e.target.value = "";
-          if (f) await handleOpenDeviceImageFile(f);
+        }}
+      />
+      <input
+        ref={metaDropInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) void handleCleanMetadataFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={assetUploadRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleUploadAsset(f);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={brandLogoUploadRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleUploadBrandLogo(f);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={heroBannerUploadRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleUploadConfigImage(f, "hero_banner_url");
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={studioLogoUploadRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleUploadConfigImage(f, "studio_logo_url");
+          e.target.value = "";
         }}
       />
 
-      {/* ====================================================== */}
-      {/* ACTIVE EDITOR MODE                                     */}
-      {/* ====================================================== */}
-      {activeProject ? (
-        <>
-          {/* TOP BAR ROW 1 (Matched to image_41f8651f.png) */}
-          <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 dark:border-slate-800 dark:bg-[#151C2C]">
-            {/* Left Group: Hamburger + Brand + Divider + Editable Title + Cloud Status */}
-            <div className="flex min-w-0 items-center gap-2">
+      {/* =================================================================== */}
+      {/* SINGLE UNIFIED HEADER BAR (Hidden when GraphicDesignEditor merges it) */}
+      {/* =================================================================== */}
+      {!(activeProject && activeProject.module !== "video" && activeProject.module !== "presentation" && activeProject.module !== "document") && (
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+            {!embedded && (
+              <>
+                <a
+                  href="/"
+                  className="mr-1 inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold text-sub transition-colors hover:bg-surface2 hover:text-ink whitespace-nowrap shrink-0"
+                  title="Kembali ke ASLISPACE"
+                >
+                  <ArrowLeft size={14} />
+                  <span className="hidden sm:inline">ASLISPACE</span>
+                </a>
+                <div className="mr-1 h-4 w-px bg-border shrink-0" />
+              </>
+            )}
+
+            {/* Home Tab */}
+            <button
+              type="button"
+              onClick={() => setActiveTabId(null)}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTabId === null
+                  ? "bg-surface2 text-ink shadow-xs"
+                  : "text-sub hover:bg-surface2/70 hover:text-ink"
+              }`}
+              title="Beranda aslistudio"
+            >
+              <Home size={14} className={activeTabId === null ? "text-brand" : ""} />
+              <span>Beranda</span>
+            </button>
+
+            {/* Open Document Tabs */}
+            {openTabs.map((tab) => {
+              const isAct = activeTabId === tab.id;
+              return (
+                <div
+                  key={tab.id}
+                  onClick={() => setActiveTabId(tab.id)}
+                  className={`group flex h-9 max-w-[190px] shrink-0 items-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    isAct
+                      ? "border-brand/30 bg-brand/10 text-brand"
+                      : "border-transparent bg-surface2/55 text-sub hover:bg-surface2 hover:text-ink"
+                  }`}
+                >
+                  <span className="truncate">{tab.name}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(tab.id);
+                    }}
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full opacity-60 hover:bg-surface hover:opacity-100 cursor-pointer"
+                    title="Tutup Tab"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              );
+            })}
+
+            {/* + Quick New Layout Tab (1080×1350) */}
+            <button
+              type="button"
+              onClick={() => createAndOpenProject("graphic", `Desain ${projects.length + 1}`)}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface2/60 text-sub transition-colors hover:border-brand/40 hover:bg-brand/10 hover:text-brand cursor-pointer"
+              title="Buat Desain Baru (1080×1350)"
+            >
+              <Plus size={15} />
+            </button>
+          </div>
+
+          {/* Right Controls: Customize + Mode Switcher */}
+          <div className="flex shrink-0 items-center gap-2.5 pl-2">
+            {activeTabId === null && (
               <button
                 type="button"
                 onClick={() => {
-                  if (activeProject.module === "graphic" || activeProject.module === "photo") {
-                    setEditorDrawerOpen((v) => !v);
-                  } else {
-                    closeActiveEditorToConsole();
-                  }
+                  setConfigDraft(studioConfig);
+                  setCustomizeModalOpen(true);
                 }}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-                title={
-                  activeProject.module === "graphic" || activeProject.module === "photo"
-                    ? "Buka/Tutup Panel Aset"
-                    : "Kembali ke Console"
-                }
+                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub transition-colors hover:bg-surface2 hover:text-ink cursor-pointer whitespace-nowrap shrink-0"
+                title="Kustomisasi Banner & Logo aslistudio"
               >
-                <Menu size={17} />
+                <Settings2 size={14} />
+                <span className="hidden lg:inline">Kustomisasi</span>
               </button>
-
-              <button
-                type="button"
-                onClick={closeActiveEditorToConsole}
-                className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 cursor-pointer"
-                title="Kembali ke Beranda aslistudio"
-              >
-                <ArrowLeft size={14} />
-              </button>
-
-              <button
-                type="button"
-                onClick={closeActiveEditorToConsole}
-                className="flex items-center gap-2.5 rounded-lg pr-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
-                title="Kembali ke Beranda aslistudio"
-              >
-                {studioConfig.studio_logo_url ? (
-                  <img src={studioConfig.studio_logo_url} alt="aslistudio" className="h-8 w-8 rounded-full object-cover border border-slate-200 dark:border-slate-700" />
-                ) : (
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#FF5364] text-[11px] font-extrabold text-white">
-                    AS
-                  </span>
-                )}
-                <div className="hidden sm:flex flex-col items-start leading-none">
-                  <span className="text-[14px] font-extrabold tracking-tight text-slate-900 dark:text-white">aslistudio</span>
-                  <span className="text-[11px] font-medium text-sub">@aslistudio</span>
-                </div>
-              </button>
-
-              <div className="mx-1 hidden sm:block h-5 w-px bg-slate-200 dark:bg-slate-700" />
-
-              <div className="flex items-center gap-1.5">
-                <input
-                  value={activeProject.name}
-                  onChange={(e) => {
-                    const next = { ...activeProject, name: e.target.value };
-                    setActiveProject(next);
-                    setSaveState("unsaved");
-                  }}
-                  onBlur={() => persistProjectNow(activeProject)}
-                  className="h-8 w-36 sm:w-52 truncate rounded-lg border border-transparent bg-transparent px-2 text-xs font-bold text-slate-900 hover:border-slate-200 focus:border-[#FF5364] focus:bg-slate-50 focus:outline-none dark:text-white dark:hover:border-slate-700 dark:focus:bg-slate-900"
-                />
-                <button
-                  type="button"
-                  onClick={() => persistProjectNow(activeProject)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 cursor-pointer"
-                  title="Simpan proyek ke cloud (Ctrl+S)"
-                >
-                  <Cloud size={15} className={saveState === "saving" ? "animate-pulse text-[#FF5364]" : ""} />
-                </button>
-              </div>
-            </div>
-
-            {/* Right Actions: Undo, Redo, ✓ Tersimpan, Bagikan, Ekspor ⌄, Menu Chevron */}
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={undoStack.length === 0}
-                onClick={handleUndo}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
-                title="Undo (Ctrl+Z)"
-              >
-                <Undo2 size={15} />
-              </button>
-              <button
-                type="button"
-                disabled={redoStack.length === 0}
-                onClick={handleRedo}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
-                title="Redo (Ctrl+Y)"
-              >
-                <Redo2 size={15} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => persistProjectNow(activeProject)}
-                className="hidden md:inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 cursor-pointer"
-                title="Status Penyimpanan (Klik untuk simpan manual)"
-              >
-                {saveState === "saving" ? (
-                  <span>Menyimpan...</span>
-                ) : saveState === "saved" ? (
-                  <>
-                    <Check size={14} className="text-emerald-600" />
-                    <span>Tersimpan</span>
-                  </>
-                ) : (
-                  <>
-                    <Save size={14} className="text-amber-500" />
-                    <span>Belum Tersimpan</span>
-                  </>
-                )}
-              </button>
-
-              {activeProject.module === "presentation" && (
-                <button
-                  type="button"
-                  onClick={() => setPresenterMode(true)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 text-xs font-bold text-white hover:bg-slate-800 dark:bg-slate-800 cursor-pointer whitespace-nowrap"
-                >
-                  <Play size={12} />
-                  <span className="hidden sm:inline">Presentasi</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setShareModalOpen(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <Share2 size={13} />
-                <span className="hidden sm:inline">Bagikan</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setExportModalOpen(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#FF5364] px-3.5 text-xs font-bold text-white hover:bg-[#F04456] cursor-pointer whitespace-nowrap"
-              >
-                <Download size={13} />
-                <span>Ekspor</span>
-                <ChevronDown size={12} className="opacity-85" />
-              </button>
-
-              {/* More actions menu (Version History, Save as Template, Theme, Console) */}
-              <div className="relative" data-studio-popover="true">
-                <button
-                  type="button"
-                  onClick={() => setHeaderMoreOpen((v) => !v)}
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
-                  title="Opsi Proyek & Tampilan"
-                >
-                  <ChevronDown size={14} />
-                </button>
-                {headerMoreOpen && (
-                  <div className="absolute right-0 top-10 z-50 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-[#151C2C]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHeaderMoreOpen(false);
-                        setTplNameDraft(`${activeProject.name} Template`);
-                        setSaveTplModalOpen(true);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      <BookmarkPlus size={14} className="text-[#FF5364]" />
-                      <span>Jadikan Template</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHeaderMoreOpen(false);
-                        setVersionsModalOpen(true);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      <History size={14} />
-                      <span>Riwayat Versi</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDarkMode((d) => !d);
-                        setHeaderMoreOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      {darkMode ? <Sun size={14} /> : <Moon size={14} />}
-                      <span>{darkMode ? "Mode Terang (Light)" : "Mode Gelap (Dark)"}</span>
-                    </button>
-                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-                    <button
-                      type="button"
-                      onClick={closeActiveEditorToConsole}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
-                    >
-                      <ArrowLeft size={14} />
-                      <span>Kembali ke Beranda</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </header>
-
-          {/* ACTIVE MODULE WORKSPACE (Graphic & Photo Unified in GraphicDesignEditor) */}
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            {(activeProject.module === "graphic" || activeProject.module === "photo") && (
-              <GraphicDesignEditor
-                key={activeProject.id}
-                data={activeProject.data}
-                onChange={handleProjectDataChange}
-                brandKit={brandKit}
-                assets={assets}
-                onUploadAsset={handleUploadAsset}
-                projectName={activeProject.name}
-                onExportLogged={handleLogExport}
-                exportModalOpen={exportModalOpen}
-                onOpenExportModal={() => setExportModalOpen(true)}
-                onCloseExportModal={() => setExportModalOpen(false)}
-                zoom={editorZoom}
-                onZoomChange={setEditorZoom}
-                aiStatus={aiStatus}
-                initialRightTab={editorInitialTab}
-                onUndo={handleUndo}
-                onRedo={handleRedo}
-                canUndo={undoStack.length > 0}
-                canRedo={redoStack.length > 0}
-                onSaveNow={() => {
-                  persistProjectNow(activeProject);
-                  toast.success("Proyek tersimpan.");
-                }}
-                onBackToConsole={closeActiveEditorToConsole}
-                darkMode={darkMode}
-                onToggleDarkMode={() => setDarkMode((d) => !d)}
-                drawerOpenExternal={editorDrawerOpen}
-              />
             )}
-            {activeProject.module === "video" && (
-              <VideoEditor
-                key={activeProject.id}
-                data={activeProject.data}
-                onChange={handleProjectDataChange}
-                assets={assets}
-                onUploadAsset={handleUploadAsset}
-                projectName={activeProject.name}
-                onExportLogged={handleLogExport}
-                exportModalOpen={exportModalOpen}
-                onCloseExportModal={() => setExportModalOpen(false)}
-              />
-            )}
-            {activeProject.module === "presentation" && (
-              <PresentationBuilder
-                key={activeProject.id}
-                data={activeProject.data}
-                onChange={handleProjectDataChange}
-                assets={assets}
-                onUploadAsset={handleUploadAsset}
-                projectName={activeProject.name}
-                onExportLogged={handleLogExport}
-                exportModalOpen={exportModalOpen}
-                onCloseExportModal={() => setExportModalOpen(false)}
-                presenterMode={presenterMode}
-                onPresenterModeChange={setPresenterMode}
-              />
-            )}
-            {activeProject.module === "document" && (
-              <DocumentEditor
-                key={activeProject.id}
-                data={activeProject.data}
-                onChange={handleProjectDataChange}
-                onUploadAsset={handleUploadAsset}
-                projectName={activeProject.name}
-                onExportLogged={handleLogExport}
-                exportModalOpen={exportModalOpen}
-                onCloseExportModal={() => setExportModalOpen(false)}
-              />
-            )}
+            {modeSwitcher}
           </div>
+        </header>
+      )}
 
-          {/* SHARE & COMMENTS MODAL */}
-          {shareModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-              <div className="flex max-h-[85vh] w-full max-w-md flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-[#151C2C]">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-                  <h3 className="text-sm font-bold">Bagikan &amp; Komentar Proyek</h3>
-                  <button type="button" onClick={() => setShareModalOpen(false)} className="text-slate-400 cursor-pointer"><X size={16} /></button>
-                </div>
-                <div className="mt-4 space-y-3 text-xs">
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-500">Izin Akses</label>
-                    <AppSelect
-                      value={activeProject.share_settings?.visibility || "workspace"}
-                      onValueChange={(v) => {
-                        const updated = {
-                          ...activeProject,
-                          share_settings: { ...(activeProject.share_settings || { allow_comments: true }), visibility: v as any },
-                        };
-                        setActiveProject(updated);
-                        persistProjectNow(updated);
-                      }}
-                      options={[
-                        { value: "private", label: "Pribadi (Hanya Pembuat)" },
-                        { value: "workspace", label: "Anggota Studio Workspace" },
-                        { value: "link", label: "Siapa Saja dengan Tautan Internal" },
-                      ]}
-                      className="h-9 w-full text-xs"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(window.location.href);
-                      toast.success("Tautan proyek disalin.");
-                    }}
-                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 font-semibold hover:bg-slate-50 dark:border-slate-700 cursor-pointer"
-                  >
-                    <Copy size={13} /> Salin Tautan Proyek
-                  </button>
-                </div>
-
-                <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-slate-200 pt-3 dark:border-slate-800">
-                  <p className="mb-2 flex items-center gap-1.5 text-xs font-bold">
-                    <MessageSquare size={13} className="text-[#FF5364]" /> Komentar Tim ({activeProject.comments?.length || 0})
-                  </p>
-                  <div className="flex-1 space-y-2 overflow-y-auto max-h-48 pr-1">
-                    {(activeProject.comments || []).length === 0 ? (
-                      <p className="py-4 text-center text-[11px] text-slate-400">Belum ada komentar review pada proyek ini.</p>
-                    ) : (
-                      activeProject.comments!.map((c) => (
-                        <div key={c.id} className="rounded-lg bg-slate-50 p-2.5 text-xs dark:bg-slate-900">
-                          <div className="flex items-center justify-between text-[10px] text-slate-400">
-                            <span className="font-bold text-slate-700 dark:text-slate-200">{c.author_name}</span>
-                            <span>{formatDateShort(c.created_at)}</span>
-                          </div>
-                          <p className="mt-1 text-slate-700 dark:text-slate-300">{c.text}</p>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <div className="mt-3 flex gap-2">
-                    <input
-                      value={commentText}
-                      onChange={(e) => setCommentText(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleAddComment()}
-                      placeholder="Tulis catatan review..."
-                      className="h-9 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddComment}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#0F172A] text-white dark:bg-[#FF5364] cursor-pointer"
-                    >
-                      <Send size={14} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
+      {/* =================================================================== */}
+      {/* ACTIVE EDITOR TAB VIEW                                              */}
+      {/* =================================================================== */}
+      {activeProject ? (
+        <div key={activeProject.id} className="animate-studio-enter min-h-0 flex-1 overflow-hidden">
+          {activeProject.module === "video" ? (
+            <VideoEditor
+              data={activeProject.data}
+              onChange={handleProjectDataChange}
+              assets={assets}
+              onUploadAsset={handleUploadAsset}
+              projectName={activeProject.name}
+              onExportLogged={handleExportLogged}
+              exportModalOpen={exportModalOpen}
+              onCloseExportModal={() => setExportModalOpen(false)}
+            />
+          ) : activeProject.module === "presentation" ? (
+            <PresentationBuilder
+              data={activeProject.data}
+              onChange={handleProjectDataChange}
+              assets={assets}
+              onUploadAsset={handleUploadAsset}
+              projectName={activeProject.name}
+              onExportLogged={handleExportLogged}
+              exportModalOpen={exportModalOpen}
+              onCloseExportModal={() => setExportModalOpen(false)}
+              presenterMode={presenterMode}
+              onPresenterModeChange={setPresenterMode}
+            />
+          ) : activeProject.module === "document" ? (
+            <DocumentEditor
+              data={activeProject.data}
+              onChange={handleProjectDataChange}
+              onUploadAsset={handleUploadAsset}
+              projectName={activeProject.name}
+              onExportLogged={handleExportLogged}
+              exportModalOpen={exportModalOpen}
+              onCloseExportModal={() => setExportModalOpen(false)}
+            />
+          ) : activeProject.module === "email" ? (
+            <EmailBuilderEditor
+              data={activeProject.data}
+              onChange={handleProjectDataChange}
+              brandKit={brandKit}
+              assets={assets}
+              onUploadAsset={handleUploadAsset}
+              projectName={activeProject.name}
+              onRenameProject={handleRenameActiveProject}
+              savingState={saveState}
+              onExportLogged={handleExportLogged}
+              exportModalOpen={exportModalOpen}
+              onOpenExportModal={() => setExportModalOpen(true)}
+              onCloseExportModal={() => setExportModalOpen(false)}
+              zoom={editorZoom}
+              onZoomChange={setEditorZoom}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              canUndo={(undoMap[activeProject.id] || []).length > 0}
+              canRedo={(redoMap[activeProject.id] || []).length > 0}
+              onSaveNow={() => {
+                persistProjectNow(activeProject);
+                toast.success("Email tersimpan");
+              }}
+              onSaveSnapshot={handleSaveSnapshot}
+              onSaveAsTemplate={() => {
+                setTplNameDraft(activeProject.name);
+                setSaveTplOpen(true);
+              }}
+              customTemplates={customTemplates.filter((t) => t.module === "email")}
+              onDeleteTemplate={handleDeleteTemplate}
+              onBackToConsole={() => setActiveTabId(null)}
+              headerRightSlot={modeSwitcher}
+            />
+          ) : (
+            <GraphicDesignEditor
+              data={activeProject.data}
+              onChange={handleProjectDataChange}
+              brandKit={brandKit}
+              assets={assets}
+              onUploadAsset={handleUploadAsset}
+              projectName={activeProject.name}
+              onRenameProject={handleRenameActiveProject}
+              savingState={saveState}
+              onExportLogged={handleExportLogged}
+              exportModalOpen={exportModalOpen}
+              onOpenExportModal={() => setExportModalOpen(true)}
+              onCloseExportModal={() => setExportModalOpen(false)}
+              zoom={editorZoom}
+              onZoomChange={setEditorZoom}
+              aiStatus={aiStatus}
+              initialRightTab={editorInitialTab}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              canUndo={(undoMap[activeProject.id] || []).length > 0}
+              canRedo={(redoMap[activeProject.id] || []).length > 0}
+              onSaveNow={() => {
+                persistProjectNow(activeProject);
+                toast.success("Proyek tersimpan");
+              }}
+              onSaveSnapshot={handleSaveSnapshot}
+              onSaveAsTemplate={() => {
+                setTplNameDraft(activeProject.name);
+                setSaveTplOpen(true);
+              }}
+              onBackToConsole={() => setActiveTabId(null)}
+              headerRightSlot={modeSwitcher}
+              openProjectTabs={openTabs.map((t) => ({ id: t.id, name: t.name }))}
+              activeProjectId={activeProject.id}
+              onSwitchProjectTab={(id) => setActiveTabId(id)}
+              onCloseProjectTab={(id) => closeTab(id)}
+              onNewProjectTab={() => createAndOpenProject("graphic", `Desain ${projects.length + 1}`)}
+            />
           )}
-
-          {/* VERSION HISTORY MODAL */}
-          {versionsModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-              <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-[#151C2C]">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-                  <h3 className="text-sm font-bold">Riwayat Versi Proyek</h3>
-                  <button type="button" onClick={() => setVersionsModalOpen(false)} className="text-slate-400 cursor-pointer"><X size={16} /></button>
-                </div>
-                <div className="mt-3 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={handleCreateSnapshot}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 text-xs font-semibold text-white dark:bg-[#FF5364] cursor-pointer"
-                  >
-                    <Plus size={13} /> Simpan Snapshot Baru
-                  </button>
-                </div>
-                <div className="mt-3 max-h-64 space-y-2 overflow-y-auto text-xs">
-                  {(activeProject.versions || []).map((v) => (
-                    <div key={v.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-2.5 dark:border-slate-800">
-                      <div>
-                        <div className="font-bold text-slate-800 dark:text-white">{v.label}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {v.saved_by} · {formatDateShort(v.saved_at)}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleProjectDataChange(JSON.parse(JSON.stringify(v.data)));
-                          setVersionsModalOpen(false);
-                          toast.success(`Versi "${v.label}" dipulihkan.`);
-                        }}
-                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-700 cursor-pointer"
-                      >
-                        Pulihkan
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* SAVE AS TEMPLATE MODAL */}
-          {saveTplModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-              <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-[#151C2C]">
-                <h3 className="text-sm font-bold">Publikasikan ke Template Center</h3>
-                <div className="mt-3 space-y-2.5 text-xs">
-                  <input
-                    value={tplNameDraft}
-                    onChange={(e) => setTplNameDraft(e.target.value)}
-                    placeholder="Nama Template"
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 dark:border-slate-700 dark:bg-slate-900"
-                  />
-                  <input
-                    value={tplCatDraft}
-                    onChange={(e) => setTplCatDraft(e.target.value)}
-                    placeholder="Kategori (mis. Kampanye, HR, Pitch)"
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 dark:border-slate-700 dark:bg-slate-900"
-                  />
-                </div>
-                <div className="mt-4 flex justify-end gap-2">
-                  <button type="button" onClick={() => setSaveTplModalOpen(false)} className="h-8 rounded-lg border border-slate-200 px-3 text-xs font-semibold dark:border-slate-700 cursor-pointer">
-                    Batal
-                  </button>
-                  <button type="button" onClick={handleSaveAsTemplate} className="h-8 rounded-lg bg-[#FF5364] px-3.5 text-xs font-bold text-white cursor-pointer">
-                    Simpan Template
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </>
+        </div>
       ) : (
-        /* ====================================================== */
-        /* PLATFORM CONSOLE HUB MODE (Exact ASLISPACE Sidebar)    */
-        /* ====================================================== */
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* LEFT CONSOLE SIDEBAR — Matches Shell.jsx (248px / 76px, bg-sidebar, coral left indicator) */}
-          <aside
-            className={`flex shrink-0 flex-col border-r bg-sidebar transition-[width] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              sidebarCompact ? "w-[76px]" : "w-[248px]"
-            }`}
-          >
-            {/* Brand Header */}
-            <div className={`flex items-center gap-2.5 p-4 ${sidebarCompact ? "justify-center" : ""}`}>
-              {studioConfig.studio_logo_url ? (
-                <img
-                  src={studioConfig.studio_logo_url}
-                  alt="aslistudio"
-                  className="h-9 w-9 shrink-0 rounded-full object-cover border border-slate-200/80 dark:border-slate-700"
-                />
-              ) : (
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-xs font-extrabold text-white shadow-xs">
-                  AS
-                </div>
-              )}
-              {!sidebarCompact && (
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] font-extrabold tracking-tight text-ink">aslistudio</p>
-                  <p className="truncate text-xs text-sub">@aslistudio</p>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => setSidebarCompact((c) => !c)}
-                className="hidden lg:flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
-                title={sidebarCompact ? "Perluas Sidebar" : "Perkecil Sidebar"}
-              >
-                {sidebarCompact ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
-              </button>
-            </div>
-
-            {/* Sidebar Search Pill (ASLISPACE style) */}
-            <div className="px-3 mb-1">
-              <button
-                type="button"
-                onClick={() => searchInputRef.current?.focus()}
-                className={`flex h-10 w-full items-center gap-2 rounded-xl border bg-surface2 px-3 text-sm text-sub hover:text-ink transition-colors cursor-pointer ${
-                  sidebarCompact ? "justify-center px-0" : ""
-                }`}
-              >
-                <Search size={16} />
-                {!sidebarCompact && (
-                  <>
-                    <span className="flex-1 text-left truncate">Cari...</span>
-                    <kbd className="rounded-md border bg-surface px-1.5 text-[10px]">Ctrl K</kbd>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {/* Primary Navigation */}
-            <div className="flex-1 overflow-y-auto px-3 py-2 space-y-5">
-              <nav className="space-y-0.5">
-                {[
-                  { id: "projects", label: "Proyek Saya", icon: LayoutGrid, count: projects.filter((p) => !p.trashed).length },
-                  { id: "templates", label: "Template Center", icon: LayoutTemplate, count: allTemplates.length },
-                  { id: "brand", label: "Brand Kit", icon: Sparkles },
-                  { id: "assets", label: "Asset Library", icon: ImageIcon, count: assets.length },
-                  { id: "exports", label: "Riwayat Ekspor", icon: Clock, count: exportsLog.length },
-                  { id: "trash", label: "Sampah", icon: Trash2, count: projects.filter((p) => p.trashed).length },
-                ].map((nav) => {
-                  const Icon = nav.icon;
-                  const active = hubSection === nav.id;
-                  return (
-                    <button
-                      key={nav.id}
-                      type="button"
-                      title={nav.label}
-                      onClick={() => {
-                        setHubSection(nav.id as HubSection);
-                        if (nav.id === "projects") setActiveFolderId("all");
-                      }}
-                      className={`group relative flex h-10 w-full items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors cursor-pointer ${
-                        active ? "bg-surface2 text-ink font-semibold" : "text-sub hover:bg-surface2 hover:text-ink"
-                      } ${sidebarCompact ? "justify-center px-0" : ""}`}
-                    >
-                      {active && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
-                      <Icon size={18} className={`shrink-0 transition-colors duration-150 ${active ? "text-brand" : ""}`} />
-                      {!sidebarCompact && <span className="flex-1 truncate text-left">{nav.label}</span>}
-                      {!sidebarCompact && nav.count !== undefined && nav.count > 0 && (
-                        <span className="font-mono text-xs text-sub tabular-nums">{nav.count}</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
-
-              {/* Project Folders */}
-              {!sidebarCompact && (
-                <div className="space-y-1 border-t border-slate-200/70 dark:border-slate-800/70 pt-4">
-                  <div className="flex items-center justify-between px-3 pb-1">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-sub">FOLDER PROYEK</span>
-                    <button
-                      type="button"
-                      onClick={() => setCreatingFolder((v) => !v)}
-                      className="text-sub hover:text-brand cursor-pointer"
-                      title="Buat Folder"
-                    >
-                      <FolderPlus size={15} />
-                    </button>
-                  </div>
-                  {creatingFolder && (
-                    <div className="flex gap-1.5 px-1 pb-1">
-                      <input
-                        value={newFolderName}
-                        onChange={(e) => setNewFolderName(e.target.value)}
-                        placeholder="Nama folder..."
-                        className="h-9 flex-1 rounded-xl border bg-surface px-2.5 text-[13px] outline-none focus:border-brand"
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!newFolderName.trim()) return;
-                          const { data } = await api.post("/asli-studio/folders", {
-                            name: newFolderName.trim(),
-                            scope: "projects",
-                          });
-                          setFolders((prev) => [...prev, data]);
-                          setNewFolderName("");
-                          setCreatingFolder(false);
-                        }}
-                        className="h-9 rounded-xl bg-brand px-3 text-xs font-bold text-white cursor-pointer"
-                      >
-                        OK
-                      </button>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHubSection("projects");
-                      setActiveFolderId("starred");
-                    }}
-                    className={`group relative flex h-10 w-full items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors cursor-pointer ${
-                      hubSection === "projects" && activeFolderId === "starred"
-                        ? "bg-surface2 text-ink font-semibold"
-                        : "text-sub hover:bg-surface2 hover:text-ink"
-                    }`}
-                  >
-                    {hubSection === "projects" && activeFolderId === "starred" && (
-                      <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />
-                    )}
-                    <Star size={17} className={hubSection === "projects" && activeFolderId === "starred" ? "text-brand" : ""} />
-                    <span className="truncate">Berbintang</span>
-                  </button>
-                  {folders
-                    .filter((f) => f.scope === "projects")
-                    .map((f) => {
-                      const active = hubSection === "projects" && activeFolderId === f.id;
+        /* =================================================================== */
+        /* SIDEBAR-FREE ASLISPACE STUDIO HUB (LIGHT & DARK MODE NATIVE)        */
+        /* =================================================================== */
+        <div className="animate-route-enter flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+          {/* Scrollable Hub Content */}
+          <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-10">
+            {loading ? (
+              <div className="flex h-64 items-center justify-center">
+                <Loader2 size={24} className="animate-spin text-brand" />
+              </div>
+            ) : (
+              <div className="mx-auto max-w-6xl space-y-6">
+                {/* Inline Section Tabs + Search + Folder Dropdown + CTA (NO extra sidebar or stacked header!) */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-surface2/60 p-1">
+                    {(
+                      [
+                        { id: "projects" as const, label: "Proyek", icon: LayoutGrid, count: projects.filter((p) => !p.trashed).length },
+                        { id: "templates" as const, label: "Template", icon: LayoutTemplate, count: allTemplates.length },
+                        { id: "metadata" as const, label: "Hapus Metadata", icon: ShieldCheck, count: metaHistory.length || undefined },
+                        { id: "brand_assets" as const, label: "Aset & Brand", icon: Palette, count: assets.length || undefined },
+                        { id: "exports" as const, label: "Ekspor", icon: Clock, count: exportsLog.length || undefined },
+                        { id: "trash" as const, label: "Sampah", icon: Trash2, count: trashedProjects.length || undefined },
+                      ] as const
+                    ).map((item) => {
+                      const Icon = item.icon;
+                      const act = hubSection === item.id;
                       return (
-                        <div
-                          key={f.id}
-                          className={`group relative flex h-10 w-full items-center justify-between gap-1 rounded-xl px-3 text-sm font-medium transition-colors ${
-                            active ? "bg-surface2 text-ink font-semibold" : "text-sub hover:bg-surface2 hover:text-ink"
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setHubSection(item.id);
+                            if (item.id === "projects") setActiveFolderId("all");
+                          }}
+                          className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                            act
+                              ? "bg-surface text-ink shadow-xs"
+                              : "text-sub hover:text-ink"
                           }`}
                         >
-                          {active && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setHubSection("projects");
-                              setActiveFolderId(f.id);
-                            }}
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
-                          >
-                            <Folder size={17} className={`shrink-0 ${active ? "text-brand" : ""}`} />
-                            <span className="truncate">{f.name}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async (e) => {
-                              e.stopPropagation();
-                              await api.delete(`/asli-studio/folders/${f.id}`);
-                              setFolders((prev) => prev.filter((x) => x.id !== f.id));
-                              setProjects((prev) => prev.map((p) => (p.folder_id === f.id ? { ...p, folder_id: null } : p)));
-                              if (activeFolderId === f.id) setActiveFolderId("all");
-                              toast.success(`Folder "${f.name}" dihapus.`);
-                            }}
-                            className="hidden shrink-0 rounded p-1 text-sub hover:text-rose-500 group-hover:block cursor-pointer"
-                            title="Hapus Folder"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
+                          <Icon size={14} className={act ? "text-brand shrink-0" : "shrink-0"} />
+                          <span>{item.label}</span>
+                          {item.count !== undefined && item.count > 0 && (
+                            <span className="font-mono text-[11px] text-sub tabular-nums">· {item.count}</span>
+                          )}
+                        </button>
                       );
                     })}
-                </div>
-              )}
-            </div>
-
-            {/* Footer User Info — Matches ASLISPACE Profile Card */}
-            <div className="border-t border-slate-200/70 dark:border-slate-800/70 px-3 py-3 space-y-2">
-              <div className={`flex items-center ${sidebarCompact ? "justify-center" : "gap-2.5 px-1"}`}>
-                <UserAvatar user={me} size={36} />
-                {!sidebarCompact && (
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1 truncate text-[13px] font-bold text-ink leading-tight">
-                      <span className="truncate">{me?.name || "Kreator"}</span>
-                      <UserVerifiedBadge user={me} size={13} />
-                    </div>
-                    {(() => {
-                      const sm = getAvailabilityStatusMeta(me?.availability_status);
-                      return (
-                        <span className={`mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold leading-none ${sm.badgeClass}`}>
-                          <span className={`h-1.5 w-1.5 rounded-full ${sm.dotClass}`} />
-                          <span>{sm.label}</span>
-                        </span>
-                      );
-                    })()}
                   </div>
-                )}
-              </div>
-              {!sidebarCompact && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfigDraft(studioConfig);
-                      setCustomizeModalOpen(true);
-                    }}
-                    className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border bg-surface2 px-2.5 text-xs font-semibold text-ink hover:border-brand cursor-pointer"
-                  >
-                    <Sliders size={13} className="text-brand" />
-                    <span>Kustomisasi</span>
-                  </button>
-                  <a
-                    href={
-                      currentRoomSlug && currentRoomSlug !== "asli-workspace"
-                        ? `/w/${currentRoomSlug}/mini-studio`
-                        : "/mini-studio"
-                    }
-                    className="flex h-9 items-center justify-center rounded-xl border bg-surface px-2.5 text-xs font-semibold text-sub hover:text-ink"
-                  >
-                    Mini Studio
-                  </a>
-                </div>
-              )}
-            </div>
-          </aside>
 
-          {/* MAIN CONSOLE VIEWPORT */}
-          <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#F8FAFC] dark:bg-[#0D121D]">
-            {/* Console Top Bar */}
-            <div className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white px-6 dark:border-slate-800 dark:bg-[#151C2C]">
-              <div className="relative w-full max-w-md">
-                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  ref={searchInputRef}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari proyek, template, aset, atau fitur..."
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-14 text-[13px] outline-none focus:border-[#FF5364] focus:bg-white dark:border-slate-700 dark:bg-slate-900"
-                />
-                <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-400 dark:border-slate-700 dark:bg-slate-800">
-                  Ctrl K
-                </kbd>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {/* Notification Bell */}
-                <div className="relative" data-studio-popover="true">
-                  <button
-                    type="button"
-                    onClick={() => setNotifPopoverOpen((v) => !v)}
-                    className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
-                    title="Aktivitas Studio"
-                  >
-                    <Bell size={15} />
-                    {exportsLog.length > 0 && (
-                      <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#FF5364]" />
-                    )}
-                  </button>
-                  {notifPopoverOpen && (
-                    <div className="absolute right-0 top-11 z-40 w-72 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-[#151C2C]">
-                      <div className="mb-2 flex items-center justify-between text-xs font-bold">
-                        <span>Aktivitas Terbaru</span>
-                        <button type="button" onClick={() => setNotifPopoverOpen(false)} className="text-slate-400 cursor-pointer"><X size={13} /></button>
-                      </div>
-                      {exportsLog.length === 0 ? (
-                        <p className="py-3 text-center text-[11px] text-slate-400">Belum ada aktivitas ekspor terbaru.</p>
-                      ) : (
-                        <div className="max-h-52 space-y-2 overflow-y-auto text-[11px]">
-                          {exportsLog.slice(0, 5).map((ex) => (
-                            <div key={ex.id} className="rounded-lg bg-slate-50 p-2 dark:bg-slate-900">
-                              <div className="font-semibold text-slate-800 dark:text-white">{ex.project_name}</div>
-                              <div className="text-slate-400">{ex.format} · {ex.detail}</div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative w-56 sm:w-64">
+                      <Search size={14} className="pointer-events-none absolute left-3.5 top-3 text-sub" />
+                      <input
+                        ref={searchInputRef}
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Cari proyek atau template..."
+                        className="h-10 w-full rounded-full border border-border bg-surface pl-9 pr-14 text-xs font-medium text-ink placeholder:text-sub outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                      />
+                      <span className="pointer-events-none absolute right-2.5 top-2.5 rounded-md border border-border bg-surface2 px-1.5 py-0.5 font-mono text-[10px] text-sub">
+                        Ctrl K
+                      </span>
                     </div>
-                  )}
-                </div>
 
-                {(hubSection === "projects" || hubSection === "templates" || hubSection === "trash") && (
-                  <AppSelect
-                    value={moduleFilter}
-                    onValueChange={setModuleFilter}
-                    options={[
-                      { value: "all", label: "Semua Modul" },
-                      { value: "graphic", label: "Graphic & Photo Studio" },
-                      { value: "video", label: "Video Editor" },
-                      { value: "presentation", label: "Presentation Builder" },
-                      { value: "document", label: "Document Editor" },
-                    ]}
-                    className="h-9 w-40 text-xs"
-                  />
-                )}
-                {hubSection === "projects" && (
-                  <>
-                    <AppSelect
-                      value={sortBy}
-                      onValueChange={(v) => setSortBy(v as any)}
-                      options={[
-                        { value: "updated", label: "Terakhir Diubah" },
-                        { value: "name", label: "Urut Nama A–Z" },
-                      ]}
-                      className="h-9 w-38 text-xs"
-                    />
-                    <div className="flex rounded-xl border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
+                    {hubSection === "projects" && (
+                      <div className="flex items-center gap-1.5">
+                        <AppSelect
+                          value={activeFolderId}
+                          onValueChange={(v: string) => setActiveFolderId(v || "all")}
+                          options={folderOptions}
+                          className="w-40"
+                          aria-label="Filter folder proyek"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCreatingFolder((v) => !v)}
+                          className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface text-sub transition-colors hover:bg-surface2 hover:text-ink cursor-pointer"
+                          title="Buat Folder Proyek"
+                        >
+                          <FolderPlus size={15} />
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="inline-flex h-10 items-center rounded-full border border-border bg-surface p-1">
                       <button
                         type="button"
                         onClick={() => setViewMode("grid")}
-                        className={`flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer ${
-                          viewMode === "grid" ? "bg-[#0F172A] text-white dark:bg-[#FF5364]" : "text-slate-400 hover:text-slate-700"
+                        className={`flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition-colors ${
+                          viewMode === "grid" ? "bg-surface2 text-ink shadow-xs" : "text-sub hover:text-ink"
                         }`}
+                        title="Tampilan Grid"
                       >
-                        <Grid size={13} />
+                        <Grid size={14} />
                       </button>
                       <button
                         type="button"
                         onClick={() => setViewMode("list")}
-                        className={`flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer ${
-                          viewMode === "list" ? "bg-[#0F172A] text-white dark:bg-[#FF5364]" : "text-slate-400 hover:text-slate-700"
+                        className={`flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition-colors ${
+                          viewMode === "list" ? "bg-surface2 text-ink shadow-xs" : "text-sub hover:text-ink"
                         }`}
+                        title="Tampilan Daftar"
                       >
-                        <List size={13} />
+                        <List size={14} />
                       </button>
                     </div>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setDarkMode((d) => !d)}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
-                  title={darkMode ? "Switch ke Light Mode" : "Switch ke Dark Mode"}
-                >
-                  {darkMode ? <Sun size={14} /> : <Moon size={14} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Scrollable Console Body */}
-            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-              {/* SECTION 1: HOMEPAGE HUB MATCHING image_3e984a21.png */}
-              {hubSection === "projects" && (
-                <>
-                  {/* HERO BANNER (Customizable Text & Banner Photo + Logo) */}
-                  <section className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-gradient-to-r from-[#FFFFFF] via-[#F2F5FE] to-[#DCE4FD] px-7 py-6 dark:border-slate-800 dark:from-[#151C2C] dark:via-[#192338] dark:to-[#1E2942]">
-                    {studioConfig.hero_banner_url && (
-                      <>
-                        <img
-                          src={studioConfig.hero_banner_url}
-                          alt="Banner Beranda"
-                          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25 dark:opacity-30"
-                        />
-                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white/90 via-white/75 to-white/30 dark:from-[#151C2C]/92 dark:via-[#151C2C]/80 dark:to-[#151C2C]/35" />
-                      </>
-                    )}
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setConfigDraft(studioConfig);
-                        setCustomizeModalOpen(true);
-                      }}
-                      className="absolute right-4 top-4 z-20 inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3 text-xs font-semibold text-slate-700 shadow-xs backdrop-blur-xs hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-200 cursor-pointer"
+                      onClick={() => createAndOpenProject("graphic", `Desain Baru ${projects.length + 1}`)}
+                      className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-brand/90 cursor-pointer whitespace-nowrap"
                     >
-                      <Sliders size={13} />
-                      <span>Kustomisasi Banner &amp; Logo</span>
+                      <Plus size={15} />
+                      <span>Desain Baru</span>
                     </button>
+                  </div>
+                </div>
 
-                    <div className="relative z-10 grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
-                      {/* Left Copy & CTA */}
-                      <div className="lg:col-span-6 space-y-3">
-                        <div className="text-[13px] font-bold text-[#FF5364]">{studioConfig.hero_eyebrow || "Mulai Membuat"}</div>
-                        <h1 className="text-2xl sm:text-[28px] font-extrabold leading-[1.15] tracking-tight text-[#0F172A] dark:text-white">
-                          {studioConfig.hero_title || "Desain, Edit Foto, dalam Satu Editor"}
+                {/* Active Hub Section Container with smooth fade-in transition */}
+                <div key={hubSection} className="animate-tab-in space-y-6">
+                {/* Inline New Folder Input when toggled */}
+                {creatingFolder && hubSection === "projects" && (
+                  <div className="flex max-w-sm items-center gap-2 rounded-2xl border border-border bg-surface p-2.5 shadow-xs">
+                    <Folder size={15} className="ml-1 shrink-0 text-brand" />
+                    <input
+                      autoFocus
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleCreateFolder();
+                        if (e.key === "Escape") setCreatingFolder(false);
+                      }}
+                      placeholder="Nama folder baru..."
+                      className="h-8 flex-1 rounded-lg border border-border bg-surface2 px-2.5 text-xs text-ink outline-none focus:border-brand"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCreateFolder}
+                      className="inline-flex h-8 items-center gap-1 rounded-full bg-brand px-3 text-xs font-semibold text-white hover:bg-brand/90 cursor-pointer"
+                    >
+                      <Check size={13} /> Simpan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCreatingFolder(false)}
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                )}
+
+                {/* ======================================================= */}
+                {/* SECTION: PROYEK SAYA (HOME)                             */}
+                {/* ======================================================= */}
+                {hubSection === "projects" && (
+                  <>
+                    {/* Platform-Controlled ASLI Studio Banner (managed by Superpower Admin in Platform Console) */}
+                    <section
+                      className="relative overflow-hidden rounded-2xl border border-border bg-surface p-6 shadow-xs"
+                      style={
+                        effectiveHeroBanner.url
+                          ? {
+                              backgroundImage: `linear-gradient(95deg, rgba(16,21,34,0.88) 0%, rgba(16,21,34,0.68) 58%, rgba(16,21,34,0.3) 100%), url(${fileUrl(effectiveHeroBanner.url)})`,
+                              backgroundSize: "cover",
+                              backgroundPosition: "center",
+                            }
+                          : {
+                              backgroundImage:
+                                "radial-gradient(circle at 90% 20%, rgba(255,83,100,0.14), transparent 45%), radial-gradient(circle at 72% 92%, rgba(108,140,255,0.12), transparent 44%)",
+                            }
+                      }
+                    >
+                      <div className="relative z-10 max-w-2xl space-y-3">
+                        <span
+                          className={`text-xs font-bold tracking-wide ${
+                            effectiveHeroBanner.url ? "text-[#FF8A96]" : "text-brand"
+                          }`}
+                        >
+                          {effectiveHeroBanner.eyebrow}
+                        </span>
+                        <h1
+                          className={`text-2xl font-bold tracking-tight text-balance ${
+                            effectiveHeroBanner.url ? "text-white" : "text-ink"
+                          }`}
+                        >
+                          {effectiveHeroBanner.title}
                         </h1>
-                        <p className="max-w-md text-[13px] leading-relaxed text-slate-600 dark:text-slate-300">
-                          {studioConfig.hero_subtitle ||
-                            "Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace."}
+                        <p
+                          className={`text-[13px] leading-relaxed ${
+                            effectiveHeroBanner.url ? "text-white/80" : "text-sub"
+                          }`}
+                        >
+                          {effectiveHeroBanner.subtitle}
                         </p>
-
-                        <div className="flex flex-wrap items-center gap-3 pt-1">
-                          {/* Split Primary Button: + Buat Desain Baru | ⌄ (Default 1080×1350) */}
-                          <div className="relative inline-flex" data-studio-popover="true">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                createAndOpenProject(
-                                  "graphic",
-                                  "Graphic Design Baru",
-                                  createBlankGraphicData(1080, 1350, "Instagram Post"),
-                                  "properties"
-                                )
-                              }
-                              className="inline-flex h-10 items-center gap-2 rounded-l-xl bg-[#0F172A] pl-4 pr-3.5 text-[13px] font-bold text-white hover:bg-slate-800 dark:bg-[#FF5364] dark:hover:bg-[#F04456] cursor-pointer"
-                            >
-                              <Plus size={15} />
-                              <span>Buat Desain Baru</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setNewDesignMenuOpen((v) => !v)}
-                              className="inline-flex h-10 items-center justify-center rounded-r-xl border-l border-white/15 bg-[#0F172A] px-2.5 text-white hover:bg-slate-800 dark:bg-[#FF5364] cursor-pointer"
-                              title="Pilih ukuran atau modul"
-                            >
-                              <ChevronDown size={15} />
-                            </button>
-
-                            {newDesignMenuOpen && (
-                              <div className="absolute left-0 top-11 z-40 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-[#151C2C]">
-                                {[
-                                  {
-                                    label: "Desain Kosong (1080×1350)",
-                                    icon: PenTool,
-                                    run: () => createAndOpenProject("graphic", "Desain Baru", createBlankGraphicData(1080, 1350, "Instagram Post"), "properties"),
-                                  },
-                                  {
-                                    label: "Edit Foto & Retouching",
-                                    icon: ImageIcon,
-                                    run: () => createAndOpenProject("photo", "Edit Foto Studio", undefined, "adjust"),
-                                  },
-                                  {
-                                    label: "Multiple Artboard Campaign",
-                                    icon: LayoutGrid,
-                                    run: () => createAndOpenProject("graphic", "Kampanye Multi-Artboard", createMultiArtboardCampaignData(), "properties"),
-                                  },
-                                  {
-                                    label: "Video Editor (Timeline)",
-                                    icon: Film,
-                                    run: () => createAndOpenProject("video", "Video Baru"),
-                                  },
-                                  {
-                                    label: "Presentation Builder (16:9)",
-                                    icon: Presentation,
-                                    run: () => createAndOpenProject("presentation", "Presentasi Baru"),
-                                  },
-                                  {
-                                    label: "Document Editor (A4)",
-                                    icon: FileText,
-                                    run: () => createAndOpenProject("document", "Dokumen Baru"),
-                                  },
-                                ].map((item) => {
-                                  const Icon = item.icon;
-                                  return (
-                                    <button
-                                      key={item.label}
-                                      type="button"
-                                      onClick={item.run}
-                                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-                                    >
-                                      <Icon size={15} className="text-[#FF5364]" />
-                                      <span>{item.label}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-
+                        <div className="flex flex-wrap items-center gap-2.5 pt-2">
                           <button
                             type="button"
-                            onClick={() => deviceImportInputRef.current?.click()}
-                            className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-[13px] font-semibold text-slate-700 shadow-2xs hover:border-[#FF5364]/60 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+                            onClick={() => createAndOpenProject("graphic", `Instagram Post ${projects.length + 1}`)}
+                            className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-semibold text-white shadow-xs hover:bg-brand/90 cursor-pointer"
                           >
-                            <FolderOpen size={15} />
-                            <span>Buka dari Perangkat</span>
+                            <Plus size={15} /> Buat Desain (1080×1350)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => createAndOpenProject("photo", `Retouch Foto ${projects.length + 1}`)}
+                            className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                          >
+                            <Sliders size={15} className="text-brand" /> Retouch Foto
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deviceImportRef.current?.click()}
+                            className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                          >
+                            <Upload size={15} /> Impor Foto
                           </button>
                         </div>
                       </div>
+                    </section>
 
-                      {/* Right Decorative Stylized Studio Mockup */}
-                      <div className="hidden lg:flex lg:col-span-6 justify-end pointer-events-none select-none">
-                        <div className="relative h-48 w-full max-w-[460px]">
-                          <div className="absolute right-0 top-1 flex h-16 w-16 items-center justify-center rounded-xl border border-indigo-200/80 bg-indigo-100/80 text-xl font-extrabold text-indigo-500 shadow-xs">
-                            Aa
-                          </div>
-                          <div className="absolute right-1 top-22 flex h-14 w-16 items-center justify-center rounded-xl border border-indigo-200/70 bg-indigo-200/60 text-indigo-500">
-                            <ImageIcon size={20} />
-                          </div>
-
-                          <div className="absolute left-8 top-0 h-44 w-[310px] overflow-hidden rounded-xl border border-white/90 bg-white/90 shadow-lg backdrop-blur-xs">
-                            <div className="flex h-6 items-center justify-end gap-1.5 border-b border-slate-100 bg-slate-50/90 px-2.5">
-                              <span className="h-2 w-2 rounded-xs border border-slate-300" />
-                              <span className="h-2 w-2 rounded-xs border border-slate-300" />
-                              <span className="h-2 w-2 rounded-xs border border-slate-300" />
-                            </div>
-                            <div className="relative h-[152px] w-full bg-gradient-to-br from-indigo-100 via-sky-50 to-violet-100 p-3">
-                              <svg viewBox="0 0 280 120" className="h-full w-full rounded-lg border border-sky-400/50 bg-gradient-to-b from-indigo-100 via-rose-100/50 to-sky-200">
-                                <polygon points="30,120 115,34 195,120" fill="#818CF8" opacity="0.7" />
-                                <polygon points="105,120 178,24 255,120" fill="#6366F1" opacity="0.75" />
-                                <polygon points="145,62 178,24 202,55 182,52 168,66" fill="#FFFFFF" opacity="0.92" />
-                                <polygon points="100,48 115,34 134,54 118,50" fill="#FFF1F2" opacity="0.88" />
-                                <rect x="44" y="20" width="186" height="84" fill="none" stroke="#60A5FA" strokeWidth="1.4" />
-                                <rect x="41" y="17" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" strokeWidth="1" />
-                                <rect x="227" y="17" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" strokeWidth="1" />
-                                <rect x="41" y="101" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" strokeWidth="1" />
-                                <rect x="227" y="101" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" strokeWidth="1" />
-                              </svg>
-                            </div>
-                          </div>
-
-                          <div className="absolute left-0 top-3 flex w-11 flex-col items-center gap-2 rounded-xl bg-[#1E2538] py-2.5 text-slate-300 shadow-xl">
-                            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-white/15 text-white text-[10px]">➤</span>
-                            <span className="text-[11px] opacity-80">⌗</span>
-                            <SlidersHorizontal size={12} className="opacity-80" />
-                            <PenTool size={12} className="opacity-80" />
-                            <span className="text-[11px] font-bold opacity-80">T</span>
-                          </div>
-
-                          <div className="absolute bottom-0 right-14 w-38 rounded-xl bg-[#1A2033] p-2.5 text-[9px] text-slate-200 shadow-xl">
-                            {[
-                              { k: "Exposure", pct: 68 },
-                              { k: "Contrast", pct: 54 },
-                              { k: "Highlights", pct: 80 },
-                              { k: "Shadows", pct: 72 },
-                            ].map((row) => (
-                              <div key={row.k} className="mb-1.5 last:mb-0">
-                                <div className="mb-0.5 flex justify-between text-[8px] text-slate-300">
-                                  <span>{row.k}</span>
-                                </div>
-                                <div className="relative h-1 rounded-full bg-slate-700">
-                                  <div className="h-1 rounded-full bg-indigo-400" style={{ width: `${row.pct}%` }} />
-                                  <span
-                                    className="absolute top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-white shadow"
-                                    style={{ left: `calc(${row.pct}% - 4px)` }}
-                                  />
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* 6 QUICK-ACTION FEATURE CARDS */}
-                  <section className="grid grid-cols-2 gap-3.5 md:grid-cols-3 xl:grid-cols-6">
-                    {[
-                      {
-                        title: "Desain Kosong",
-                        desc: "Default 1080 × 1350",
-                        icon: Plus,
-                        iconBg: "#EDE9FE",
-                        iconColor: "#7C3AED",
-                        onClick: () =>
-                          createAndOpenProject("graphic", "Desain Kosong", createBlankGraphicData(1080, 1350, "Instagram Post"), "properties"),
-                      },
-                      {
-                        title: "Edit Foto",
-                        desc: "Retouch, color, detail",
-                        icon: ImageIcon,
-                        iconBg: "#E0F2FE",
-                        iconColor: "#2563EB",
-                        onClick: () => createAndOpenProject("photo", "Edit Foto Studio", undefined, "adjust"),
-                      },
-                      {
-                        title: "Multiple Artboard",
-                        desc: "Banyak ukuran dalam 1 file",
-                        icon: LayoutGrid,
-                        iconBg: "#F3E8FF",
-                        iconColor: "#9333EA",
-                        onClick: () =>
-                          createAndOpenProject("graphic", "Kampanye Multi-Artboard", createMultiArtboardCampaignData(), "properties"),
-                      },
-                      {
-                        title: "AI Tools",
-                        desc: "Hapus background & expand",
-                        icon: Wand2,
-                        iconBg: "#FAE8FF",
-                        iconColor: "#A855F7",
-                        onClick: () => createAndOpenProject("photo", "AI Photo Retouch", undefined, "retouch"),
-                      },
-                      {
-                        title: "Template",
-                        desc: "Template siap pakai",
-                        icon: Layers,
-                        iconBg: "#FFE4E6",
-                        iconColor: "#FF5364",
-                        onClick: () => setHubSection("templates"),
-                      },
-                      {
-                        title: "Impor File",
-                        desc: "PSD, AI, PDF, SVG, JPG, PNG",
-                        icon: FilePlus2,
-                        iconBg: "#DCFCE7",
-                        iconColor: "#16A34A",
-                        onClick: () => deviceImportInputRef.current?.click(),
-                      },
-                    ].map((card) => {
-                      const Icon = card.icon;
-                      return (
-                        <button
-                          key={card.title}
-                          type="button"
-                          onClick={card.onClick}
-                          className="group flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 text-left transition-all hover:border-[#FF5364]/60 hover:shadow-xs dark:border-slate-800 dark:bg-[#151C2C] cursor-pointer"
-                        >
-                          <span
-                            className="flex h-9 w-9 items-center justify-center rounded-lg"
-                            style={{ backgroundColor: card.iconBg, color: card.iconColor }}
-                          >
-                            <Icon size={17} />
-                          </span>
-                          <div className="mt-3">
-                            <div className="text-[13px] font-bold text-slate-900 group-hover:text-[#FF5364] dark:text-white">
-                              {card.title}
-                            </div>
-                            <p className="mt-0.5 truncate text-xs text-slate-400">
-                              {card.desc}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </section>
-
-                  {/* QUICK IMAGE METADATA STRIPPER CARD (Drop/Pick -> Auto Clean Download) */}
-                  <section
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={async (e) => {
-                      e.preventDefault();
-                      const f = e.dataTransfer.files?.[0];
-                      if (f) await handleStripImageMetadataFile(f);
-                    }}
-                    className="rounded-2xl border border-dashed border-slate-300 bg-white p-4.5 transition-colors hover:border-[#FF5364] dark:border-slate-700 dark:bg-[#151C2C]"
-                  >
-                    <input
-                      ref={metaStripInputRef}
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = "";
-                        if (f) await handleStripImageMetadataFile(f);
-                      }}
-                    />
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex items-start gap-3">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
-                          <ShieldCheck size={20} />
-                        </span>
-                        <div>
-                          <div className="text-sm font-bold text-slate-900 dark:text-white">
-                            Hapus Metadata Foto (EXIF, Lokasi GPS, Info Kamera)
-                          </div>
-                          <p className="mt-0.5 text-[13px] text-slate-500 dark:text-slate-400">
-                            Seret foto JPG / PNG / WebP ke sini atau pilih file untuk langsung unduh versi bersih tanpa metadata (resolusi tetap 100%).
-                          </p>
-                          {strippedMetaResult && (
-                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
-                              <FileCheck2 size={14} />
-                              <span className="font-semibold">
-                                {strippedMetaResult.cleanFilename} ({strippedMetaResult.width}×{strippedMetaResult.height} ·{" "}
-                                {formatBytesShort(strippedMetaResult.cleanSize)})
-                              </span>
-                              <span className="text-slate-500 dark:text-slate-400">
-                                {strippedMetaResult.removedTags.length > 0
-                                  ? `· Dihapus: ${strippedMetaResult.removedTags.join(", ")}`
-                                  : "· Terverifikasi bersih tanpa tag EXIF/XMP/GPS"}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => triggerDownload(strippedMetaResult.cleanBlob, strippedMetaResult.cleanFilename)}
-                                className="font-bold text-[#FF5364] hover:underline cursor-pointer"
-                              >
-                                Unduh Ulang
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={strippingMeta}
-                        onClick={() => metaStripInputRef.current?.click()}
-                        className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-4 text-[13px] font-bold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-[#FF5364] cursor-pointer"
-                      >
-                        <Upload size={15} />
-                        <span>{strippingMeta ? "Membersihkan..." : "Pilih Foto & Auto Unduh"}</span>
-                      </button>
-                    </div>
-                  </section>
-
-                  {/* PILIH TEMPLATE SECTION (Category Pills + Horizontal Preset Cards) */}
-                  <section className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">Pilih Template</h2>
-                      <button
-                        type="button"
-                        onClick={() => setHubSection("templates")}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-[#FF5364] dark:text-slate-300 cursor-pointer"
-                      >
-                        <span>Lihat Semua Template</span>
-                        <ArrowRight size={13} />
-                      </button>
-                    </div>
-
-                    {/* Category Filter Pills */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {TEMPLATE_CATEGORIES.map((cat) => {
-                        const active = templateCategory === cat;
+                    {/* Quick Action Presets + Instant Drop Remove Metadata Card */}
+                    <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                      {[
+                        {
+                          title: "Instagram Post",
+                          sub: "1080 × 1350",
+                          icon: Frame,
+                          onClick: () =>
+                            createAndOpenProject("graphic", "Instagram Post", createBlankGraphicData(1080, 1350, "Slide 1")),
+                        },
+                        {
+                          title: "Instagram Story",
+                          sub: "1080 × 1920",
+                          icon: Layers,
+                          onClick: () =>
+                            createAndOpenProject("graphic", "Instagram Story", createBlankGraphicData(1080, 1920, "Story 1")),
+                        },
+                        {
+                          title: "Presentasi 16:9",
+                          sub: "1920 × 1080",
+                          icon: LayoutTemplate,
+                          onClick: () =>
+                            createAndOpenProject("graphic", "Deck 16:9", createBlankGraphicData(1920, 1080, "Slide 1")),
+                        },
+                        {
+                          title: "Email Builder",
+                          sub: "HTML · 600px",
+                          icon: Mail,
+                          onClick: () =>
+                            createAndOpenProject("email", "Email Campaign", createBlankEmailData()),
+                        },
+                      ].map((card) => {
+                        const Icon = card.icon;
                         return (
                           <button
-                            key={cat}
+                            key={card.title}
                             type="button"
-                            onClick={() => setTemplateCategory(cat)}
-                            className={`rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                              active
-                                ? "bg-[#0F172A] text-white dark:bg-[#FF5364]"
-                                : "border border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-[#151C2C] dark:text-slate-300"
-                            }`}
+                            onClick={card.onClick}
+                            className="group flex flex-col justify-between rounded-2xl border border-border bg-surface p-4 text-left shadow-xs transition-colors hover:border-brand/50 cursor-pointer"
                           >
-                            {cat}
+                            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-surface2 text-ink transition-colors group-hover:bg-brand group-hover:text-white">
+                              <Icon size={17} />
+                            </div>
+                            <div className="mt-4">
+                              <div className="text-[13px] font-semibold text-ink">{card.title}</div>
+                              <div className="mt-0.5 font-mono text-[11px] text-sub tabular-nums">{card.sub}</div>
+                            </div>
                           </button>
                         );
                       })}
-                    </div>
 
-                    {/* Horizontal Scrollable Preset Cards Strip */}
-                    <div className="relative">
+                      {/* Quick Drop Card: Hapus Metadata Gambar (EXIF/GPS) */}
                       <div
-                        ref={presetStripRef}
-                        className="flex gap-3 overflow-x-auto pb-2 pr-10 scroll-smooth"
-                      >
-                        {visiblePresets.map((preset) => {
-                          const Icon = preset.icon;
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              onClick={preset.onLaunch}
-                              className={`flex h-28 w-36 shrink-0 flex-col items-center justify-center rounded-xl p-3 text-center transition-all hover:-translate-y-0.5 hover:shadow-sm cursor-pointer ${
-                                preset.isBlank
-                                  ? "border border-dashed border-slate-300 bg-white hover:border-[#FF5364] dark:border-slate-700 dark:bg-[#151C2C]"
-                                  : "border border-slate-200/70 dark:border-slate-800"
-                              }`}
-                              style={!preset.isBlank ? { backgroundColor: darkMode ? "#151C2C" : preset.bgTint } : undefined}
-                            >
-                              <span
-                                className="flex h-9 w-9 items-center justify-center rounded-lg"
-                                style={{
-                                  backgroundColor: preset.isBlank ? "transparent" : preset.iconBg,
-                                  color: preset.iconColor,
-                                }}
-                              >
-                                <Icon size={preset.isBlank ? 22 : 16} />
-                              </span>
-                              <div className="mt-2.5 text-[11px] font-bold leading-tight text-slate-900 dark:text-white">
-                                {preset.label}
-                              </div>
-                              {preset.dimLabel && (
-                                <div className="mt-0.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                                  {preset.dimLabel}
-                                </div>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => presetStripRef.current?.scrollBy({ left: 260, behavior: "smooth" })}
-                        className="absolute right-0 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
-                        title="Geser kanan"
-                      >
-                        <ChevronRight size={15} />
-                      </button>
-                    </div>
-                  </section>
-
-                  {/* PROYEK TERBARU SECTION */}
-                  <section className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                        {activeFolderId === "starred"
-                          ? "Proyek Berbintang"
-                          : activeFolderId === "all"
-                            ? "Proyek Terbaru"
-                            : folders.find((f) => f.id === activeFolderId)?.name || "Folder"}
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveFolderId("all");
-                          setModuleFilter("all");
-                          setSearchQuery("");
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (e.dataTransfer.files) void handleCleanMetadataFiles(e.dataTransfer.files);
                         }}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-[#FF5364] dark:text-slate-300 cursor-pointer"
+                        onClick={() => metaDropInputRef.current?.click()}
+                        className="group flex cursor-pointer flex-col justify-between rounded-2xl border border-dashed border-emerald-500/50 bg-surface p-4 text-left shadow-xs transition-colors hover:border-emerald-500 hover:bg-emerald-500/5"
                       >
-                        <span>Lihat Semua Proyek</span>
-                        <ArrowRight size={13} />
-                      </button>
-                    </div>
-
-                    {filteredProjects.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-9 text-center dark:border-slate-700 dark:bg-[#151C2C]">
-                        <p className="text-sm font-bold text-slate-800 dark:text-white">Belum ada proyek di tampilan ini</p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          Klik &ldquo;Buat Desain Baru&rdquo;, &ldquo;Edit Foto&rdquo;, atau pilih ukuran template di atas untuk memulai.
-                        </p>
+                        <div className="flex items-center justify-between">
+                          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+                            {strippingMeta ? <Loader2 size={17} className="animate-spin" /> : <ShieldCheck size={17} />}
+                          </div>
+                          <span className="font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            EXIF / GPS
+                          </span>
+                        </div>
+                        <div className="mt-4">
+                          <div className="text-[13px] font-semibold text-ink">
+                            {strippingMeta ? "Membersihkan..." : "Hapus Metadata"}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-sub">Drop foto → unduh bersih</div>
+                        </div>
                       </div>
-                    ) : viewMode === "grid" ? (
-                      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-                        {filteredProjects.map((p, idx) => {
-                          const meta = MODULE_META[p.module] || MODULE_META.graphic;
-                          const Icon = meta.icon;
-                          const menuOpen = projectMenuOpenId === p.id;
-                          return (
+                    </section>
+
+                    {/* Recent Projects */}
+                    <section className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-bold text-ink">
+                          {activeFolderId === "starred"
+                            ? "Proyek Berbintang"
+                            : activeFolderId !== "all"
+                              ? folders.find((f) => f.id === activeFolderId)?.name || "Folder"
+                              : "Proyek Terbaru"}
+                        </h2>
+                        <span className="font-mono text-xs text-sub tabular-nums">
+                          {activeProjects.length} proyek
+                        </span>
+                      </div>
+
+                      {activeProjects.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface py-14 text-center">
+                          <Frame size={28} className="mb-3 text-sub" />
+                          <p className="text-sm font-semibold text-ink">Belum ada proyek desain</p>
+                          <p className="mt-1 text-xs text-sub">
+                            Buat desain layout baru (1080×1350) atau unggah foto untuk langsung diedit.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => createAndOpenProject("graphic", "Desain Pertama")}
+                            className="mt-4 inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-semibold text-white hover:bg-brand/90 cursor-pointer"
+                          >
+                            <Plus size={14} /> Buat Desain Baru
+                          </button>
+                        </div>
+                      ) : viewMode === "grid" ? (
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                          {activeProjects.map((proj) => (
                             <div
-                              key={p.id}
-                              onClick={() => openExistingProject(p.id)}
-                              className="group relative flex items-center gap-3 rounded-xl border border-slate-200/90 bg-white p-2.5 transition-all hover:border-[#FF5364] hover:shadow-xs dark:border-slate-800 dark:bg-[#151C2C] cursor-pointer"
+                              key={proj.id}
+                              onClick={() => openExistingProject(proj.id)}
+                              className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xs transition-all hover:border-brand/50 cursor-pointer"
                             >
-                              {/* Miniature Thumbnail Card */}
-                              <div
-                                className="relative flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg"
-                                style={{
-                                  background:
-                                    idx % 2 === 0
-                                      ? "linear-gradient(135deg, #CBD5E1 0%, #818CF8 55%, #4F46E5 100%)"
-                                      : "linear-gradient(135deg, #E0E7FF 0%, #818CF8 50%, #7C3AED 100%)",
-                                }}
-                              >
-                                {idx % 2 === 0 ? (
-                                  <svg viewBox="0 0 120 70" className="h-full w-full opacity-90">
-                                    <polygon points="10,70 50,24 88,70" fill="#1E293B" opacity="0.55" />
-                                    <polygon points="48,70 84,18 116,70" fill="#312E81" opacity="0.65" />
-                                    <polygon points="71,36 84,18 96,34 84,31" fill="#FFFFFF" opacity="0.9" />
-                                  </svg>
-                                ) : (
-                                  <span className="text-lg font-extrabold text-white/95 tracking-tight">Aa</span>
-                                )}
-                                <span className="absolute bottom-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-md bg-[#0F172A]/85 text-white">
-                                  <Icon size={12} />
-                                </span>
-                              </div>
-
-                              {/* Meta */}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <div className="truncate text-xs font-bold text-slate-900 dark:text-white">{p.name}</div>
-                                  {p.starred && <Star size={11} className="shrink-0 text-amber-500" fill="currentColor" />}
+                              <div className="relative flex h-36 items-center justify-center bg-surface2">
+                                <div
+                                  className="flex h-20 w-16 items-center justify-center rounded-lg border border-black/10 dark:border-white/10 shadow-md"
+                                  style={{ backgroundColor: proj.thumbnail_meta?.accent || "#FF5364" }}
+                                >
+                                  {proj.module === "email" ? (
+                                    <Mail size={18} className="text-white/90" />
+                                  ) : (
+                                    <PenTool size={18} className="text-white/90" />
+                                  )}
                                 </div>
-                                <div className="mt-1 text-[11px] text-slate-400">
-                                  {formatDateShort(p.updated_at)} · {meta.short}
+                                <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleStarProject(proj);
+                                    }}
+                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-amber-500 cursor-pointer"
+                                    title="Bintang"
+                                  >
+                                    <Star size={13} className={proj.starred ? "fill-amber-400 text-amber-400" : ""} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      duplicateProject(proj);
+                                    }}
+                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-ink cursor-pointer"
+                                    title="Duplikasi"
+                                  >
+                                    <Copy size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      trashProject(proj.id);
+                                    }}
+                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-rose-500 cursor-pointer"
+                                    title="Pindahkan ke Sampah"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
                                 </div>
                               </div>
-
-                              {/* More (...) Button */}
-                              <div className="relative" data-studio-popover="true">
+                              <div className="p-3.5">
+                                <div className="truncate text-[13px] font-semibold text-ink">{proj.name}</div>
+                                <div className="mt-1 text-[11px] text-sub">
+                                  {formatDateShort(proj.updated_at)}
+                                  {proj.thumbnail_meta?.dims ? ` · ${proj.thumbnail_meta.dims}` : ""}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+                          {activeProjects.map((proj) => (
+                            <div
+                              key={proj.id}
+                              onClick={() => openExistingProject(proj.id)}
+                              className="flex items-center justify-between px-4 py-3 hover:bg-surface2/60 cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate text-[13px] font-semibold text-ink">{proj.name}</div>
+                                <div className="text-[11px] text-sub">Diubah {formatDateShort(proj.updated_at)}</div>
+                              </div>
+                              <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setProjectMenuOpenId((curr) => (curr === p.id ? null : p.id));
+                                    duplicateProject(proj);
                                   }}
-                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 cursor-pointer"
+                                  className="rounded-full px-3 py-1.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
                                 >
-                                  <MoreHorizontal size={15} />
+                                  Duplikasi
                                 </button>
-
-                                {menuOpen && (
-                                  <div
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="absolute right-0 top-9 z-30 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-[#151C2C]"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        setProjectMenuOpenId(null);
-                                        const next = !p.starred;
-                                        await api.patch(`/asli-studio/projects/${p.id}`, { starred: next });
-                                        setProjects((prev) => prev.map((x) => (x.id === p.id ? { ...x, starred: next } : x)));
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                    >
-                                      <Star size={12} className="text-amber-500" />
-                                      <span>{p.starred ? "Hapus Bintang" : "Beri Bintang"}</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        setProjectMenuOpenId(null);
-                                        const { data } = await api.post(`/asli-studio/projects/${p.id}/duplicate`);
-                                        setProjects((prev) => [data, ...prev]);
-                                        toast.success("Proyek diduplikasi.");
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                    >
-                                      <Copy size={12} />
-                                      <span>Duplikat</span>
-                                    </button>
-                                    {folders.filter((f) => f.scope === "projects").length > 0 && (
-                                      <div className="my-1 border-t border-slate-100 pt-1 dark:border-slate-800">
-                                        <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                          Pindah ke Folder
-                                        </div>
-                                        {folders
-                                          .filter((f) => f.scope === "projects")
-                                          .map((f) => (
-                                            <button
-                                              key={f.id}
-                                              type="button"
-                                              onClick={async () => {
-                                                setProjectMenuOpenId(null);
-                                                await api.patch(`/asli-studio/projects/${p.id}`, { folder_id: f.id });
-                                                setProjects((prev) => prev.map((x) => (x.id === p.id ? { ...x, folder_id: f.id } : x)));
-                                                toast.success(`Dipindahkan ke "${f.name}".`);
-                                              }}
-                                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1 text-left text-[11px] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer ${
-                                                p.folder_id === f.id ? "font-bold text-[#FF5364]" : "font-medium"
-                                              }`}
-                                            >
-                                              <span className="truncate">{f.name}</span>
-                                              {p.folder_id === f.id && <Check size={11} />}
-                                            </button>
-                                          ))}
-                                      </div>
-                                    )}
-                                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        setProjectMenuOpenId(null);
-                                        await api.delete(`/asli-studio/projects/${p.id}`);
-                                        setProjects((prev) => prev.map((x) => (x.id === p.id ? { ...x, trashed: true } : x)));
-                                        toast.success("Proyek dipindahkan ke Sampah.");
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
-                                    >
-                                      <Trash2 size={12} />
-                                      <span>Pindah ke Sampah</span>
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
-                        <table className="w-full text-left text-xs">
-                          <thead className="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900">
-                            <tr>
-                              <th className="px-4 py-2.5 font-semibold">Nama Proyek</th>
-                              <th className="px-4 py-2.5 font-semibold">Modul</th>
-                              <th className="px-4 py-2.5 font-semibold">Diperbarui</th>
-                              <th className="px-4 py-2.5 text-right font-semibold">Aksi</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                            {filteredProjects.map((p) => (
-                              <tr
-                                key={p.id}
-                                onClick={() => openExistingProject(p.id)}
-                                className="hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
-                              >
-                                <td className="px-4 py-2.5 font-bold text-slate-900 dark:text-white">{p.name}</td>
-                                <td className="px-4 py-2.5 text-slate-500">{MODULE_META[p.module]?.label}</td>
-                                <td className="px-4 py-2.5 font-mono text-slate-400">{formatDateShort(p.updated_at)}</td>
-                                <td className="px-4 py-2.5 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={async (e) => {
-                                      e.stopPropagation();
-                                      await api.delete(`/asli-studio/projects/${p.id}`);
-                                      setProjects((prev) => prev.map((x) => (x.id === p.id ? { ...x, trashed: true } : x)));
-                                    }}
-                                    className="text-rose-500 hover:underline cursor-pointer"
-                                  >
-                                    Hapus
-                                  </button>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </section>
-                </>
-              )}
-
-              {/* SECTION 2: TEMPLATE CENTER */}
-              {hubSection === "templates" && (
-                <section className="space-y-4">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">Template Center</h2>
-                    <p className="text-xs text-slate-500">
-                      Seluruh template di bawah dapat langsung dibuka, diedit penuh, dan disesuaikan dengan Brand Kit Anda.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {filteredTemplates.map((tpl) => {
-                      const meta = MODULE_META[tpl.module];
-                      const Icon = meta.icon;
-                      return (
-                        <div
-                          key={tpl.id}
-                          className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#151C2C]"
-                        >
-                          <div>
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white"
-                                style={{ backgroundColor: tpl.accent || meta.accent }}
-                              >
-                                <Icon size={15} />
-                              </span>
-                              <span className="font-mono text-[10px] font-semibold text-slate-400">
-                                {meta.short} · {tpl.category}
-                              </span>
-                            </div>
-                            <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-white">{tpl.name}</h3>
-                            <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                              {tpl.description}
-                            </p>
-                          </div>
-                          <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-                            <span className="font-mono text-[10px] text-slate-400">
-                              {tpl.dimensionsLabel || (tpl.is_custom ? "Custom Team" : "Siap Edit")}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              {tpl.is_custom && (
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    await api.delete(`/asli-studio/templates/${tpl.id}`);
-                                    setCustomTemplates((prev) => prev.filter((x) => x.id !== tpl.id));
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    trashProject(proj.id);
                                   }}
-                                  className="h-7 rounded-lg border border-rose-200 px-2 text-[11px] font-semibold text-rose-500 cursor-pointer"
+                                  className="rounded-full px-3 py-1.5 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                                 >
                                   Hapus
                                 </button>
-                              )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </>
+                )}
+
+                {/* ======================================================= */}
+                {/* SECTION: TEMPLATE LAYOUT & UI/UX COMPONENT KIT          */}
+                {/* ======================================================= */}
+                {hubSection === "templates" && (
+                  <div className="space-y-8">
+                    <section className="space-y-4">
+                      <div className="flex flex-wrap items-end justify-between gap-3">
+                        <div>
+                          <h2 className="text-base font-bold text-ink">
+                            UI/UX Kit Biometrik, Ticketing, Notifikasi &amp; Button ({hubUiUxTemplates.length})
+                          </h2>
+                          <p className="mt-1 text-xs text-sub">
+                            Komponen UI/UX dari Simple hingga Advance. Gunakan kotak pencarian di atas untuk mencari secara instan, lalu klik untuk langsung mengedit di kanvas.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {UI_UX_COMPLEXITY_FILTERS.map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() => setHubUiUxLvl(lvl)}
+                              className={`h-8 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                hubUiUxLvl === lvl
+                                  ? "border-brand bg-brand/10 text-brand"
+                                  : "border-border bg-surface text-sub hover:text-ink"
+                              }`}
+                            >
+                              {lvl === "Semua" ? "Semua Level" : lvl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {UI_UX_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setHubUiUxCat(cat)}
+                            className={`h-8 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              hubUiUxCat === cat
+                                ? "bg-brand text-white"
+                                : "border border-border bg-surface text-sub hover:text-ink"
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                      {hubUiUxTemplates.length === 0 ? (
+                        <div className="rounded-2xl border border-border bg-surface p-8 text-center">
+                          <p className="text-sm font-semibold text-ink">Template UI/UX tidak ditemukan</p>
+                          <p className="mt-1 text-xs text-sub">Coba kata kunci lain seperti "biometrik", "boarding", "kursi", "toast", atau "button".</p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                          {hubUiUxTemplates.map((tpl) => (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => openUiUxTemplateOnCanvas(tpl)}
+                              className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface text-left shadow-xs transition-all hover:border-brand/60 cursor-pointer"
+                            >
+                              <UiUxTemplateThumb tpl={tpl} stageW={260} stageH={156} />
+                              <div className="border-t border-border p-3.5">
+                                <div className="truncate text-[13px] font-semibold text-ink group-hover:text-brand">
+                                  {tpl.name}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-sub">
+                                  <span>{tpl.level}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="truncate">{tpl.category}</span>
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    <section className="space-y-4 border-t border-border pt-6">
+                      <div>
+                        <h2 className="text-base font-bold text-ink">Template Layout Artboard Penuh</h2>
+                        <p className="mt-1 text-xs text-sub">
+                          Pilih template Biometrik, Ticketing, sosial media, presentasi, atau poster untuk langsung disunting di kanvas.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {TEMPLATE_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setTemplateCategory(cat)}
+                            className={`h-8 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              templateCategory === cat
+                                ? "bg-brand text-white"
+                                : "border border-border bg-surface text-sub hover:text-ink"
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {allTemplates.map((tpl) => (
+                          <div
+                            key={tpl.id}
+                            onClick={() => createAndOpenProject("graphic", tpl.name, tpl.data)}
+                            className="group overflow-hidden rounded-2xl border border-border bg-surface shadow-xs transition-all hover:border-brand/50 cursor-pointer"
+                          >
+                            <div
+                              className="flex h-36 items-center justify-center p-4"
+                              style={{ background: `linear-gradient(135deg, ${tpl.accent || "#FF5364"}18 0%, ${tpl.accent || "#FF5364"}40 100%)` }}
+                            >
+                              <span className="font-mono text-xs font-bold text-ink">
+                                {tpl.dimensionsLabel || "1080 × 1350"}
+                              </span>
+                            </div>
+                            <div className="p-4">
+                              <div className="text-[13px] font-semibold text-ink">{tpl.name}</div>
+                              <div className="mt-0.5 text-[11px] text-sub">{tpl.category}</div>
+                              <p className="mt-1 line-clamp-2 text-xs text-sub">{tpl.description}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  </div>
+                )}
+
+                {/* ======================================================= */}
+                {/* SECTION: HAPUS METADATA GAMBAR (EXIF / GPS / KAMERA)    */}
+                {/* ======================================================= */}
+                {hubSection === "metadata" && (
+                  <section className="space-y-6">
+                    <div>
+                      <h2 className="text-base font-bold text-ink">Hapus Metadata Gambar (EXIF / GPS / Kamera)</h2>
+                      <p className="mt-1 text-xs text-sub">
+                        Tarik satu atau banyak foto ke area di bawah ini. Seluruh data EXIF, lokasi GPS, info perangkat kamera, XMP, dan IPTC akan dihapus otomatis lalu file bersih langsung terunduh.
+                      </p>
+                    </div>
+
+                    <div
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (e.dataTransfer.files) void handleCleanMetadataFiles(e.dataTransfer.files);
+                      }}
+                      onClick={() => metaDropInputRef.current?.click()}
+                      className="flex cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-emerald-500/45 bg-surface px-6 py-14 text-center transition-colors hover:border-emerald-500 hover:bg-emerald-500/5"
+                    >
+                      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+                        {strippingMeta ? <Loader2 size={28} className="animate-spin" /> : <ShieldCheck size={28} />}
+                      </div>
+                      <div className="text-sm font-semibold text-ink">
+                        {strippingMeta ? "Sedang membersihkan metadata..." : "Drop Gambar di Sini atau Klik untuk Memilih"}
+                      </div>
+                      <div className="text-xs text-sub">
+                        Mendukung JPG, PNG, &amp; WebP · Proses 100% lokal di browser · Output langsung diunduh
+                      </div>
+                    </div>
+
+                    {metaHistory.length > 0 && (
+                      <div className="space-y-3">
+                        <h3 className="text-xs font-semibold text-sub">
+                          Hasil Pembersihan Sesi Ini ({metaHistory.length})
+                        </h3>
+                        <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+                          {metaHistory.map((item) => (
+                            <div key={item.id} className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+                              <div className="min-w-0">
+                                <div className="truncate text-[13px] font-semibold text-ink">{item.cleanFilename}</div>
+                                <div className="mt-0.5 font-mono text-[11px] text-sub tabular-nums">
+                                  {item.width}×{item.height} · {formatBytesShort(item.originalSize)} → {formatBytesShort(item.cleanSize)}
+                                </div>
+                                <div className="mt-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                                  {item.removedTags.length > 0
+                                    ? `Metadata dihapus: ${item.removedTags.join(" · ")}`
+                                    : "Diverifikasi bersih tanpa metadata tersembunyi"}
+                                </div>
+                              </div>
                               <button
                                 type="button"
-                                onClick={() => createAndOpenProject(tpl.module, tpl.name, tpl.data)}
-                                className="h-7 rounded-lg bg-[#0F172A] px-3 text-[11px] font-bold text-white hover:bg-slate-800 dark:bg-[#FF5364] cursor-pointer"
+                                onClick={() => triggerDownload(item.cleanBlob, item.cleanFilename)}
+                                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface2 px-4 text-xs font-semibold text-ink hover:border-brand/50 cursor-pointer"
                               >
-                                Gunakan Template
+                                <Download size={13} /> Unduh Lagi
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {/* ======================================================= */}
+                {/* SECTION: ASET & BRAND KIT                               */}
+                {/* ======================================================= */}
+                {hubSection === "brand_assets" && (
+                  <section className="space-y-6">
+                    {/* Brand Colors */}
+                    <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h2 className="text-sm font-bold text-ink">Palet Warna Brand ({brandKit.brand_name})</h2>
+                          <p className="text-xs text-sub">Otomatis tersedia di inspector desain &amp; panel Brand Kit.</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={newColorHex}
+                            onChange={(e) => setNewColorHex(e.target.value)}
+                            className="h-9 w-9 shrink-0 cursor-pointer rounded-full border border-border bg-transparent"
+                          />
+                          <input
+                            value={newColorName}
+                            onChange={(e) => setNewColorName(e.target.value)}
+                            placeholder="Nama warna..."
+                            className="h-9 w-36 rounded-full border border-border bg-surface2 px-3 text-xs text-ink outline-none focus:border-brand"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddBrandColor}
+                            className="h-9 rounded-full bg-brand px-4 text-xs font-semibold text-white hover:bg-brand/90 cursor-pointer"
+                          >
+                            Tambah
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+                        {brandKit.colors.map((c) => (
+                          <div
+                            key={c.id}
+                            className="group relative flex flex-col items-center rounded-xl border border-border bg-surface2/50 p-3 text-center"
+                          >
+                            <div
+                              className="h-12 w-12 rounded-full border border-border shadow-xs"
+                              style={{ backgroundColor: c.hex }}
+                            />
+                            <div className="mt-2.5 w-full truncate text-xs font-semibold text-ink">{c.name}</div>
+                            <div className="font-mono text-[10px] text-sub">{c.hex}</div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveBrandColor(c.id)}
+                              className="absolute right-2 top-2 hidden h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white group-hover:flex cursor-pointer"
+                            >
+                              <X size={11} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Brand Logos & Uploaded Assets */}
+                    <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-bold text-ink">Pustaka Gambar &amp; Logo</h2>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => brandLogoUploadRef.current?.click()}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                          >
+                            <Plus size={13} /> Logo Brand
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => assetUploadRef.current?.click()}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-4 text-xs font-semibold text-white hover:bg-brand/90 cursor-pointer"
+                          >
+                            <Upload size={13} /> Unggah Aset
+                          </button>
+                        </div>
+                      </div>
+
+                      {assets.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-sub">Belum ada aset gambar tersimpan.</p>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
+                          {assets.map((a) => (
+                            <div
+                              key={a.id}
+                              className="group relative overflow-hidden rounded-xl border border-border bg-surface2/50"
+                            >
+                              <div className="flex h-28 items-center justify-center bg-surface2">
+                                {a.type === "image" || a.type === "vector" ? (
+                                  <StudioSafeImage
+                                    src={a.url}
+                                    alt={a.name}
+                                    className="h-full w-full object-cover"
+                                    fallbackLabel="Tidak tersedia"
+                                  />
+                                ) : (
+                                  <FileImage size={24} className="text-sub" />
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteAsset(a.id)}
+                                className="absolute right-2 top-2 hidden h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-rose-500 group-hover:flex cursor-pointer"
+                                title="Hapus aset"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                              <div className="p-2.5">
+                                <div className="truncate text-xs font-medium text-ink">{a.name}</div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                {/* ======================================================= */}
+                {/* SECTION: RIWAYAT EKSPOR                                 */}
+                {/* ======================================================= */}
+                {hubSection === "exports" && (
+                  <section className="space-y-4">
+                    <h2 className="text-base font-bold text-ink">Riwayat Ekspor</h2>
+                    {exportsLog.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-border bg-surface py-14 text-center text-xs text-sub">
+                        Belum ada riwayat ekspor desain.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+                        {exportsLog.map((ex, idx) => (
+                          <div key={ex.id || idx} className="flex items-center justify-between px-4 py-3 text-xs">
+                            <div>
+                              <div className="font-semibold text-ink">{ex.project_name || "Desain"}</div>
+                              <div className="mt-0.5 text-sub">
+                                {ex.format} · {ex.detail}
+                              </div>
+                            </div>
+                            <span className="text-sub">{formatDateShort(ex.created_at)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {/* ======================================================= */}
+                {/* SECTION: SAMPAH                                         */}
+                {/* ======================================================= */}
+                {hubSection === "trash" && (
+                  <section className="space-y-4">
+                    <h2 className="text-base font-bold text-ink">Sampah ({trashedProjects.length})</h2>
+                    {trashedProjects.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-border bg-surface py-14 text-center text-xs text-sub">
+                        Sampah kosong.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+                        {trashedProjects.map((p) => (
+                          <div key={p.id} className="flex items-center justify-between px-4 py-3 text-xs">
+                            <div>
+                              <div className="font-semibold text-ink">{p.name}</div>
+                              <div className="text-sub">Dihapus {formatDateShort(p.updated_at)}</div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => restoreProject(p.id)}
+                                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3.5 font-semibold text-ink hover:border-brand/50 cursor-pointer"
+                              >
+                                <RotateCcw size={12} /> Pulihkan
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteProjectPermanently(p.id)}
+                                className="h-9 rounded-full bg-rose-500/12 px-3.5 font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500 hover:text-white cursor-pointer"
+                              >
+                                Hapus Permanen
                               </button>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              {/* SECTION 3: BRAND KIT */}
-              {hubSection === "brand" && (
-                <section className="max-w-4xl space-y-6">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">Brand Kit Workspace</h2>
-                    <p className="text-xs text-slate-500">
-                      Identitas warna, logo, dan tipografi bersama yang otomatis tersedia di seluruh editor aslistudio.
-                    </p>
-                  </div>
-
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-[#151C2C]">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Palet Warna Brand</h3>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={newBrandColorHex}
-                          onChange={(e) => setNewBrandColorHex(e.target.value)}
-                          className="h-8 w-8 rounded border border-slate-200 cursor-pointer"
-                        />
-                        <input
-                          value={newBrandColorName}
-                          onChange={(e) => setNewBrandColorName(e.target.value)}
-                          placeholder="Nama warna..."
-                          className="h-8 w-36 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                        />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const nextColors = [
-                              ...brandKit.colors,
-                              { id: `clr_${Date.now()}`, name: newBrandColorName.trim() || newBrandColorHex, hex: newBrandColorHex },
-                            ];
-                            const { data } = await api.patch("/asli-studio/brand-kit", { colors: nextColors });
-                            setBrandKit(data);
-                            setNewBrandColorName("");
-                            toast.success("Warna brand ditambahkan.");
-                          }}
-                          className="h-8 rounded-lg bg-[#0F172A] px-3 text-xs font-bold text-white dark:bg-[#FF5364] cursor-pointer"
-                        >
-                          Tambah
-                        </button>
+                        ))}
                       </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
-                      {brandKit.colors.map((c) => (
-                        <div key={c.id} className="rounded-xl border border-slate-200 p-2 dark:border-slate-800">
-                          <div className="h-14 w-full rounded-lg border border-black/10" style={{ backgroundColor: c.hex }} />
-                          <div className="mt-2 truncate text-xs font-bold">{c.name}</div>
-                          <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                            <span>{c.hex}</span>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const nextColors = brandKit.colors.filter((x) => x.id !== c.id);
-                                const { data } = await api.patch("/asli-studio/brand-kit", { colors: nextColors });
-                                setBrandKit(data);
-                              }}
-                              className="text-rose-500 hover:underline cursor-pointer"
-                            >
-                              Hapus
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-[#151C2C]">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="space-y-1">
-                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Identitas Brand</h3>
-                        <p className="text-[11px] text-slate-500">Nama brand dan logo yang dapat langsung disisipkan di editor.</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          value={brandKit.brand_name || ""}
-                          onChange={(e) => setBrandKit((b) => ({ ...b, brand_name: e.target.value }))}
-                          placeholder="Nama Brand..."
-                          className="h-8 w-44 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-900"
-                        />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const { data } = await api.patch("/asli-studio/brand-kit", { brand_name: brandKit.brand_name });
-                            setBrandKit(data);
-                            toast.success("Nama brand disimpan.");
-                          }}
-                          className="h-8 rounded-lg border border-slate-200 px-3 text-xs font-semibold hover:border-[#FF5364] dark:border-slate-700 cursor-pointer"
-                        >
-                          Simpan
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => brandLogoUploadRef.current?.click()}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 text-xs font-bold text-white dark:bg-[#FF5364] cursor-pointer"
-                        >
-                          <Upload size={12} /> Unggah Logo
-                        </button>
-                        <input
-                          ref={brandLogoUploadRef}
-                          type="file"
-                          accept="image/*,.svg"
-                          className="hidden"
-                          onChange={async (e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = "";
-                            if (!f) return;
-                            const savedAsset = await handleUploadAsset(f);
-                            if (!savedAsset?.url) return;
-                            const nextLogos = [
-                              ...(brandKit.logos || []),
-                              { id: `lg_${Date.now()}`, name: f.name.replace(/\.[^/.]+$/, ""), url: savedAsset.url, variant: "dark" as const },
-                            ];
-                            const { data } = await api.patch("/asli-studio/brand-kit", { logos: nextLogos });
-                            setBrandKit(data);
-                            toast.success("Logo brand ditambahkan.");
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                      {(brandKit.logos || []).map((lg) => (
-                        <div key={lg.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 p-2.5 dark:border-slate-800">
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <img src={lg.url} alt={lg.name} className="h-9 w-9 shrink-0 rounded-lg bg-slate-100 object-contain p-1 dark:bg-slate-900" />
-                            <span className="truncate text-xs font-semibold">{lg.name}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const nextLogos = (brandKit.logos || []).filter((x) => x.id !== lg.id);
-                              const { data } = await api.patch("/asli-studio/brand-kit", { logos: nextLogos });
-                              setBrandKit(data);
-                            }}
-                            className="text-rose-500 hover:underline text-[10px] cursor-pointer"
-                          >
-                            Hapus
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 dark:border-slate-800 dark:bg-[#151C2C]">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Tipografi Standar</h3>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      {brandKit.fonts.map((f) => (
-                        <div key={f.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                          <div className="text-[10px] font-bold uppercase text-slate-400">{f.role}</div>
-                          <div className="mt-1 text-lg" style={{ fontFamily: `"${f.family}", sans-serif`, fontWeight: f.weight }}>
-                            {f.family}
-                          </div>
-                          <div className="font-mono text-[10px] text-slate-400">Weight {f.weight}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {/* SECTION 4: SHARED ASSET LIBRARY */}
-              {hubSection === "assets" && (
-                <section className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-base font-bold text-slate-900 dark:text-white">Asset Library</h2>
-                      <p className="text-xs text-slate-500">Unggah gambar, video, dan audio untuk digunakan ulang di seluruh modul.</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => assetUploadRef.current?.click()}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#FF5364] px-4 text-xs font-bold text-white hover:bg-[#F04456] cursor-pointer"
-                    >
-                      <Upload size={14} /> Unggah Aset
-                    </button>
-                    <input
-                      ref={assetUploadRef}
-                      type="file"
-                      accept="image/*,video/*,audio/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = "";
-                        if (f) await handleUploadAsset(f);
-                      }}
-                    />
-                  </div>
-
-                  {assets.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-[#151C2C]">
-                      Belum ada aset tersimpan. Klik &ldquo;Unggah Aset&rdquo; untuk menambahkan file media.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-                      {assets.map((a) => (
-                        <div key={a.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
-                          <div className="flex h-28 items-center justify-center bg-slate-100 dark:bg-slate-900">
-                            {a.type === "image" || a.type === "vector" ? (
-                              <img src={a.url} alt={a.name} className="h-full w-full object-cover" />
-                            ) : (
-                              <Film size={24} className="text-slate-400" />
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between gap-2 p-2.5">
-                            <div className="min-w-0">
-                              <div className="truncate text-xs font-semibold">{a.name}</div>
-                              <div className="text-[10px] uppercase text-slate-400">{a.type}</div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await api.delete(`/asli-studio/assets/${a.id}`);
-                                setAssets((prev) => prev.filter((x) => x.id !== a.id));
-                              }}
-                              className="text-rose-500 cursor-pointer"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              )}
-
-              {/* SECTION 5: EXPORT HISTORY */}
-              {hubSection === "exports" && (
-                <section className="space-y-3">
-                  <h2 className="text-base font-bold">Riwayat Ekspor</h2>
-                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
-                    {exportsLog.length === 0 ? (
-                      <p className="p-8 text-center text-xs text-slate-400">Belum ada riwayat ekspor file.</p>
-                    ) : (
-                      <table className="w-full text-left text-xs">
-                        <thead className="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900">
-                          <tr>
-                            <th className="px-4 py-2.5">Proyek</th>
-                            <th className="px-4 py-2.5">Format</th>
-                            <th className="px-4 py-2.5">Detail</th>
-                            <th className="px-4 py-2.5">Waktu</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {exportsLog.map((e) => (
-                            <tr key={e.id}>
-                              <td className="px-4 py-2.5 font-semibold">{e.project_name}</td>
-                              <td className="px-4 py-2.5 font-mono font-bold text-[#FF5364]">{e.format}</td>
-                              <td className="px-4 py-2.5 text-slate-500">{e.detail}</td>
-                              <td className="px-4 py-2.5 font-mono text-slate-400">{formatDateShort(e.created_at)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
                     )}
-                  </div>
-                </section>
-              )}
-
-              {/* SECTION 6: TRASH & RESTORE */}
-              {hubSection === "trash" && (
-                <section className="space-y-3">
-                  <h2 className="text-base font-bold">Sampah Proyek</h2>
-                  {filteredProjects.length === 0 ? (
-                    <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-400 dark:border-slate-700 dark:bg-[#151C2C]">
-                      Folder sampah kosong.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {filteredProjects.map((p) => (
-                        <div key={p.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs dark:border-slate-800 dark:bg-[#151C2C]">
-                          <div>
-                            <div className="font-bold">{p.name}</div>
-                            <div className="text-[11px] text-slate-400">{MODULE_META[p.module]?.label}</div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await api.patch(`/asli-studio/projects/${p.id}`, { trashed: false });
-                                setProjects((prev) => prev.map((x) => (x.id === p.id ? { ...x, trashed: false } : x)));
-                                toast.success("Proyek dipulihkan.");
-                              }}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 font-semibold hover:border-[#FF5364] dark:border-slate-700 cursor-pointer"
-                            >
-                              <RotateCcw size={12} /> Pulihkan
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await api.delete(`/asli-studio/projects/${p.id}?permanent=true`);
-                                setProjects((prev) => prev.filter((x) => x.id !== p.id));
-                                toast.success("Proyek dihapus permanen.");
-                              }}
-                              className="h-8 rounded-lg bg-rose-600 px-3 font-semibold text-white cursor-pointer"
-                            >
-                              Hapus Permanen
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              )}
-            </div>
-          </main>
-
-          {/* CONSOLE BANNER & LOGO CUSTOMIZATION MODAL */}
-          {customizeModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-              <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-[#151C2C]">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Kustomisasi Banner &amp; Logo aslistudio</h3>
-                  <button type="button" onClick={() => setCustomizeModalOpen(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
-                    <X size={16} />
-                  </button>
-                </div>
-
-                <div className="mt-4 space-y-4 text-[13px]">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Logo Profil Studio</label>
-                      <div className="flex items-center gap-2.5">
-                        {configDraft.studio_logo_url ? (
-                          <img src={configDraft.studio_logo_url} alt="Logo Studio" className="h-10 w-10 rounded-full object-cover border border-slate-200" />
-                        ) : (
-                          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand text-xs font-extrabold text-white">AS</span>
-                        )}
-                        <input
-                          ref={studioLogoUploadRef}
-                          type="file"
-                          accept="image/*,.svg"
-                          className="hidden"
-                          onChange={async (e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = "";
-                            if (!f) return;
-                            const saved = await handleUploadAsset(f);
-                            if (saved?.url) setConfigDraft((d) => ({ ...d, studio_logo_url: saved.url }));
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => studioLogoUploadRef.current?.click()}
-                          className="h-9 rounded-xl border border-slate-200 px-3 text-xs font-semibold hover:border-[#FF5364] dark:border-slate-700 cursor-pointer"
-                        >
-                          Unggah Logo
-                        </button>
-                        {configDraft.studio_logo_url && (
-                          <button
-                            type="button"
-                            onClick={() => setConfigDraft((d) => ({ ...d, studio_logo_url: "" }))}
-                            className="text-xs text-rose-500 hover:underline cursor-pointer"
-                          >
-                            Reset
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Gambar Banner Beranda</label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={heroBannerUploadRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={async (e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = "";
-                            if (!f) return;
-                            const saved = await handleUploadAsset(f);
-                            if (saved?.url) setConfigDraft((d) => ({ ...d, hero_banner_url: saved.url }));
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => heroBannerUploadRef.current?.click()}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold hover:border-[#FF5364] dark:border-slate-700 cursor-pointer"
-                        >
-                          <Upload size={13} />
-                          <span>Unggah Banner</span>
-                        </button>
-                        {configDraft.hero_banner_url && (
-                          <button
-                            type="button"
-                            onClick={() => setConfigDraft((d) => ({ ...d, hero_banner_url: "" }))}
-                            className="text-xs text-rose-500 hover:underline cursor-pointer"
-                          >
-                            Hapus Banner
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Label Kecil (Eyebrow)</label>
-                    <input
-                      value={configDraft.hero_eyebrow}
-                      onChange={(e) => setConfigDraft((d) => ({ ...d, hero_eyebrow: e.target.value }))}
-                      className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-[13px] outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Judul Utama Banner</label>
-                    <input
-                      value={configDraft.hero_title}
-                      onChange={(e) => setConfigDraft((d) => ({ ...d, hero_title: e.target.value }))}
-                      className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-[13px] font-semibold outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Deskripsi Subjudul</label>
-                    <textarea
-                      rows={2}
-                      value={configDraft.hero_subtitle}
-                      onChange={(e) => setConfigDraft((d) => ({ ...d, hero_subtitle: e.target.value }))}
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-[13px] outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900"
-                    />
-                  </div>
-                </div>
-
-                <div className="mt-5 flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCustomizeModalOpen(false)}
-                    className="h-9 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingConfig}
-                    onClick={handleSaveStudioConfig}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#FF5364] px-4 text-xs font-bold text-white hover:bg-[#F04456] disabled:opacity-50 cursor-pointer"
-                  >
-                    <Save size={14} />
-                    <span>{savingConfig ? "Menyimpan..." : "Simpan Tampilan"}</span>
-                  </button>
+                  </section>
+                )}
                 </div>
               </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* STUDIO BANNER & LOGO CUSTOMIZER MODAL                               */}
+      {/* =================================================================== */}
+      {customizeModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setCustomizeModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-border bg-surface p-5 text-ink shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-ink">Kustomisasi Banner &amp; Logo aslistudio</h3>
+              <button
+                type="button"
+                onClick={() => setCustomizeModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+              >
+                <X size={15} />
+              </button>
             </div>
-          )}
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="block font-medium text-sub">Logo Profil Studio</span>
+                  <button
+                    type="button"
+                    onClick={() => studioLogoUploadRef.current?.click()}
+                    className="flex h-20 w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border bg-surface2/60 hover:border-brand cursor-pointer"
+                  >
+                    {configDraft.studio_logo_url ? (
+                      <StudioSafeImage
+                        src={configDraft.studio_logo_url}
+                        alt="Logo"
+                        className="h-14 w-14 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <>
+                        <Upload size={16} className="text-sub" />
+                        <span className="text-[11px] text-sub">Unggah Logo</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  <span className="block font-medium text-sub">Banner Utama ASLI Studio</span>
+                  <div className="flex h-20 w-full flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border border-border bg-surface2/60 p-2 text-center">
+                    {effectiveHeroBanner.url ? (
+                      <StudioSafeImage
+                        src={effectiveHeroBanner.url}
+                        alt="Banner"
+                        className="h-full w-full rounded-lg object-cover"
+                      />
+                    ) : (
+                      <span className="text-[11px] font-medium text-sub">
+                        Gradien Default Platform
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-border bg-surface2/50 p-3 text-[11.5px] leading-relaxed text-sub">
+                Banner utama (label atas, judul, deskripsi, dan gambar latar) dikelola secara terpusat oleh{" "}
+                <strong className="text-ink">Superpower Admin</strong> melalui{" "}
+                <strong className="text-ink">Platform Owner Console</strong>.
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCustomizeModalOpen(false)}
+                  className="h-9 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={savingConfig}
+                  onClick={handleSaveStudioConfig}
+                  className="inline-flex h-9 items-center gap-2 rounded-full bg-brand px-5 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingConfig && <Loader2 size={13} className="animate-spin" />}
+                  Simpan Perubahan
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* SAVE AS TEMPLATE MODAL                                              */}
+      {/* =================================================================== */}
+      {saveTplOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setSaveTplOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-border bg-surface p-5 text-xs text-ink shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="mb-3 text-sm font-bold text-ink">
+              {activeProject?.module === "email"
+                ? "Simpan Sebagai Template Email"
+                : "Simpan Sebagai Template Layout"}
+            </h3>
+            <input
+              autoFocus
+              value={tplNameDraft}
+              onChange={(e) => setTplNameDraft(e.target.value)}
+              placeholder="Nama template..."
+              className="h-10 w-full rounded-xl border border-border bg-surface2/60 px-3 text-xs text-ink outline-none focus:border-brand"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSaveTplOpen(false)}
+                className="h-9 rounded-full border border-border bg-surface px-4 font-semibold text-sub hover:text-ink cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveAsTemplate}
+                className="h-9 rounded-full bg-brand px-5 font-semibold text-white hover:bg-brand/90 cursor-pointer"
+              >
+                Simpan Template
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Palette,
@@ -39,9 +39,6 @@ import {
   readCachedMiniStudioOverview,
   writeCachedMiniStudioOverview,
 } from "../../lib/miniStudioCache";
-
-const loadCanvaStudioEditor = () => import("./CanvaStudioEditor");
-const CanvaStudioEditor = lazyWithRetry(loadCanvaStudioEditor, "mini_studio_editor");
 import {
   CANVAS_W,
   CANVAS_H,
@@ -54,6 +51,63 @@ import {
   renderTemplateToBlob,
   resolveDynamicText,
 } from "./studioCanvasEngine";
+
+const loadCanvaStudioEditor = () => import("./CanvaStudioEditor");
+const CanvaStudioEditor = lazyWithRetry(loadCanvaStudioEditor, "mini_studio_editor");
+const loadAsliStudioConsole = () => import("../asli-studio/AsliStudioConsole");
+const AsliStudioConsole = lazyWithRetry(loadAsliStudioConsole, "asli_studio_embedded");
+
+function StudioModeSwitcher({ mode, onSelect, onPreloadAsliStudio }) {
+  const isAsli = mode === "aslistudio";
+  return (
+    <div
+      role="tablist"
+      aria-label="Pilih mode studio"
+      data-testid="studio-mode-switcher"
+      className="relative inline-grid h-10 grid-cols-2 items-center gap-1 rounded-full border border-border bg-surface2/90 p-1 shadow-xs select-none shrink-0"
+    >
+      <span
+        aria-hidden="true"
+        className={`studio-switcher-thumb pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-6px)] rounded-full ${
+          isAsli
+            ? "bg-brand shadow-[0_2px_12px_rgba(255,83,100,0.38)]"
+            : "bg-surface shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+        }`}
+        style={{
+          transform: isAsli ? "translate3d(calc(100% + 4px), 0, 0)" : "translate3d(0, 0, 0)",
+        }}
+      />
+      <button
+        type="button"
+        role="tab"
+        aria-selected={!isAsli}
+        data-testid="switch-mode-mini-studio"
+        onClick={(e) => onSelect("mini", e)}
+        className={`relative z-10 inline-flex h-[30px] items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${
+          !isAsli ? "text-ink" : "text-sub hover:text-ink"
+        }`}
+      >
+        <Palette size={13} className={!isAsli ? "text-brand shrink-0" : "shrink-0"} />
+        <span>Mini Studio</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={isAsli}
+        data-testid="open-asli-studio-btn"
+        onMouseEnter={onPreloadAsliStudio}
+        onFocus={onPreloadAsliStudio}
+        onClick={(e) => onSelect("aslistudio", e)}
+        className={`relative z-10 inline-flex h-[30px] items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${
+          isAsli ? "text-white" : "text-sub hover:text-ink"
+        }`}
+      >
+        <span>aslistudio</span>
+        <Sparkles size={13} className={isAsli ? "shrink-0 text-white" : "shrink-0 text-brand"} />
+      </button>
+    </div>
+  );
+}
 
 function LiveTemplateCanvasPreview({
   template,
@@ -184,9 +238,86 @@ export default function MiniStudioPage() {
 
   const roomPrefix = currentRoomSlug ? `/w/${currentRoomSlug}` : "";
 
-  const [activeTab, setActiveTab] = useState(() =>
-    searchParams.get("tab") === "editor" ? "editor" : "review"
+  const urlMode = searchParams.get("mode");
+  const savedStudioMode = useMemo(() => {
+    try {
+      return localStorage.getItem("ministudio_mode_v1");
+    } catch {
+      return null;
+    }
+  }, []);
+  const initialMode =
+    urlMode === "aslistudio" || (!urlMode && savedStudioMode === "aslistudio") ? "aslistudio" : "mini";
+  const [studioMode, setStudioMode] = useState(initialMode);
+  const [hasOpenedAsliStudio, setHasOpenedAsliStudio] = useState(() => initialMode === "aslistudio");
+  const studioShellRef = useRef(null);
+
+  // Keep studioMode synced if URL query changes externally (e.g. browser back/forward)
+  useEffect(() => {
+    if (urlMode === "aslistudio" || urlMode === "mini") {
+      setStudioMode((prev) => (prev === urlMode ? prev : urlMode));
+    }
+  }, [urlMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("ministudio_mode_v1", studioMode);
+    } catch {}
+    if (studioMode === "aslistudio") {
+      setHasOpenedAsliStudio(true);
+    } else {
+      document.title = "Mini Studio — ASLISPACE";
+    }
+  }, [studioMode]);
+
+  // Quietly preload AsliStudio chunk shortly after landing on Mini Studio so first switch is seamless
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      preloadRoute("/aslistudio");
+      void loadAsliStudioConsole();
+    }, 550);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const handlePreloadAsliStudio = useCallback(() => {
+    preloadRoute("/aslistudio");
+    void loadAsliStudioConsole();
+  }, []);
+
+  const handleSwitchStudioMode = useCallback(
+    (nextMode) => {
+      if (nextMode === studioMode) return;
+      try {
+        localStorage.setItem("ministudio_mode_v1", nextMode);
+      } catch {}
+      if (nextMode === "aslistudio") {
+        setHasOpenedAsliStudio(true);
+      }
+      setStudioMode(nextMode);
+
+      startTransition(() => {
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.set("mode", nextMode === "aslistudio" ? "aslistudio" : "mini");
+        setSearchParams(nextParams, { replace: true });
+      });
+    },
+    [studioMode, searchParams, setSearchParams]
   );
+
+  const [activeTab, setActiveTab] = useState(() => {
+    const qTab = searchParams.get("tab");
+    if (qTab === "editor" || qTab === "review") return qTab;
+    try {
+      return localStorage.getItem("ministudio_tab_v1") === "editor" ? "editor" : "review";
+    } catch {
+      return "review";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("ministudio_tab_v1", activeTab);
+    } catch {}
+  }, [activeTab]);
   const [reviewMode, setReviewMode] = useState("birthday"); // "birthday" | "anniversary"
   const [selectedMonth, setSelectedMonth] = useState(() => {
     const now = new Date();
@@ -808,40 +939,49 @@ export default function MiniStudioPage() {
 
   const [selectedYearNum] = selectedMonth.split("-").map(Number);
 
+  const isAsliMode = studioMode === "aslistudio";
+
+  const miniLayerClass = `studio-pane overflow-y-auto overscroll-y-contain bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0 ${
+    !isAsliMode ? "studio-pane-active" : "studio-pane-inactive"
+  }`;
+
+  const asliLayerClass = `studio-pane overflow-hidden bg-background ${
+    isAsliMode ? "studio-pane-active" : "studio-pane-inactive"
+  }`;
+
   return (
     <div
-      ref={containerRef}
-      data-wide={wideLayout ? "true" : "false"}
-      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-6 animate-crossfade"
-      data-testid="mini-studio-page"
+      ref={studioShellRef}
+      className="relative h-full w-full overflow-hidden bg-background"
+      data-studio-mode={studioMode}
     >
-      <PageHeader
-        icon={Palette}
-        title="Mini Studio"
-        subtitle={`Studio template grafis serbaguna · ${templates.length} template tersimpan · Default Birthday & Work Anniversary via ${assistantName}`}
-        wideActions
-        actions={
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <a
-              href={
-                currentRoomSlug && currentRoomSlug !== "asli-workspace"
-                  ? `/w/${currentRoomSlug}/aslistudio`
-                  : "/aslistudio"
-              }
-              target="_blank"
-              rel="noopener noreferrer"
-              onMouseEnter={() => preloadRoute("/aslistudio")}
-              data-testid="open-asli-studio-btn"
-              className="asli-studio-glow-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold leading-none text-white cursor-pointer select-none whitespace-nowrap"
-              title="Buka platform aslistudio di tab baru"
-            >
-              <span>aslistudio</span>
-              <Sparkles size={13} className="shrink-0 text-white" />
-            </a>
-            <ExpandWidthButton expanded={wideLayout} onToggle={toggleWideLayout} />
-          </div>
-        }
-      />
+      {/* LAYER 1: MINI STUDIO (LIGHT/DARK ASLISPACE WORKSPACE) */}
+      <div
+        className={miniLayerClass}
+        aria-hidden={isAsliMode}
+      >
+        <div
+          ref={containerRef}
+          data-wide={wideLayout ? "true" : "false"}
+          className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-6"
+          data-testid="mini-studio-page"
+        >
+          <PageHeader
+            icon={Palette}
+            title="Mini Studio"
+            subtitle={`Studio template grafis serbaguna · ${templates.length} template tersimpan · Default Birthday & Work Anniversary via ${assistantName}`}
+            wideActions
+            actions={
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <StudioModeSwitcher
+                  mode={studioMode}
+                  onSelect={handleSwitchStudioMode}
+                  onPreloadAsliStudio={handlePreloadAsliStudio}
+                />
+                <ExpandWidthButton expanded={wideLayout} onToggle={toggleWideLayout} />
+              </div>
+            }
+          />
 
       {/* Top Primary Tabs (no horizontal divider line) */}
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -916,38 +1056,40 @@ export default function MiniStudioPage() {
           </div>
         </div>
       ) : activeTab === "editor" ? (
-        <Suspense
-          fallback={
-            <div className="flex min-h-[42vh] items-center justify-center rounded-2xl border border-border bg-surface animate-fadeIn">
-              <div className="flex items-center gap-2.5 text-xs font-semibold text-sub">
-                <Loader2 size={16} className="animate-spin text-brand" />
-                <span>Membuka Studio Template...</span>
+        <div key="studio-template-view" className="animate-route-enter">
+          <Suspense
+            fallback={
+              <div className="flex min-h-[42vh] items-center justify-center rounded-2xl border border-border bg-surface animate-fadeIn">
+                <div className="flex items-center gap-2.5 text-xs font-semibold text-sub">
+                  <Loader2 size={16} className="animate-spin text-brand" />
+                  <span>Membuka Studio Template...</span>
+                </div>
               </div>
-            </div>
-          }
-        >
-          <CanvaStudioEditor
-            templates={templates}
-            fonts={fonts}
-            assets={assets}
-            employees={employees}
-            workspaceName={workspaceName}
-            initialTemplateId={editorTargetTplId}
-            onOverviewChanged={() => fetchOverview({ silent: true })}
-            onPublishCustom={(tpl, ctx) => {
-              setCustomPublishDraft({ template: tpl, context: ctx });
-              setCustomCaption(resolveDynamicText(tpl.caption_template || "", ctx));
-              setCustomTopic(
-                tpl.category === "birthday"
-                  ? "UlangTahun"
-                  : tpl.category === "anniversary"
-                  ? "WorkAnniversary"
-                  : "MiniStudio"
-              );
-              setCustomMentionIds([]);
-            }}
-          />
-        </Suspense>
+            }
+          >
+            <CanvaStudioEditor
+              templates={templates}
+              fonts={fonts}
+              assets={assets}
+              employees={employees}
+              workspaceName={workspaceName}
+              initialTemplateId={editorTargetTplId}
+              onOverviewChanged={() => fetchOverview({ silent: true })}
+              onPublishCustom={(tpl, ctx) => {
+                setCustomPublishDraft({ template: tpl, context: ctx });
+                setCustomCaption(resolveDynamicText(tpl.caption_template || "", ctx));
+                setCustomTopic(
+                  tpl.category === "birthday"
+                    ? "UlangTahun"
+                    : tpl.category === "anniversary"
+                    ? "WorkAnniversary"
+                    : "MiniStudio"
+                );
+                setCustomMentionIds([]);
+              }}
+            />
+          </Suspense>
+        </div>
       ) : reviewMode === "birthday" ? (
         /* ================= BIRTHDAY REVIEW QUEUE ================= */
         <div className="space-y-6 animate-crossfade">
@@ -1863,6 +2005,39 @@ export default function MiniStudioPage() {
         employeeName={cropTargetEmp?.name || ""}
         onCropped={handleSaveCroppedPortrait}
       />
+        </div>
+      </div>
+
+      {/* LAYER 2: EMBEDDED ASLISTUDIO (ASLISPACE LIGHT/DARK WORKSPACE — STATE PRESERVED) */}
+      {hasOpenedAsliStudio && (
+        <div
+          className={asliLayerClass}
+          aria-hidden={!isAsliMode}
+          data-testid="embedded-asli-studio-pane"
+        >
+          <Suspense
+            fallback={
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-background text-ink">
+                <Loader2 size={22} className="animate-spin text-brand" />
+                <span className="text-xs font-medium text-sub">Memuat ruang kerja aslistudio...</span>
+              </div>
+            }
+          >
+            <AsliStudioConsole
+              embedded
+              isActive={isAsliMode}
+              onSwitchToMiniStudio={(e) => handleSwitchStudioMode("mini", e)}
+              modeSwitcher={
+                <StudioModeSwitcher
+                  mode={studioMode}
+                  onSelect={handleSwitchStudioMode}
+                  onPreloadAsliStudio={handlePreloadAsliStudio}
+                />
+              }
+            />
+          </Suspense>
+        </div>
+      )}
     </div>
   );
 }

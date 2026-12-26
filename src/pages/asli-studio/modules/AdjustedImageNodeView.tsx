@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Image as ImageIcon, MoveHorizontal } from "lucide-react";
+import { fileUrl } from "../../../lib/api";
 import type { GraphicNode } from "../studioTypes";
 import { clamp255, hasPhotoAdjustments, renderAdjustedPhotoCanvas } from "./photoPixelEngine";
 import type { RetouchToolId } from "./PhotoInspectorPanel";
@@ -21,6 +22,16 @@ export interface AdjustedImageNodeViewProps {
   onHistogramUpdate?: (hist: { r: number[]; g: number[]; b: number[] }) => void;
   shadowCss?: string;
   borderCss?: string;
+  outlineCss?: string;
+  renderScale?: number;
+}
+
+function resolveStudioSrc(raw?: string): string {
+  if (!raw) return "";
+  if (raw.startsWith("data:") || raw.startsWith("blob:") || raw.startsWith("http://") || raw.startsWith("https://")) {
+    return raw;
+  }
+  return fileUrl(raw);
 }
 
 const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
@@ -40,9 +51,11 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
   onHistogramUpdate,
   shadowCss,
   borderCss,
+  outlineCss,
+  renderScale = 1,
 }: AdjustedImageNodeViewProps) {
-  const activeSrc = node.retouchedSrc || node.src || "";
-  const originalSrc = node.originalSrc || node.src || "";
+  const activeSrc = resolveStudioSrc(node.retouchedSrc || node.src || "");
+  const originalSrc = resolveStudioSrc(node.originalSrc || node.src || "");
   const adjusted = hasPhotoAdjustments(node);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -57,6 +70,7 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
   const onHistogramUpdateRef = useRef(onHistogramUpdate);
   onHistogramUpdateRef.current = onHistogramUpdate;
   const [imgVersion, setImgVersion] = useState(0);
+  const [imgBroken, setImgBroken] = useState(false);
 
   const adjSignature = useMemo(
     () =>
@@ -74,32 +88,43 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
 
   // Load base & original images whenever src changes
   useEffect(() => {
+    setImgBroken(false);
     if (!activeSrc) return;
     let cancelled = false;
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
       if (cancelled) return;
+      setImgBroken(false);
       imgRef.current = img;
       const natW = img.naturalWidth || node.width;
       const natH = img.naturalHeight || node.height;
 
       const buf = document.createElement("canvas");
-      const ratio = Math.min(1, 960 / Math.max(1, natW, natH));
+      const ratio = Math.min(1, 2400 / Math.max(1, natW, natH));
       buf.width = Math.max(1, Math.round(natW * ratio));
       buf.height = Math.max(1, Math.round(natH * ratio));
-      buf.getContext("2d", { willReadFrequently: true })!.drawImage(img, 0, 0, buf.width, buf.height);
+      const bCtx = buf.getContext("2d", { willReadFrequently: true })!;
+      bCtx.imageSmoothingEnabled = true;
+      bCtx.imageSmoothingQuality = "high";
+      bCtx.drawImage(img, 0, 0, buf.width, buf.height);
       bufferCanvasRef.current = buf;
 
-      // Lightweight proxy buffer (max 380px) for zero-lag interactive slider scrubbing
+      // Lightweight proxy buffer (max 420px) for zero-lag interactive slider scrubbing
       const fBuf = document.createElement("canvas");
-      const fRatio = Math.min(1, 380 / Math.max(1, natW, natH));
+      const fRatio = Math.min(1, 420 / Math.max(1, natW, natH));
       fBuf.width = Math.max(1, Math.round(natW * fRatio));
       fBuf.height = Math.max(1, Math.round(natH * fRatio));
-      fBuf.getContext("2d", { willReadFrequently: true })!.drawImage(img, 0, 0, fBuf.width, fBuf.height);
+      const fCtx = fBuf.getContext("2d", { willReadFrequently: true })!;
+      fCtx.imageSmoothingEnabled = true;
+      fCtx.imageSmoothingQuality = "high";
+      fCtx.drawImage(img, 0, 0, fBuf.width, fBuf.height);
       fastBufferRef.current = fBuf;
 
       setImgVersion((v) => v + 1);
+    };
+    img.onerror = () => {
+      if (!cancelled) setImgBroken(true);
     };
     img.src = activeSrc;
 
@@ -117,13 +142,27 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
     return () => {
       cancelled = true;
     };
-  }, [activeSrc, originalSrc, node.width, node.height]);
+  }, [activeSrc, originalSrc]);
 
-  // Dual-pass adaptive rendering: immediate fast proxy pass (380px) + idle settle full-clarity pass (920px) & histogram
+  // Dual-pass adaptive rendering: immediate fast proxy pass (420px) + idle settle crisp HD pass (1920px) & histogram
   useEffect(() => {
     const img = imgRef.current;
     if (!img) return;
     if (!adjusted && !isSelected) return;
+
+    // When retouching an unadjusted photo, sync full-resolution buffer directly without any downscale blur
+    if (!adjusted && retouchTool && isSelected && bufferCanvasRef.current && retouchCanvasRef.current) {
+      const buf = bufferCanvasRef.current;
+      const rc = retouchCanvasRef.current;
+      if (rc.width !== buf.width || rc.height !== buf.height) {
+        rc.width = buf.width;
+        rc.height = buf.height;
+      }
+      const rCtx = rc.getContext("2d")!;
+      rCtx.imageSmoothingEnabled = true;
+      rCtx.imageSmoothingQuality = "high";
+      rCtx.drawImage(buf, 0, 0);
+    }
 
     let refineTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -134,29 +173,37 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
           pc.width = res.canvas.width;
           pc.height = res.canvas.height;
         }
-        pc.getContext("2d")!.drawImage(res.canvas, 0, 0);
+        const pCtx = pc.getContext("2d")!;
+        pCtx.imageSmoothingEnabled = true;
+        pCtx.imageSmoothingQuality = "high";
+        pCtx.drawImage(res.canvas, 0, 0);
       }
-      if (syncRetouch && retouchCanvasRef.current && retouchTool && isSelected) {
+      if (syncRetouch && adjusted && retouchCanvasRef.current && retouchTool && isSelected) {
         const c = retouchCanvasRef.current;
         if (c.width !== res.canvas.width || c.height !== res.canvas.height) {
           c.width = res.canvas.width;
           c.height = res.canvas.height;
         }
-        c.getContext("2d")!.drawImage(res.canvas, 0, 0);
+        const cCtx = c.getContext("2d")!;
+        cCtx.imageSmoothingEnabled = true;
+        cCtx.imageSmoothingQuality = "high";
+        cCtx.drawImage(res.canvas, 0, 0);
       }
     };
 
     const raf = requestAnimationFrame(() => {
-      const fastTarget = fastBufferRef.current || bufferCanvasRef.current || img;
-      const fastRes = renderAdjustedPhotoCanvas(fastTarget, {
-        basicEnabled: node.basicEnabled,
-        basic: node.basic,
-        color: node.color,
-        filters: node.filters,
-        straighten: node.straighten,
-        maxDim: 380,
-      });
-      drawResultToTargets(fastRes, true);
+      if (adjusted) {
+        const fastTarget = fastBufferRef.current || bufferCanvasRef.current || img;
+        const fastRes = renderAdjustedPhotoCanvas(fastTarget, {
+          basicEnabled: node.basicEnabled,
+          basic: node.basic,
+          color: node.color,
+          filters: node.filters,
+          straighten: node.straighten,
+          maxDim: 420,
+        });
+        drawResultToTargets(fastRes, false);
+      }
 
       refineTimer = setTimeout(() => {
         const hiTarget = bufferCanvasRef.current || img;
@@ -166,13 +213,13 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
           color: node.color,
           filters: node.filters,
           straighten: node.straighten,
-          maxDim: 920,
+          maxDim: 1920,
         });
         drawResultToTargets(hiRes, true);
         if (isSelected && onHistogramUpdateRef.current) {
           onHistogramUpdateRef.current(hiRes.histogram);
         }
-      }, 150);
+      }, adjusted ? 120 : 80);
     });
 
     return () => {
@@ -185,7 +232,8 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
     const buf = bufferCanvasRef.current;
     if (!buf || !retouchTool) return;
     const bctx = buf.getContext("2d", { willReadFrequently: true })!;
-    const r = Math.max(4, brushSize);
+    const resScale = Math.max(1, Math.max(buf.width, buf.height) / 960);
+    const r = Math.max(4, Math.round(brushSize * resScale));
     const alpha = (brushOpacity / 100) * 0.72;
     const hardnessRatio = Math.max(0.1, Math.min(1, brushHardness / 100));
 
@@ -326,12 +374,14 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
 
   const updateCursorOverlay = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const c = retouchCanvasRef.current;
+    const buf = bufferCanvasRef.current;
     const container = containerRef.current;
     const ring = cursorRingRef.current;
     if (!c || !container || !ring) return;
     const rect = container.getBoundingClientRect();
+    const resScale = buf ? Math.max(1, Math.max(buf.width, buf.height) / 960) : 1;
     const scaleX = rect.width / Math.max(1, c.width);
-    const sizePx = Math.max(8, brushSize * scaleX);
+    const sizePx = Math.max(8, brushSize * resScale * scaleX);
     ring.style.display = "block";
     ring.style.width = `${sizePx}px`;
     ring.style.height = `${sizePx}px`;
@@ -347,7 +397,10 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
 
   const imgStyle: React.CSSProperties = {
     objectFit: node.imageFit || "cover",
-    transform: `translate(${node.cropX || 0}px, ${node.cropY || 0}px) scale(${node.cropZoom || 1})`,
+    transform:
+      node.cropX || node.cropY || (node.cropZoom && node.cropZoom !== 1)
+        ? `translate(${(node.cropX || 0) * renderScale}px, ${(node.cropY || 0) * renderScale}px) scale(${node.cropZoom || 1})`
+        : undefined,
   };
 
   const polygonClip =
@@ -360,18 +413,21 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
       ref={containerRef}
       className="relative h-full w-full overflow-hidden"
       style={{
-        borderRadius: polygonClip ? 0 : node.cornerRadius || 0,
+        borderRadius: polygonClip ? 0 : (node.cornerRadius || 0) * renderScale,
         border: borderCss,
+        outline: outlineCss,
+        outlineOffset: 0,
         boxShadow: shadowCss,
         clipPath: polygonClip,
       }}
     >
-      {activeSrc ? (
+      {activeSrc && !imgBroken ? (
         <>
           <img
             src={activeSrc}
             alt={node.name}
             draggable={false}
+            onError={() => setImgBroken(true)}
             className={`h-full w-full pointer-events-none select-none ${adjusted ? "opacity-0" : ""}`}
             style={imgStyle}
           />

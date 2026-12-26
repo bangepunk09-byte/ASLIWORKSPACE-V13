@@ -657,7 +657,7 @@ export default function BookingInvoiceStudio({
                       setDraft((p) => ({ ...p, branding: { ...(p.branding || {}), accent_color: c.hex } }))
                     }
                     title={c.label}
-                    className={`h-7 w-7 rounded-lg border-2 transition-transform cursor-pointer ${
+                    className={`h-7 w-7 rounded-full border-2 transition-transform cursor-pointer ${
                       accent.toLowerCase() === c.hex.toLowerCase()
                         ? "scale-110 border-ink"
                         : "border-transparent"
@@ -674,7 +674,7 @@ export default function BookingInvoiceStudio({
                       branding: { ...(p.branding || {}), accent_color: e.target.value },
                     }))
                   }
-                  className="h-7 w-9 cursor-pointer rounded-lg border border-border bg-surface2 p-0.5"
+                  className="h-7 w-7 cursor-pointer rounded-full border border-border bg-surface2"
                   title="Pilih warna kustom"
                 />
               </div>

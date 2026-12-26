@@ -847,6 +847,7 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
               accept="image/*"
               multiple
               hidden
+              data-enable-crop="1"
               onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }}
               data-testid="post-photo-input"
             />
@@ -1452,6 +1453,7 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply, priority
                   accept="image/*"
                   multiple
                   hidden
+                  data-enable-crop="1"
                   onChange={(e) => {
                     addEditFiles(e.target.files);
                     e.target.value = "";
