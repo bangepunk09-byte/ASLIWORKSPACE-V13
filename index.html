@@ -99,8 +99,8 @@
     <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
     <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com" />
     <link rel="preload" as="image" href="/assets/aistudio/Asset_1_2x_7df3eec2.png" fetchpriority="high" />
-    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400..800;1,400..800&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
-    <noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet" /></noscript>
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400..800;1,9..40,400..800&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:ital,wght@0,400..800;1,400..800&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400..800;1,9..40,400..800&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet" /></noscript>
     <script>
       (function() {
         try {
@@ -216,9 +216,14 @@
               );
             }
           } catch (e) {}
+          try {
+            if (typeof fetch === 'function') {
+              tasks.push(fetch(window.location.href, { cache: 'reload', credentials: 'same-origin' }).catch(function() {}));
+            }
+          } catch (e) {}
           Promise.race([
             Promise.all(tasks),
-            new Promise(function(resolve) { setTimeout(resolve, isAuto ? 800 : 1200); })
+            new Promise(function(resolve) { setTimeout(resolve, isAuto ? 900 : 1200); })
           ]).finally(finish);
         };
 
@@ -227,7 +232,7 @@
           var msg = String(reason || '');
           var isScriptOrModuleFailure =
             !msg ||
-            /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Expected a JavaScript module script|Outdated Optimize Dep|ChunkLoadError|text\/html/i.test(msg);
+            /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Expected a JavaScript|is not a valid JavaScript MIME type|Unexpected token '<'|Outdated Optimize Dep|ChunkLoadError|text\/html/i.test(msg);
           if (!isScriptOrModuleFailure) return;
           try {
             if (typeof navigator !== 'undefined' && navigator.onLine === false) {

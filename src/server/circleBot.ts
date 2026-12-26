@@ -1,4 +1,3 @@
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { tryExecuteCircleCommand, type CircleReplyEffects } from "./circleCommands";
 import { CIRCLE_FEATURE_CATALOG } from "./circleCatalog";
 import {
@@ -1225,19 +1224,6 @@ export function answerWorkspaceQuestionDeterministically(
   ].join("\n");
 }
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        "User-Agent": "aistudio-build"
-      }
-    }
-  });
-}
-
 function formatPersonRoleDivision(person: { job_title?: string; department?: string }): string {
   const rawTitle = String(person?.job_title || "").trim();
   const rawDept = String(person?.department || "").trim();
@@ -1351,7 +1337,7 @@ function extractStructuredReport(
     return null;
   }
 
-  // Pure greetings / help menu / casual chat stay conversational (handled by Gemini)
+  // Pure greetings / help menu stay conversational without rigid report cards
   if (!hasAnyWorkspaceSignal || (hasHelpKw && !hasAnyWorkspaceSignal)) return null;
 
   // 0. Full Workspace / Division Overview
@@ -1997,7 +1983,6 @@ export async function generateCircleBotReply(params: {
   // 2. Build strict division-scoped DB view for non-Super Admin (Super Admin gets full unfiltered db)
   const { scopedDb, scope } = createDivisionScopedDb(db, senderUser);
   const intel = buildWorkspaceIntelligence(scopedDb, senderUser, now);
-  const ai = getGeminiClient();
 
   // 3. Execute instant slash commands & smart deterministic action/analytics handlers
   //    Reads operate strictly on `scopedDb`; authorized mutations write to `rawDb` (`db`).
@@ -2009,7 +1994,6 @@ export async function generateCircleBotReply(params: {
     intel,
     scope,
     now,
-    aiClient: ai,
     formatWibDateTime
   });
 
@@ -2040,85 +2024,9 @@ export async function generateCircleBotReply(params: {
     intel
   });
 
-  // If this is a structured report query, return instant deterministic + structured payload
-  // so it renders immediately in the unified Executive Summary + Compact List card.
+  // Return instant deterministic intelligence + structured payload (100% local, zero external LLM calls)
   if (structuredReport) {
     return { text: deterministicReply, report: structuredReport };
-  }
-
-  // If GEMINI_API_KEY is available, use gemini-4-hydrogen grounded strictly on real live snapshot
-  if (!ai) {
-    const isHelpFallback = /^Halo!\s*Saya/i.test(deterministicReply);
-    return {
-      text: deterministicReply,
-      report: isHelpFallback ? null : buildFullOverviewReport(intel, scope)
-    };
-  }
-
-  try {
-    const recentHistory = historyMessages
-      .slice(-6)
-      .filter((m: any) => m?.text && !m.deleted)
-      .map((m: any) => `${m.sender_id === CIRCLE_BOT_ID ? "Asli" : (senderUser?.name || "User")}: ${String(m.text).slice(0, 350)}`)
-      .join("\n");
-
-    const accessRuleBlock = scope.isSuperAdmin
-      ? [
-          `HAK AKSES PENANYA (SUPER ADMIN):`,
-          `- Penanya adalah **Super Admin** dengan akses penuh ke seluruh divisi, pekerjaan seluruh anggota, Sales Pipeline, proyek, dan laporan workspace.`
-        ]
-      : [
-          `BATASAN AKSES KETAT (ANGGOTA BIASA — WAJIB DIPATUHI):`,
-          `- Penanya adalah anggota biasa dengan cakupan akses HANYA **${scope.scopeLabel}** (BUKAN Super Admin).`,
-          `- DATA LIVE di bawah sudah difilter ketat hanya untuk **${scope.scopeLabel}** dan tugas/jadwal pribadi penanya.`,
-          `- DILARANG KERAS menjawab, menebak, atau membocorkan informasi mengenai divisi lain, pekerjaan anggota di luar **${scope.scopeLabel}**, atau data lintas divisi (termasuk jika muncul pada riwayat chat sebelumnya).`,
-          `- Jika penanya mencoba menanyakan divisi lain, karyawan di luar divisinya, atau perbandingan lintas divisi, tolak dengan sopan dan jelaskan bahwa anggota hanya dapat menanyakan perihal **${scope.scopeLabel}**, sedangkan pertanyaan lintas divisi hanya untuk **Super Admin**.`
-        ];
-
-    const systemInstruction = [
-      `Kamu adalah Asli, asisten kerja sekaligus teman ngobrol santai yang cerdas, hangat, dan menyenangkan di workspace "${intel.workspace_name}".`,
-      ...accessRuleBlock,
-      `KEMAMPUAN & KEPRIBADIANMU:`,
-      `A) TEMAN NGOBROL SANTAI & PENGETAHUAN UMUM (DI LUAR KERJAAN): Kamu BISA dan SENANG menjawab pertanyaan apapun di luar soal pekerjaan — seperti rekomendasi makanan/kopi/film/musik/tempat liburan, tebak-tebakan/jokes/pantun, resep masakan, olahraga, kesehatan/relaksasi, hobi, curhat ringan, tips hidup, fakta unik/trivia, teknologi, pengetahuan umum, brainstorming santai, hingga obrolan ringan sehari-hari.`,
-      `B) ANALISA DATA WORKSPACE LIVE: Saat pengguna bertanya tentang pekerjaan atau data internal (employee, divisi, beban kerja/load Optimal/Stabil/Under Pressure, tugas telat/overdue, ketepatan waktu/SLA, deadline, proyek, board, feed Beranda, chat, polling, meeting, drive, aktivitas, KPI), jawablah secara AKURAT, JELAS, dan INFORMATIF berdasarkan DATA LIVE JSON sesuai hak akses penanya.`,
-      `C) PARTNER KREATIF & PRODUKTIVITAS: Membantu copywriting, strategi, SOP, coding/teknis, terjemahan, merangkum teks, dan ide kreatif.`,
-      ``,
-      `ATURAN KERAS (WAJIB DIPATUHI):`,
-      `1. GAYA BAHASA ADAPTIF & SANTAI:`,
-      `   - Jika pengguna mengajak ngobrol santai, bercanda, curhat, atau bertanya hal di luar pekerjaan: jawab dengan gaya bahasa Indonesia yang santai, ramah, natural, hangat, dan asik seperti rekan kerja/teman yang seru! JANGAN kaku, JANGAN mengaitkan paksa ke laporan kerja/KPI, dan JANGAN menyisipkan daftar perintah slash kecuali pengguna memintanya.`,
-      `   - Jika pengguna bertanya soal pekerjaan/data kantor: jawab rapi, jelas, tetap ramah, dan gunakan poin bullet (•) serta **bold** untuk angka/nama/poin penting.`,
-      `2. AKURASI DATA INTERNAL: Untuk pertanyaan mengenai data internal workspace, HANYA gunakan angka, nama orang, nama divisi, judul tugas (TSK-xxx), dan status yang ADA di dalam DATA LIVE JSON di bawah. DILARANG KERAS mengarang data internal. Jika nilainya 0, nyatakan 0 secara jujur.`,
-      `3. Definisi Status Load Tim & Employee di workspace ini (gunakan hanya jika membahas beban kerja):`,
-      `   - Optimal: Tidak ada tugas telat/deadline < 6 jam, dan beban tugas masih ringan (atau deadline >= 2 hari).`,
-      `   - Stabil: Ada >= 3 tugas deadline <= besok, atau ada deadline hari ini (>= 6 jam), atau >= 5 tugas aktif dengan deadline >= 2 hari.`,
-      `   - Under Pressure: Ada tugas telat (overdue > 0), atau deadline < 6 jam, atau >= 5 tugas deadline <= besok, atau >= 8 tugas aktif.`,
-      `4. Sarankan perintah aksi cepat (/task, /done, /cuti, /morning-brief, /kpi, /meeting, dll.) HANYA jika relevan dengan pertanyaan pekerjaan.`,
-      `5. PRIVASI JATAH CUTI: Data jatah/sisa cuti bersifat pribadi per karyawan. DILARANG KERAS menjawab atau menebak jatah/sisa cuti karyawan lain untuk pengguna non-HR/non-Super Admin; arahkan pengguna mengetik \`/cuti\` untuk melihat jatah cutinya sendiri.`
-    ].join("\n");
-
-    const prompt = [
-      `DATA LIVE (${scope.isSuperAdmin ? "SELURUH WORKSPACE" : scope.scopeLabel.toUpperCase()} · Waktu: ${intel.generated_at_wib}):`,
-      JSON.stringify(intel),
-      recentHistory ? `\nRIWAYAT CHAT TERAKHIR:\n${recentHistory}` : "",
-      `\nPENANYA SAAT INI: ${senderUser?.name || "Pengguna"} (Divisi: ${senderUser?.department || "-"}, Role: ${scope.isSuperAdmin ? "super_admin" : (senderUser?.role || "member")}, Cakupan: ${scope.scopeLabel})`,
-      `PERTANYAAN PENGGUNA: "${trimmed}"`
-    ].filter(Boolean).join("\n");
-
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
-      }
-    });
-
-    const aiText = response.text?.trim();
-    if (aiText && aiText.length > 0) {
-      return { text: aiText };
-    }
-  } catch (err) {
-    console.warn("[CircleBot] Gemini fallback to deterministic intelligence:", (err as any)?.message || err);
   }
 
   const isHelpFallback = /^Halo!\s*Saya/i.test(deterministicReply);

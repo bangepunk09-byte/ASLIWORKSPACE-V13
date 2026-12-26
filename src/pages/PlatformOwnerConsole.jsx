@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { format } from "date-fns";
 import { id as localeId } from "date-fns/locale/id";
 import { ProgressLoader } from "../components/ProgressLoader";
+import { WrappedBannerBackground } from "./dashboard/WrappedRedPatterns";
 import {
   Activity,
   AlertTriangle,
@@ -67,6 +68,22 @@ import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
 import { googleBasicSignIn, waitForFirebaseCurrentUser } from "../lib/auth";
 import { getPlatformOwnerCachedUser, getPlatformOwnerToken, setPlatformOwnerSession } from "../lib/roomContext";
+import {
+  THEME_TRANSITION_OPTIONS,
+  THEME_TRANSITION_DURATION_OPTIONS,
+  DEFAULT_THEME_TRANSITION_MODE,
+  DEFAULT_THEME_TRANSITION_DURATION,
+  DEFAULT_THEME_TRANSITION_DURATION_MS,
+  THEME_TRANSITION_DURATION_MIN_MS,
+  THEME_TRANSITION_DURATION_MAX_MS,
+  sanitizeThemeTransitionMode,
+  sanitizeThemeTransitionDuration,
+  sanitizeThemeTransitionDurationMs,
+  resolveThemeTransitionDurationMs,
+  runThemeTransition,
+  applyTheme,
+  buildTheme,
+} from "../lib/theme";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 import { DEFAULT_SIDEBAR_NAV, DEFAULT_SIDEBAR_ORDER, normalizeSidebarOrder } from "../lib/sidebarNav";
 import { DEFAULT_WS_SOUND_CONFIG, NOTIFICATION_SOUND_PRESETS, playSoundPreview } from "../lib/sound";
@@ -660,13 +677,40 @@ export default function PlatformOwnerConsole() {
   const [globalFaviconFileId, setGlobalFaviconFileId] = useState(null);
   const [loginHeroImageUrl, setLoginHeroImageUrl] = useState(DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
   const [loginHeroImageFileId, setLoginHeroImageFileId] = useState(null);
+  const [wrappedBannerUrl, setWrappedBannerUrl] = useState("");
+  const [wrappedBannerFileId, setWrappedBannerFileId] = useState(null);
+  const DEFAULT_GAME_DESCRIPTION =
+    "Pilih kuis siap pakai atau buat baru, buka radar lobi QR Code (peserta HP langsung masuk tanpa login & pilih avatar), lalu bagikan gambar podium pemenang ke Beranda.";
+  const [gameHubTitle, setGameHubTitle] = useState("Game");
+  const [gameName, setGameName] = useState("ASLISPACE LIVE QUIZ");
+  const [gameBrandPrefix, setGameBrandPrefix] = useState("ASLISPACE");
+  const [gameBrandAccent, setGameBrandAccent] = useState("LIVE QUIZ");
+  const [gameDescription, setGameDescription] = useState(DEFAULT_GAME_DESCRIPTION);
+  const [gameCoverUrl, setGameCoverUrl] = useState("");
+  const [gameCoverFileId, setGameCoverFileId] = useState(null);
+  const [gameLogoUrl, setGameLogoUrl] = useState("");
+  const [gameLogoFileId, setGameLogoFileId] = useState(null);
+  const [gameMascotUrl, setGameMascotUrl] = useState("");
+  const [gameMascotFileId, setGameMascotFileId] = useState(null);
+  const [gamePlanetUrl, setGamePlanetUrl] = useState("");
+  const [gamePlanetFileId, setGamePlanetFileId] = useState(null);
+  const [gameJoinBaseUrl, setGameJoinBaseUrl] = useState("");
+  const [gameJoinPath, setGameJoinPath] = useState("/play");
   const [loginHeading, setLoginHeading] = useState("Selamat Datang Kembali");
   const [loginSubtitle, setLoginSubtitle] = useState("");
   const [loginFooterNote, setLoginFooterNote] = useState("Autentikasi Google terisolasi aman per workspace room.");
+  const [themeTransitionMode, setThemeTransitionMode] = useState(DEFAULT_THEME_TRANSITION_MODE);
+  const [themeTransitionDuration, setThemeTransitionDuration] = useState(DEFAULT_THEME_TRANSITION_DURATION);
+  const [themeTransitionDurationMs, setThemeTransitionDurationMs] = useState(DEFAULT_THEME_TRANSITION_DURATION_MS);
   const [brandingUploadingSlot, setBrandingUploadingSlot] = useState("");
   const loginLogoInputRef = useRef(null);
   const globalFaviconInputRef = useRef(null);
   const loginHeroInputRef = useRef(null);
+  const wrappedBannerInputRef = useRef(null);
+  const gameCoverInputRef = useRef(null);
+  const gameLogoInputRef = useRef(null);
+  const gameMascotInputRef = useRef(null);
+  const gamePlanetInputRef = useRef(null);
 
   // Security & Audit Logs state
   const [auditCatFilter, setAuditCatFilter] = useState("all");
@@ -878,10 +922,40 @@ export default function PlatformOwnerConsole() {
             setGlobalFaviconFileId(res.data.login_branding.favicon_file_id || null);
             setLoginHeroImageUrl(res.data.login_branding.hero_image_url || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
             setLoginHeroImageFileId(res.data.login_branding.hero_image_file_id || null);
+            setWrappedBannerUrl(res.data.login_branding.wrapped_banner_url || "");
+            setWrappedBannerFileId(res.data.login_branding.wrapped_banner_file_id || null);
+            setGameHubTitle(res.data.login_branding.game_hub_title || "Game");
+            setGameName(res.data.login_branding.game_name || "ASLISPACE LIVE QUIZ");
+            setGameBrandPrefix(res.data.login_branding.game_brand_prefix || "ASLISPACE");
+            setGameBrandAccent(res.data.login_branding.game_brand_accent || "LIVE QUIZ");
+            setGameDescription(res.data.login_branding.game_description || DEFAULT_GAME_DESCRIPTION);
+            setGameCoverUrl(res.data.login_branding.game_cover_url || "");
+            setGameCoverFileId(res.data.login_branding.game_cover_file_id || null);
+            setGameLogoUrl(res.data.login_branding.game_logo_url || "");
+            setGameLogoFileId(res.data.login_branding.game_logo_file_id || null);
+            setGameMascotUrl(res.data.login_branding.game_mascot_url || "");
+            setGameMascotFileId(res.data.login_branding.game_mascot_file_id || null);
+            setGamePlanetUrl(res.data.login_branding.game_planet_url || "");
+            setGamePlanetFileId(res.data.login_branding.game_planet_file_id || null);
+            setGameJoinBaseUrl(res.data.login_branding.game_join_base_url || "");
+            setGameJoinPath(res.data.login_branding.game_join_path || "/play");
             setLoginHeading(res.data.login_branding.heading || "Selamat Datang Kembali");
             setLoginSubtitle(res.data.login_branding.subtitle || "");
             setLoginFooterNote(
               res.data.login_branding.footer_note || "Autentikasi Google terisolasi aman per workspace room."
+            );
+            setThemeTransitionMode(
+              sanitizeThemeTransitionMode(res.data.login_branding.theme_transition_mode)
+            );
+            const loadedDur = sanitizeThemeTransitionDuration(
+              res.data.login_branding.theme_transition_duration
+            );
+            setThemeTransitionDuration(loadedDur);
+            setThemeTransitionDurationMs(
+              sanitizeThemeTransitionDurationMs(
+                res.data.login_branding.theme_transition_duration_ms,
+                loadedDur
+              )
             );
           }
           if (Array.isArray(res.data?.audit_logs)) {
@@ -1371,8 +1445,14 @@ export default function PlatformOwnerConsole() {
     const file = e.target.files?.[0];
     if (e.target) e.target.value = "";
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Ukuran file maksimal 5 MB.");
+    const maxBytes =
+      slot === "wrapped_banner" || slot === "game_cover" ? 8 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      toast.error(
+        maxBytes === 8 * 1024 * 1024
+          ? "Ukuran file maksimal 8 MB."
+          : "Ukuran file maksimal 5 MB."
+      );
       return;
     }
     setBrandingUploadingSlot(slot);
@@ -1391,6 +1471,26 @@ export default function PlatformOwnerConsole() {
           setLoginHeroImageUrl(res.data.url);
           setLoginHeroImageFileId(res.data.id || null);
           toast.success("Gambar halaman login berhasil diunggah. Klik Simpan untuk menerapkan.");
+        } else if (slot === "wrapped_banner") {
+          setWrappedBannerUrl(res.data.url);
+          setWrappedBannerFileId(res.data.id || null);
+          toast.success("Pattern banner Q-Recap berhasil diunggah. Klik Simpan untuk menerapkan.");
+        } else if (slot === "game_cover") {
+          setGameCoverUrl(res.data.url);
+          setGameCoverFileId(res.data.id || null);
+          toast.success("Cover game berhasil diunggah. Klik Simpan untuk menerapkan.");
+        } else if (slot === "game_logo") {
+          setGameLogoUrl(res.data.url);
+          setGameLogoFileId(res.data.id || null);
+          toast.success("Logo game berhasil diunggah. Klik Simpan untuk menerapkan.");
+        } else if (slot === "game_mascot") {
+          setGameMascotUrl(res.data.url);
+          setGameMascotFileId(res.data.id || null);
+          toast.success("Maskot radar game berhasil diunggah. Klik Simpan untuk menerapkan.");
+        } else if (slot === "game_planet") {
+          setGamePlanetUrl(res.data.url);
+          setGamePlanetFileId(res.data.id || null);
+          toast.success("Ilustrasi planet radar berhasil diunggah. Klik Simpan untuk menerapkan.");
         } else {
           setLoginLogoUrl(res.data.url);
           setLoginLogoFileId(res.data.id || null);
@@ -1425,9 +1525,32 @@ export default function PlatformOwnerConsole() {
           favicon_file_id: globalFaviconFileId || null,
           hero_image_url: loginHeroImageUrl.trim() || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE,
           hero_image_file_id: loginHeroImageFileId || null,
+          wrapped_banner_url: wrappedBannerUrl.trim(),
+          wrapped_banner_file_id: wrappedBannerFileId || null,
+          game_hub_title: gameHubTitle.trim() || "Game",
+          game_name: gameName.trim() || "ASLISPACE LIVE QUIZ",
+          game_brand_prefix: gameBrandPrefix.trim() || "ASLISPACE",
+          game_brand_accent: gameBrandAccent.trim() || "LIVE QUIZ",
+          game_description: gameDescription.trim() || DEFAULT_GAME_DESCRIPTION,
+          game_cover_url: gameCoverUrl.trim(),
+          game_cover_file_id: gameCoverFileId || null,
+          game_logo_url: gameLogoUrl.trim(),
+          game_logo_file_id: gameLogoFileId || null,
+          game_mascot_url: gameMascotUrl.trim(),
+          game_mascot_file_id: gameMascotFileId || null,
+          game_planet_url: gamePlanetUrl.trim(),
+          game_planet_file_id: gamePlanetFileId || null,
+          game_join_base_url: gameJoinBaseUrl.trim(),
+          game_join_path: gameJoinPath || "/play",
           heading: loginHeading.trim(),
           subtitle: loginSubtitle.trim(),
           footer_note: loginFooterNote.trim(),
+          theme_transition_mode: sanitizeThemeTransitionMode(themeTransitionMode),
+          theme_transition_duration: sanitizeThemeTransitionDuration(themeTransitionDuration),
+          theme_transition_duration_ms: resolveThemeTransitionDurationMs(
+            themeTransitionDuration,
+            themeTransitionDurationMs
+          ),
         },
         { headers: ownerHeaders() }
       );
@@ -1439,9 +1562,32 @@ export default function PlatformOwnerConsole() {
         setGlobalFaviconFileId(b.favicon_file_id || null);
         setLoginHeroImageUrl(b.hero_image_url || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
         setLoginHeroImageFileId(b.hero_image_file_id || null);
+        setWrappedBannerUrl(b.wrapped_banner_url || "");
+        setWrappedBannerFileId(b.wrapped_banner_file_id || null);
+        setGameHubTitle(b.game_hub_title || "Game");
+        setGameName(b.game_name || "ASLISPACE LIVE QUIZ");
+        setGameBrandPrefix(b.game_brand_prefix || "ASLISPACE");
+        setGameBrandAccent(b.game_brand_accent || "LIVE QUIZ");
+        setGameDescription(b.game_description || DEFAULT_GAME_DESCRIPTION);
+        setGameCoverUrl(b.game_cover_url || "");
+        setGameCoverFileId(b.game_cover_file_id || null);
+        setGameLogoUrl(b.game_logo_url || "");
+        setGameLogoFileId(b.game_logo_file_id || null);
+        setGameMascotUrl(b.game_mascot_url || "");
+        setGameMascotFileId(b.game_mascot_file_id || null);
+        setGamePlanetUrl(b.game_planet_url || "");
+        setGamePlanetFileId(b.game_planet_file_id || null);
+        setGameJoinBaseUrl(b.game_join_base_url || "");
+        setGameJoinPath(b.game_join_path || "/play");
         setLoginHeading(b.heading || "Selamat Datang Kembali");
         setLoginSubtitle(b.subtitle || "");
         setLoginFooterNote(b.footer_note || "Autentikasi Google terisolasi aman per workspace room.");
+        setThemeTransitionMode(sanitizeThemeTransitionMode(b.theme_transition_mode));
+        const savedDur = sanitizeThemeTransitionDuration(b.theme_transition_duration);
+        setThemeTransitionDuration(savedDur);
+        setThemeTransitionDurationMs(
+          sanitizeThemeTransitionDurationMs(b.theme_transition_duration_ms, savedDur)
+        );
         setData((prev) => (prev ? { ...prev, login_branding: b } : prev));
         if (typeof document !== "undefined" && b.favicon_url) {
           ["icon", "shortcut icon", "apple-touch-icon"].forEach((rel) => {
@@ -1455,7 +1601,7 @@ export default function PlatformOwnerConsole() {
           });
         }
       }
-      toast.success("Branding halaman login & icon browser global berhasil disimpan!");
+      toast.success("Branding platform, Q-Recap & aset Game berhasil disimpan!");
       await loadDashboard(ownerToken, { silent: true });
     } catch (err) {
       toast.error(errMsg(err, "Gagal menyimpan branding login & icon browser."));
@@ -2942,6 +3088,483 @@ export default function PlatformOwnerConsole() {
                               </label>
                             </div>
 
+                            {/* 5. Pattern Banner Q-Recap (Mendukung GIF) */}
+                            <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                  <p className="text-xs font-extrabold text-ink">
+                                    5. Pattern Banner Q-Recap (GIF / Gambar)
+                                  </p>
+                                  <p className="text-[11px] text-sub">
+                                    Atur latar belakang hero banner Q-Recap (Quarterly Recap) seluruh workspace. Mendukung animasi GIF, PNG, JPG, atau WebP (maks 8 MB). Kosongkan untuk memakai pola orbital merah default.
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    ref={wrappedBannerInputRef}
+                                    type="file"
+                                    accept="image/gif,image/png,image/jpeg,image/webp,image/avif"
+                                    onChange={(e) => handleUploadPlatformBrandingAsset("wrapped_banner", e)}
+                                    className="hidden"
+                                    data-testid="owner-wrapped-banner-file-input"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={brandingUploadingSlot === "wrapped_banner"}
+                                    onClick={() => wrappedBannerInputRef.current?.click()}
+                                    data-testid="owner-wrapped-banner-upload-btn"
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3.5 text-[11px] font-bold text-white hover:bg-brand-hover cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Upload size={12} />
+                                    {brandingUploadingSlot === "wrapped_banner" ? "Mengunggah..." : "Unggah Pattern / GIF"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setWrappedBannerUrl("");
+                                      setWrappedBannerFileId(null);
+                                    }}
+                                    data-testid="owner-wrapped-banner-reset-btn"
+                                    className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer whitespace-nowrap"
+                                  >
+                                    <RotateCcw size={12} /> Default Pola Merah
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-3">
+                                <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-rose-500/30 bg-[#12141B] shadow-2xs">
+                                  <WrappedBannerBackground
+                                    customUrl={wrappedBannerUrl}
+                                    className="absolute inset-0 h-full w-full"
+                                  />
+                                </div>
+                                <input
+                                  type="text"
+                                  value={wrappedBannerUrl}
+                                  onChange={(e) => setWrappedBannerUrl(e.target.value)}
+                                  placeholder="Kosong = Pola Orbital Merah Default (atau tempel URL .gif / gambar)"
+                                  data-testid="owner-wrapped-banner-input"
+                                  className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                />
+                              </div>
+                            </div>
+
+                            {/* 6. Nama & Aset Modul Game / Live Quiz */}
+                            <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-4">
+                              <div>
+                                <p className="text-xs font-extrabold text-ink">
+                                  6. Nama &amp; Aset Modul Game / Live Quiz
+                                </p>
+                                <p className="text-[11px] text-sub">
+                                  Ubah nama menu, judul game, deskripsi, cover arena, logo, maskot astronot, dan ilustrasi planet radar secara global untuk semua workspace. Kosongkan URL gambar untuk memakai aset bawaan.
+                                </p>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                <label className="block text-[11px] font-semibold text-sub">
+                                  Judul Halaman Game
+                                  <input
+                                    type="text"
+                                    value={gameHubTitle}
+                                    onChange={(e) => setGameHubTitle(e.target.value)}
+                                    placeholder="Game"
+                                    data-testid="owner-game-hub-title-input"
+                                    className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                  />
+                                </label>
+                                <label className="block text-[11px] font-semibold text-sub">
+                                  Nama Game Utama
+                                  <input
+                                    type="text"
+                                    value={gameName}
+                                    onChange={(e) => setGameName(e.target.value)}
+                                    placeholder="ASLISPACE LIVE QUIZ"
+                                    data-testid="owner-game-name-input"
+                                    className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                  />
+                                </label>
+                                <label className="block text-[11px] font-semibold text-sub">
+                                  Prefix Brand Header
+                                  <input
+                                    type="text"
+                                    value={gameBrandPrefix}
+                                    onChange={(e) => setGameBrandPrefix(e.target.value)}
+                                    placeholder="ASLISPACE"
+                                    data-testid="owner-game-brand-prefix-input"
+                                    className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                  />
+                                </label>
+                                <label className="block text-[11px] font-semibold text-sub">
+                                  Aksen Brand Header
+                                  <input
+                                    type="text"
+                                    value={gameBrandAccent}
+                                    onChange={(e) => setGameBrandAccent(e.target.value)}
+                                    placeholder="LIVE QUIZ"
+                                    data-testid="owner-game-brand-accent-input"
+                                    className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                  />
+                                </label>
+                              </div>
+
+                              <label className="block text-[11px] font-semibold text-sub">
+                                Deskripsi Singkat Cover Game
+                                <textarea
+                                  rows={2}
+                                  value={gameDescription}
+                                  onChange={(e) => setGameDescription(e.target.value)}
+                                  placeholder={DEFAULT_GAME_DESCRIPTION}
+                                  data-testid="owner-game-description-input"
+                                  className="mt-1 w-full rounded-2xl border border-border bg-surface px-3.5 py-2 text-xs font-medium text-ink focus:border-brand outline-none"
+                                />
+                              </label>
+
+                              <div className="rounded-xl border border-border/80 bg-surface p-3 space-y-2.5">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                  <label className="block text-[11px] font-semibold text-sub sm:col-span-2">
+                                    Domain Kustom Link Join Game (Opsional)
+                                    <input
+                                      type="text"
+                                      value={gameJoinBaseUrl}
+                                      onChange={(e) => setGameJoinBaseUrl(e.target.value)}
+                                      placeholder="Kosong = otomatis domain aktif (contoh: https://quiz.domainkamu.com)"
+                                      data-testid="owner-game-join-base-url-input"
+                                      className="mt-1 h-9 w-full rounded-full border border-border bg-surface2/50 px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                    />
+                                  </label>
+                                  <label className="block text-[11px] font-semibold text-sub">
+                                    Format Link Singkat
+                                    <select
+                                      value={gameJoinPath}
+                                      onChange={(e) => setGameJoinPath(e.target.value)}
+                                      data-testid="owner-game-join-path-select"
+                                      className="mt-1 h-9 w-full rounded-full border border-border bg-surface2/50 px-3.5 text-xs font-medium text-ink focus:border-brand outline-none"
+                                    >
+                                      <option value="/play">/play/PIN (Singkat)</option>
+                                      <option value="/j">/j/PIN (Ultra Singkat)</option>
+                                      <option value="/quiz/join">/quiz/join/PIN (Bawaan)</option>
+                                    </select>
+                                  </label>
+                                </div>
+                                <p className="text-[11px] text-sub">
+                                  Pratinjau link &amp; QR Code:{" "}
+                                  <span className="font-mono font-semibold text-ink break-all">
+                                    {`${(gameJoinBaseUrl.trim()
+                                      ? gameJoinBaseUrl.trim().replace(/\/+$/, "").replace(/^(?!https?:\/\/)/i, "https://")
+                                      : typeof window !== "undefined"
+                                      ? window.location.origin
+                                      : "https://domainkamu.com")}${gameJoinPath || "/play"}/235287`}
+                                  </span>
+                                  . Kosongkan domain agar otomatis mengikuti domain hosting aktif. Semua format link tetap kompatibel.
+                                </p>
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                {[
+                                  {
+                                    slot: "game_cover",
+                                    label: "Cover Arena Game (maks 8 MB)",
+                                    url: gameCoverUrl,
+                                    setUrl: setGameCoverUrl,
+                                    setFileId: setGameCoverFileId,
+                                    refObj: gameCoverInputRef,
+                                    placeholder: "Kosong = Cover Arena bawaan",
+                                    previewCls: "h-12 w-20 object-cover",
+                                  },
+                                  {
+                                    slot: "game_logo",
+                                    label: "Logo Game (opsional, maks 5 MB)",
+                                    url: gameLogoUrl,
+                                    setUrl: setGameLogoUrl,
+                                    setFileId: setGameLogoFileId,
+                                    refObj: gameLogoInputRef,
+                                    placeholder: "Kosong = Tanpa logo ikon",
+                                    previewCls: "h-12 w-12 object-contain p-1",
+                                  },
+                                  {
+                                    slot: "game_mascot",
+                                    label: "Maskot Radar (PNG/WebP transparan, maks 5 MB)",
+                                    url: gameMascotUrl,
+                                    setUrl: setGameMascotUrl,
+                                    setFileId: setGameMascotFileId,
+                                    refObj: gameMascotInputRef,
+                                    placeholder: "Kosong = Astronot bawaan",
+                                    previewCls: "h-12 w-12 object-contain p-1",
+                                  },
+                                  {
+                                    slot: "game_planet",
+                                    label: "Ilustrasi Planet Radar (opsional, maks 5 MB)",
+                                    url: gamePlanetUrl,
+                                    setUrl: setGamePlanetUrl,
+                                    setFileId: setGamePlanetFileId,
+                                    refObj: gamePlanetInputRef,
+                                    placeholder: "Kosong = Planet Saturnus bawaan",
+                                    previewCls: "h-12 w-12 object-contain p-1",
+                                  },
+                                ].map((asset) => (
+                                  <div
+                                    key={asset.slot}
+                                    className="rounded-xl border border-border/80 bg-surface p-3 space-y-2"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-[11px] font-bold text-ink">{asset.label}</span>
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          ref={asset.refObj}
+                                          type="file"
+                                          accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                                          onChange={(e) => handleUploadPlatformBrandingAsset(asset.slot, e)}
+                                          className="hidden"
+                                          data-testid={`owner-${asset.slot}-file-input`}
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={brandingUploadingSlot === asset.slot}
+                                          onClick={() => asset.refObj.current?.click()}
+                                          data-testid={`owner-${asset.slot}-upload-btn`}
+                                          className="inline-flex h-7 items-center gap-1 rounded-full bg-brand px-3 text-[10px] font-bold text-white hover:bg-brand-hover cursor-pointer whitespace-nowrap disabled:opacity-60"
+                                        >
+                                          <Upload size={11} />
+                                          {brandingUploadingSlot === asset.slot ? "Unggah..." : "Unggah"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            asset.setUrl("");
+                                            asset.setFileId(null);
+                                          }}
+                                          data-testid={`owner-${asset.slot}-reset-btn`}
+                                          className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-surface2 px-2.5 text-[10px] font-semibold text-sub hover:text-ink cursor-pointer whitespace-nowrap"
+                                        >
+                                          <RotateCcw size={10} /> Default
+                                        </button>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-2.5">
+                                      <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-[#0F1B4C]/90">
+                                        {asset.url ? (
+                                          <img
+                                            src={asset.url}
+                                            alt={asset.label}
+                                            referrerPolicy="no-referrer"
+                                            className={asset.previewCls}
+                                          />
+                                        ) : (
+                                          <span className="text-[9px] font-bold text-sky-200/70">Default</span>
+                                        )}
+                                      </div>
+                                      <input
+                                        type="text"
+                                        value={asset.url}
+                                        onChange={(e) => asset.setUrl(e.target.value)}
+                                        placeholder={asset.placeholder}
+                                        data-testid={`owner-${asset.slot}-input`}
+                                        className="h-8 min-w-0 flex-1 rounded-full border border-border bg-surface2 px-3 text-[11px] font-medium text-ink focus:border-brand"
+                                      />
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* 6-Mode Dark / Light Theme Transition Selector */}
+                            <div className="rounded-2xl border border-border/80 bg-surface2/45 p-3.5 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <span className="text-xs font-bold text-ink">
+                                    Animasi Transisi Dark ↔ Light Mode (Global)
+                                  </span>
+                                  <p className="text-[11px] text-sub">
+                                    Pilih gaya animasi perpindahan tema untuk seluruh room aslispace. Default: Circular Reveal.
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    const nextDark = !document.documentElement.classList.contains("dark");
+                                    runThemeTransition(
+                                      () => {
+                                        applyTheme(buildTheme(null, { theme_mode: nextDark ? "dark" : "light" }, null));
+                                      },
+                                      {
+                                        mode: themeTransitionMode,
+                                        duration: themeTransitionDuration,
+                                        durationMs: themeTransitionDurationMs,
+                                        x: rect.left + rect.width / 2,
+                                        y: rect.top + rect.height / 2,
+                                      }
+                                    );
+                                  }}
+                                  data-testid="owner-preview-theme-transition-btn"
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-brand/35 bg-surface px-3.5 text-[11px] font-bold text-brand hover:bg-brand/10 cursor-pointer whitespace-nowrap transition-colors"
+                                >
+                                  <Play size={11} /> Coba Preview
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" data-testid="owner-theme-transition-grid">
+                                {THEME_TRANSITION_OPTIONS.map((opt) => {
+                                  const active = themeTransitionMode === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => setThemeTransitionMode(opt.id)}
+                                      data-testid={`owner-theme-transition-${opt.id}`}
+                                      className={`flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                                        active
+                                          ? "border-brand bg-brand/8 ring-1 ring-brand/20 shadow-2xs"
+                                          : "border-border bg-surface hover:bg-surface2/70"
+                                      }`}
+                                    >
+                                      <div className="flex w-full items-center justify-between gap-2">
+                                        <span className={`text-xs font-bold ${active ? "text-brand" : "text-ink"}`}>
+                                          {opt.label}
+                                        </span>
+                                        <span
+                                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                                            active
+                                              ? "bg-brand text-white"
+                                              : "bg-surface2 text-sub"
+                                          }`}
+                                        >
+                                          {active && <Check size={10} />}
+                                          {opt.badge}
+                                        </span>
+                                      </div>
+                                      <span className="text-[11px] leading-snug text-sub">
+                                        {opt.description}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {/* Transition Speed / Duration Selector */}
+                              <div className="border-t border-border/70 pt-3 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <span className="text-xs font-bold text-ink">
+                                      Durasi / Kecepatan Transisi
+                                    </span>
+                                    <p className="text-[11px] text-sub">
+                                      Atur tempo animasi perpindahan tema: cepat, sedang, lambat, atau custom milidetik.
+                                    </p>
+                                  </div>
+                                  <span className="inline-flex items-center rounded-full bg-surface px-2.5 py-0.5 text-[11px] font-bold text-ink border border-border tabular-nums">
+                                    {resolveThemeTransitionDurationMs(
+                                      themeTransitionDuration,
+                                      themeTransitionDurationMs
+                                    )}
+                                    ms
+                                  </span>
+                                </div>
+
+                                <div
+                                  className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+                                  data-testid="owner-theme-duration-grid"
+                                >
+                                  {THEME_TRANSITION_DURATION_OPTIONS.map((opt) => {
+                                    const active = themeTransitionDuration === opt.id;
+                                    const badgeText =
+                                      opt.id === "custom"
+                                        ? active
+                                          ? `${themeTransitionDurationMs}ms`
+                                          : opt.badge
+                                        : opt.badge;
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => {
+                                          setThemeTransitionDuration(opt.id);
+                                          if (opt.id !== "custom") {
+                                            setThemeTransitionDurationMs(opt.ms);
+                                          }
+                                        }}
+                                        data-testid={`owner-theme-duration-${opt.id}`}
+                                        className={`flex flex-col items-start gap-0.5 rounded-2xl border px-3 py-2 text-left transition-all cursor-pointer ${
+                                          active
+                                            ? "border-brand bg-brand/8 ring-1 ring-brand/20 shadow-2xs"
+                                            : "border-border bg-surface hover:bg-surface2/70"
+                                        }`}
+                                      >
+                                        <div className="flex w-full items-center justify-between gap-1.5">
+                                          <span className={`text-xs font-bold ${active ? "text-brand" : "text-ink"}`}>
+                                            {opt.label}
+                                          </span>
+                                          <span
+                                            className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums ${
+                                              active ? "bg-brand text-white" : "bg-surface2 text-sub"
+                                            }`}
+                                          >
+                                            {badgeText}
+                                          </span>
+                                        </div>
+                                        <span className="text-[10.5px] leading-snug text-sub">
+                                          {opt.description}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {themeTransitionDuration === "custom" && (
+                                  <div className="rounded-2xl border border-border/80 bg-surface p-3 space-y-2">
+                                    <div className="flex items-center justify-between gap-3">
+                                      <label
+                                        htmlFor="owner-theme-duration-slider"
+                                        className="text-[11px] font-semibold text-sub"
+                                      >
+                                        Durasi Custom ({THEME_TRANSITION_DURATION_MIN_MS}ms – {THEME_TRANSITION_DURATION_MAX_MS}ms)
+                                      </label>
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="number"
+                                          min={THEME_TRANSITION_DURATION_MIN_MS}
+                                          max={THEME_TRANSITION_DURATION_MAX_MS}
+                                          step={50}
+                                          value={themeTransitionDurationMs}
+                                          onChange={(e) => {
+                                            const raw = Number(e.target.value);
+                                            if (Number.isFinite(raw)) {
+                                              setThemeTransitionDurationMs(
+                                                Math.max(
+                                                  THEME_TRANSITION_DURATION_MIN_MS,
+                                                  Math.min(THEME_TRANSITION_DURATION_MAX_MS, Math.round(raw))
+                                                )
+                                              );
+                                            }
+                                          }}
+                                          data-testid="owner-theme-duration-custom-input"
+                                          className="h-8 w-20 rounded-xl border border-border bg-surface2 px-2 text-center text-xs font-bold text-ink tabular-nums focus:border-brand"
+                                        />
+                                        <span className="text-[11px] font-semibold text-sub">ms</span>
+                                      </div>
+                                    </div>
+                                    <input
+                                      id="owner-theme-duration-slider"
+                                      type="range"
+                                      min={THEME_TRANSITION_DURATION_MIN_MS}
+                                      max={THEME_TRANSITION_DURATION_MAX_MS}
+                                      step={50}
+                                      value={themeTransitionDurationMs}
+                                      onChange={(e) => setThemeTransitionDurationMs(Number(e.target.value))}
+                                      data-testid="owner-theme-duration-custom-slider"
+                                      className="w-full accent-[var(--c-accent)] cursor-pointer"
+                                    />
+                                    <div className="flex justify-between text-[10px] font-medium text-sub">
+                                      <span>Cepat ({THEME_TRANSITION_DURATION_MIN_MS}ms)</span>
+                                      <span>Sedang (520ms)</span>
+                                      <span>Lambat (920ms)</span>
+                                      <span>Ekstra Lambat ({THEME_TRANSITION_DURATION_MAX_MS}ms)</span>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
                             <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
                               <button
                                 type="submit"
@@ -2952,7 +3575,7 @@ export default function PlatformOwnerConsole() {
                                 <Check size={14} />
                                 {busyAction === "save_login_branding"
                                   ? "Menyimpan..."
-                                  : "Simpan Branding Login & Icon Browser"}
+                                  : "Simpan Branding, Pattern & Transisi Tema"}
                               </button>
                             </div>
                           </div>
@@ -3025,6 +3648,39 @@ export default function PlatformOwnerConsole() {
                                   <p className="text-[9px] font-medium text-slate-400 line-clamp-2">
                                     {loginFooterNote || "Autentikasi Google terisolasi aman per workspace room."}
                                   </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Live Preview: Q-Recap Banner Pattern */}
+                            <div className="space-y-2 pt-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-extrabold uppercase tracking-wider text-sub">
+                                  Live Preview Banner Q-Recap
+                                </span>
+                                <span className="font-semibold text-brand">
+                                  {wrappedBannerUrl ? "Custom / GIF" : "Default Pola Merah"}
+                                </span>
+                              </div>
+                              <div className="relative h-28 overflow-hidden rounded-2xl border border-rose-500/30 bg-[#12141B] p-4 text-white shadow-sm">
+                                <WrappedBannerBackground
+                                  customUrl={wrappedBannerUrl}
+                                  className="absolute inset-0 h-full w-full"
+                                />
+                                <div className="relative z-10 flex h-full flex-col justify-between">
+                                  <p className="text-[10px] font-semibold text-rose-200">
+                                    Q-Recap Personal · Q4 2026
+                                  </p>
+                                  <div>
+                                    <p className="text-sm font-extrabold leading-tight">
+                                      Jejak Kerjamu Kuartal Ini
+                                    </p>
+                                    <p className="text-[10px] text-white/75 mt-0.5">
+                                      {wrappedBannerUrl
+                                        ? "Menggunakan aset pattern kustom (GIF/Gambar)"
+                                        : "Pola orbital merah default · otomatis siap pakai"}
+                                    </p>
+                                  </div>
                                 </div>
                               </div>
                             </div>

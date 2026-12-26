@@ -27,21 +27,29 @@ export default function SearchDialog({ open, onOpenChange }) {
     const ql = qTrim.toLowerCase();
     // Instant 0ms local search from cached data
     try {
-      const users = JSON.parse(localStorage.getItem(roomStorageKey("circle_users_cache")) || "[]");
-      const tasks = JSON.parse(localStorage.getItem(roomStorageKey("circle_tasks_cache")) || "[]");
-      const groups = JSON.parse(localStorage.getItem(roomStorageKey("circle_groups_cache")) || "[]");
-      const projects = JSON.parse(localStorage.getItem(roomStorageKey("circle_projects_cache")) || "[]");
+      const readArr = (k) => {
+        try {
+          const p = JSON.parse(localStorage.getItem(roomStorageKey(k)) || "[]");
+          return Array.isArray(p) ? p : [];
+        } catch {
+          return [];
+        }
+      };
+      const users = readArr("circle_users_cache");
+      const tasks = readArr("circle_tasks_cache");
+      const groups = readArr("circle_groups_cache");
+      const projects = readArr("circle_projects_cache");
       const driveShortcuts = getCachedDriveShortcuts() || [];
       const mktListings = ws?.marketplace_enabled !== false ? (getCachedMarketplaceListings() || []) : [];
       setRes({
-        drive_shortcuts: driveShortcuts.filter((d) => `${d.name} ${d.description || ""} ${d.category || ""}`.toLowerCase().includes(ql)).slice(0, 5),
-        employees: users.filter((u) => !u.is_bot && `${u.name} ${u.job_title} ${u.department}`.toLowerCase().includes(ql)).slice(0, 5),
-        tasks: tasks.filter((t) => `${t.title} ${t.number_str || ""}`.toLowerCase().includes(ql)).slice(0, 5),
-        groups: groups.filter((g) => (g.name || "").toLowerCase().includes(ql)).slice(0, 5),
+        drive_shortcuts: (Array.isArray(driveShortcuts) ? driveShortcuts : []).filter((d) => d && `${d.name || ""} ${d.description || ""} ${d.category || ""}`.toLowerCase().includes(ql)).slice(0, 5),
+        employees: users.filter((u) => u && !u.is_bot && `${u.name || ""} ${u.job_title || ""} ${u.department || ""}`.toLowerCase().includes(ql)).slice(0, 5),
+        tasks: tasks.filter((t) => t && `${t.title || ""} ${t.number_str || ""}`.toLowerCase().includes(ql)).slice(0, 5),
+        groups: groups.filter((g) => g && String(g.name || "").toLowerCase().includes(ql)).slice(0, 5),
         messages: [],
-        projects: projects.filter((p) => (p.name || "").toLowerCase().includes(ql)).slice(0, 5),
+        projects: projects.filter((p) => p && String(p.name || "").toLowerCase().includes(ql)).slice(0, 5),
         polls: [],
-        marketplace_listings: mktListings.filter((l) => `${l.title} ${l.category || ""} ${l.seller_name || ""}`.toLowerCase().includes(ql)).slice(0, 5)
+        marketplace_listings: (Array.isArray(mktListings) ? mktListings : []).filter((l) => l && `${l.title || ""} ${l.category || ""} ${l.seller_name || ""}`.toLowerCase().includes(ql)).slice(0, 5)
       });
     } catch {}
     const t = setTimeout(() => {

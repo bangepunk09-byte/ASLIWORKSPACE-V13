@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileSpreadsheet,
   Megaphone,
   RefreshCw,
   RotateCcw,
@@ -39,7 +40,7 @@ import {
   buildDatePresets,
   buildTrendBuckets,
   enrichPost,
-  exportPostsToCsv,
+  exportPostsToExcel,
   fmtDec,
   fmtInt,
   fmtJakartaTimestamp,
@@ -86,8 +87,12 @@ export default function MarketingHub() {
     "circle_marketing_wide_layout"
   );
 
-  const [payload, setPayload] = useState(() => readCachedMarketingSocial(currentUserId));
-  const [loading, setLoading] = useState(() => !readCachedMarketingSocial(currentUserId));
+  const initialCachedRef = useRef(undefined);
+  if (initialCachedRef.current === undefined) {
+    initialCachedRef.current = readCachedMarketingSocial(currentUserId);
+  }
+  const [payload, setPayload] = useState(() => initialCachedRef.current);
+  const [loading, setLoading] = useState(() => !initialCachedRef.current);
   const [syncingAll, setSyncingAll] = useState(false);
   const [refreshingFollowersId, setRefreshingFollowersId] = useState(null); // "all" | brandId | null
 
@@ -142,7 +147,25 @@ export default function MarketingHub() {
         const res = await api.get("/marketing/social-dashboard");
         if (res.data) {
           writeCachedMarketingSocial(res.data, currentUserId);
-          setPayload(res.data);
+          setPayload((prev) => {
+            if (
+              prev &&
+              !bypassCache &&
+              prev.last_synced_at === res.data.last_synced_at &&
+              prev.seeded_at === res.data.seeded_at &&
+              Array.isArray(prev.brands) &&
+              Array.isArray(res.data.brands) &&
+              prev.brands.length === res.data.brands.length &&
+              Array.isArray(prev.posts) &&
+              Array.isArray(res.data.posts) &&
+              prev.posts.length === res.data.posts.length &&
+              prev.posts[0]?.id === res.data.posts[0]?.id &&
+              prev.posts[0]?.updated_at === res.data.posts[0]?.updated_at
+            ) {
+              return prev;
+            }
+            return res.data;
+          });
         }
       } catch (err) {
         if (!silent && !cached && err?.response?.status !== 403) {
@@ -157,6 +180,10 @@ export default function MarketingHub() {
 
   useEffect(() => {
     const cached = readCachedMarketingSocial(currentUserId);
+    if (cached) {
+      setPayload((prev) => prev || cached);
+      setLoading(false);
+    }
     loadDashboard(Boolean(cached), false);
   }, [loadDashboard, currentUserId]);
 
@@ -396,7 +423,7 @@ export default function MarketingHub() {
 
       const candidates = rows
         .filter((r) => r.measured >= 5 && r.values[goal] !== null)
-        .sort((a, bRow) => bRow.values[goal] - aRow.values[goal]);
+        .sort((aRow, bRow) => bRow.values[goal] - aRow.values[goal]);
       const [first, second] = candidates;
       const priorityFormat =
         second && first.values[goal] > 0 && first.values[goal] > second.values[goal]
@@ -546,7 +573,7 @@ export default function MarketingHub() {
     }
   };
 
-  const handleExportCsv = () => {
+  const handleExportExcel = async () => {
     if (!rankedPosts.length) {
       toast.error("Tidak ada data pada filter aktif untuk diunduh");
       return;
@@ -557,11 +584,15 @@ export default function MarketingHub() {
         : (brandById.get(selectedBrandId)?.name || "brand")
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, "-");
-    exportPostsToCsv(
-      rankedPosts,
-      `instagram-social-performance-${brandSlug}-${effectiveStart}-sd-${effectiveEnd}.csv`
-    );
-    toast.success(`${rankedPosts.length} baris laporan berhasil diunduh`);
+    try {
+      await exportPostsToExcel(
+        rankedPosts,
+        `instagram-social-performance-${brandSlug}-${effectiveStart}-sd-${effectiveEnd}.xlsx`
+      );
+      toast.success(`${rankedPosts.length} baris laporan Excel berhasil diunduh`);
+    } catch {
+      toast.error("Gagal mengekspor laporan ke Excel");
+    }
   };
 
   // Permission Gate (preserved from existing Marketing Hub)
@@ -665,19 +696,22 @@ export default function MarketingHub() {
             <button
               type="button"
               onClick={() => setShowQuickImport(true)}
-              className="btn-ghost h-10 px-3.5 rounded-full border border-border bg-surface shadow-xs text-xs sm:text-sm font-semibold text-ink inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Impor Cepat"
+              aria-label="Impor Cepat"
+              className="btn-ghost h-10 w-10 rounded-full border border-border bg-surface shadow-xs text-ink inline-flex items-center justify-center shrink-0 cursor-pointer hover:border-brand/40 hover:text-brand transition-colors"
               data-testid="marketing-quick-import-btn"
             >
-              <Upload size={15} />
-              Impor Cepat
+              <Upload size={16} />
             </button>
             <button
               type="button"
-              onClick={handleExportCsv}
-              className="btn-ghost h-10 px-3.5 rounded-full border border-border bg-surface shadow-xs text-xs sm:text-sm font-semibold text-ink inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={handleExportExcel}
+              title="Unduh Excel (.xlsx)"
+              aria-label="Unduh Excel (.xlsx)"
+              data-testid="marketing-export-excel-btn"
+              className="btn-ghost h-10 w-10 rounded-full border border-border bg-surface shadow-xs text-emerald-600 inline-flex items-center justify-center shrink-0 cursor-pointer hover:border-emerald-500/40 hover:bg-surface2 transition-colors"
             >
-              <Download size={15} />
-              Unduh CSV
+              <FileSpreadsheet size={16} />
             </button>
             <ExpandWidthButton
               wideLayout={wideLayout}

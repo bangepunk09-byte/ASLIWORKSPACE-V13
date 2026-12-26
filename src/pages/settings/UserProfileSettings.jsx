@@ -49,7 +49,7 @@ export function UserProfileSettings() {
   const [busyPw, setBusyPw] = useState(false);
   const [busyRevoke, setBusyRevoke] = useState(false);
 
-  const loadedKeyRef = useRef("");
+  const loadedKeyRef = useRef(me?.user_id ? `${me.user_id}:${me.updated_at || ""}` : "");
 
   const profileBaseline = useMemo(
     () => ({

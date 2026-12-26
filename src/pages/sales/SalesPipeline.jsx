@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   TrendingUp,
   Plus,
@@ -47,6 +47,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "../../components/ui/dialog";
+import { SlidingTabsTrack } from "../../components/ui/SlidingTabsTrack";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import SalesDealDrawer from "./SalesDealDrawer";
 import SalesReminderSettingsModal from "./SalesReminderSettingsModal";
@@ -84,7 +85,6 @@ import {
   buildSalesFollowUpIndex,
   resolveDealFollowUpTarget,
   buildSalesLegalFollowUpMessage,
-  exportSalesDealsToCsv,
   exportSalesDealsToExcel,
   parseSalesImportFile,
   readCachedSalesOverview,
@@ -244,6 +244,7 @@ export default function SalesPipeline() {
   // Kanban drag state (matching Board.jsx)
   const [draggingDealId, setDraggingDealId] = useState(null);
   const [overStageKey, setOverStageKey] = useState(null);
+  const [justDroppedDealId, setJustDroppedDealId] = useState(null);
   const [openStagePickerDealId, setOpenStagePickerDealId] = useState(null);
   const [expandedKanbanStages, setExpandedKanbanStages] = useState({});
 
@@ -528,6 +529,19 @@ export default function SalesPipeline() {
     [canAccessSales, activePipelineId, currentUserId]
   );
 
+  // Gently prefetch sibling pipelines shortly after mount so switching between ASLI RI, TIXFLY, and Booking F&B is instant
+  useEffect(() => {
+    if (!canAccessSales || !Array.isArray(pipelineList) || pipelineList.length < 2) return undefined;
+    const timer = setTimeout(() => {
+      pipelineList.forEach((pipe) => {
+        if (pipe?.id && pipe.id !== activePipelineId) {
+          prefetchPipelineSibling(pipe);
+        }
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [canAccessSales, pipelineList, activePipelineId, prefetchPipelineSibling]);
+
   useEffect(() => {
     if (!canAccessSales) return;
     const isPipelineSwitch = prevPipelineIdRef.current !== activePipelineId;
@@ -549,7 +563,7 @@ export default function SalesPipeline() {
       setOverview((prev) => (prev === cached ? prev : cached));
       setLoading(false);
       setIsSwitchingPipeline(false);
-    } else {
+    } else if (!isPipelineSwitch) {
       setOverview(null);
     }
     loadOverview({
@@ -1273,6 +1287,10 @@ export default function SalesPipeline() {
     if (!dealId) return;
     const dealObj = dealsByIdRef.current.get(dealId);
     if (dealObj && dealObj.stage !== targetStageKey) {
+      setJustDroppedDealId(dealObj.id);
+      setTimeout(() => {
+        setJustDroppedDealId((cur) => (cur === dealObj.id ? null : cur));
+      }, 420);
       await handleQuickStageChange(dealObj, targetStageKey);
     }
   }, [draggingDealId, handleQuickStageChange]);
@@ -1402,7 +1420,6 @@ export default function SalesPipeline() {
           setLoading(false);
           setIsSwitchingPipeline(false);
         } else {
-          setOverview(null);
           setIsSwitchingPipeline(true);
         }
       }
@@ -1413,12 +1430,14 @@ export default function SalesPipeline() {
         nextParams.set("pipeline", targetId);
       }
       nextParams.delete("deal");
-      setSearchParams(nextParams);
+      startTransition(() => {
+        setSearchParams(nextParams);
+      });
     },
     [activePipelineId, effectivePipelines, currentUserId, searchParams, setSearchParams]
   );
 
-  const handleExportDeals = (format) => {
+  const handleExportDeals = async () => {
     if (!filteredDeals.length) {
       toast.info(t("sales_export_empty", "Tidak ada data deal yang sesuai filter untuk diexport."));
       return;
@@ -1430,10 +1449,13 @@ export default function SalesPipeline() {
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-|-$/g, "")}`
         : "";
-    if (format === "xlsx") {
-      exportSalesDealsToExcel(filteredDeals, `sales-pipeline${pipeSlug}-deals.xlsx`, t);
-    } else {
-      exportSalesDealsToCsv(filteredDeals, `sales-pipeline${pipeSlug}-deals.csv`, t);
+    try {
+      await exportSalesDealsToExcel(filteredDeals, `sales-pipeline${pipeSlug}-deals.xlsx`, t);
+      toast.success(
+        t("sales_toast_export_excel", `${filteredDeals.length} deal berhasil diekspor ke Excel (.xlsx).`)
+      );
+    } catch {
+      toast.error(t("sales_err_export_excel", "Gagal mengekspor data deal ke Excel."));
     }
   };
 
@@ -1580,6 +1602,7 @@ export default function SalesPipeline() {
           pipelines={effectivePipelines}
           activePipelineId={activePipelineId}
           onSelectPipeline={handleSelectActivePipeline}
+          onPrefetchPipeline={prefetchPipelineSibling}
           canManagePipelines={canManagePipelines}
           onOpenPipelineManager={() => setPipelineManagerOpen(true)}
           isSwitchingPipeline={isSwitchingPipeline}
@@ -1588,6 +1611,7 @@ export default function SalesPipeline() {
         />
       ) : (
       <div
+        key="b2b-pipeline-shell"
         ref={containerRef}
         data-wide={wideLayout ? "true" : "false"}
         className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5"
@@ -1679,62 +1703,70 @@ export default function SalesPipeline() {
           className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface px-3.5 py-2.5"
           data-testid="sales-pipeline-switcher-bar"
         >
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-sub">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="mr-0.5 text-[11px] font-bold uppercase tracking-wider text-sub">
               {t("sales_submenu_label", "Sub-Menu Pipeline")}
             </span>
-            {effectivePipelines.map((p) => {
-              const active = p.id === activePipelineId;
-              const isB2c = p.pipeline_mode === "b2c";
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handleSelectActivePipeline(p.id)}
-                  onMouseEnter={() => prefetchPipelineSibling(p)}
-                  onFocus={() => prefetchPipelineSibling(p)}
-                  data-testid={`sales-pipeline-tab-${p.id}`}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-                    active
-                      ? "bg-brand text-white shadow-2xs"
-                      : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
-                  }`}
-                >
-                  <span className="truncate max-w-[200px]">{p.name}</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
+            <SlidingTabsTrack
+              activeKey={activePipelineId}
+              persistKey="sales-pipeline-switcher"
+              className="flex flex-wrap items-center gap-1.5 min-w-0"
+              indicatorClassName="rounded-xl bg-brand shadow-2xs"
+            >
+              {effectivePipelines.map((p) => {
+                const active = p.id === activePipelineId;
+                const isB2c = p.pipeline_mode === "b2c";
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    data-sliding-active={active ? "true" : "false"}
+                    onClick={() => handleSelectActivePipeline(p.id)}
+                    onMouseEnter={() => prefetchPipelineSibling(p)}
+                    onFocus={() => prefetchPipelineSibling(p)}
+                    data-testid={`sales-pipeline-tab-${p.id}`}
+                    className={`relative z-10 inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
                       active
-                        ? "bg-white/20 text-white"
-                        : isB2c
-                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                        : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                        ? "border border-transparent text-white"
+                        : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
                     }`}
                   >
-                    {isB2c ? "B2C" : "B2B"}
-                  </span>
-                  {p.company_label && (
+                    <span className="truncate max-w-[200px]">{p.name}</span>
                     <span
-                      className={`hidden sm:inline text-[10.5px] font-semibold truncate max-w-[140px] ${
-                        active ? "text-white/80" : "text-sub"
-                      }`}
-                    >
-                      · {p.company_label}
-                    </span>
-                  )}
-                  {typeof p.active_deals_count === "number" && (
-                    <span
-                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                      className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider transition-colors duration-200 ${
                         active
                           ? "bg-white/20 text-white"
-                          : "bg-surface text-sub border border-border/70"
+                          : isB2c
+                          ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
                       }`}
                     >
-                      {p.active_deals_count}
+                      {isB2c ? "B2C" : "B2B"}
                     </span>
-                  )}
-                </button>
-              );
-            })}
+                    {p.company_label && (
+                      <span
+                        className={`hidden sm:inline text-[10.5px] font-semibold truncate max-w-[140px] transition-colors duration-200 ${
+                          active ? "text-white/80" : "text-sub"
+                        }`}
+                      >
+                        · {p.company_label}
+                      </span>
+                    )}
+                    {typeof p.active_deals_count === "number" && (
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums transition-colors duration-200 ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-surface text-sub border border-border/70"
+                        }`}
+                      >
+                        {p.active_deals_count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </SlidingTabsTrack>
             {isSwitchingPipeline && (
               <span className="ml-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-sub">
                 <span className="h-3 w-3 animate-spin rounded-full border-2 border-brand border-t-transparent" />
@@ -1757,6 +1789,10 @@ export default function SalesPipeline() {
         </div>
       )}
 
+      <div
+        key={`b2b-content-${activePipelineId}`}
+        className="space-y-5 animate-pipeline-enter"
+      >
       {/* 4 KPI Cards — Unified with SalesDashboardOverview.jsx */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
         <button
@@ -1766,7 +1802,7 @@ export default function SalesPipeline() {
             setQuickView("all");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
+          className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
             <span className="truncate">{t("sales_kpi_pipeline_title", "Pipeline Aktif")}</span>
@@ -1803,7 +1839,7 @@ export default function SalesPipeline() {
             setQuickView("late_stage");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
+          className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
             <span className="truncate">{t("sales_kpi_late_stage_title", "Deal Tahap Akhir")}</span>
@@ -1837,7 +1873,7 @@ export default function SalesPipeline() {
             setQuickView("stalled");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
+          className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
             <span className="truncate">{t("sales_kpi_stalled_title", "Deal Tertahan SLA")}</span>
@@ -1877,7 +1913,7 @@ export default function SalesPipeline() {
             setQuickView("today_followup");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
+          className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
             <span className="truncate">{t("sales_kpi_followup_title", "Kepatuhan Follow-Up")}</span>
@@ -2039,13 +2075,18 @@ export default function SalesPipeline() {
 
       {/* Primary Tabs + Layout Switcher & Export Buttons */}
       <div className="flex flex-col gap-2.5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
-        <div className="flex w-full lg:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
+        <SlidingTabsTrack
+          activeKey={activeTab}
+          className="flex w-full lg:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0"
+          indicatorClassName="rounded-xl bg-brand shadow-xs"
+        >
           <button
             type="button"
+            data-sliding-active={activeTab === "pipeline" ? "true" : "false"}
             onClick={() => setActiveTab("pipeline")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "pipeline"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
@@ -2054,10 +2095,11 @@ export default function SalesPipeline() {
           </button>
           <button
             type="button"
+            data-sliding-active={activeTab === "legal_invoice" ? "true" : "false"}
             onClick={() => setActiveTab("legal_invoice")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "legal_invoice"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
@@ -2066,26 +2108,32 @@ export default function SalesPipeline() {
           </button>
           <button
             type="button"
+            data-sliding-active={activeTab === "siklus_klien" ? "true" : "false"}
             onClick={() => setActiveTab("siklus_klien")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "siklus_klien"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
             <CalendarClock className="h-3.5 w-3.5 shrink-0" />
             {t("sales_tab_client_cycle", "Siklus Klien Aktif & Sapa Ulang")} ({activeClientCycleDeals.length})
           </button>
-        </div>
+        </SlidingTabsTrack>
 
         <div className="flex w-full lg:w-auto flex-wrap items-center justify-between lg:justify-end gap-2">
           {activeTab === "pipeline" && (
-            <div className="inline-flex h-9 flex-1 lg:flex-initial items-center rounded-full border border-border bg-surface p-1 shadow-xs">
+            <SlidingTabsTrack
+              activeKey={viewMode}
+              className="inline-flex h-9 flex-1 lg:flex-initial items-center rounded-full border border-border bg-surface p-1 shadow-xs"
+              indicatorClassName="rounded-full bg-brand shadow-xs"
+            >
               <button
                 type="button"
+                data-sliding-active={viewMode === "table" ? "true" : "false"}
                 onClick={() => setViewMode("table")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                  viewMode === "table" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
+                className={`relative z-10 inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+                  viewMode === "table" ? "text-white" : "text-sub hover:text-ink"
                 }`}
               >
                 <Table2 className="h-3.5 w-3.5 shrink-0" />
@@ -2093,49 +2141,28 @@ export default function SalesPipeline() {
               </button>
               <button
                 type="button"
+                data-sliding-active={viewMode === "kanban" ? "true" : "false"}
                 onClick={() => setViewMode("kanban")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                  viewMode === "kanban" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
+                className={`relative z-10 inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+                  viewMode === "kanban" ? "text-white" : "text-sub hover:text-ink"
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
                 <span>{t("sales_view_kanban", "Papan 10 Proses")}</span>
               </button>
-            </div>
+            </SlidingTabsTrack>
           )}
           <div className="flex items-center gap-2 shrink-0">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  data-testid="sales-export-dropdown-btn"
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5 shrink-0 text-sub" />
-                  <span>{t("sales_btn_export", "Export")}</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-sub" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuLabel>
-                  {t("sales_export_menu_label", "Format File Export")}
-                </DropdownMenuLabel>
-                <DropdownMenuItem
-                  onClick={() => handleExportDeals("csv")}
-                  data-testid="sales-export-csv-item"
-                >
-                  <Download className="h-4 w-4 text-sub" />
-                  <span>{t("sales_btn_export_csv_full", "Export CSV (.csv)")}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => handleExportDeals("xlsx")}
-                  data-testid="sales-export-excel-item"
-                >
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-                  <span>{t("sales_btn_export_excel_full", "Export Excel (.xlsx)")}</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <button
+              type="button"
+              onClick={handleExportDeals}
+              data-testid="sales-export-excel-btn"
+              title={t("sales_btn_export_excel_full", "Export Excel (.xlsx)")}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              <span>{t("sales_btn_export_excel", "Export Excel")}</span>
+            </button>
 
             <button
               type="button"
@@ -2177,7 +2204,7 @@ export default function SalesPipeline() {
 
       {/* TAB 1: PIPELINE DEAL */}
       {activeTab === "pipeline" && (
-        <div className="space-y-3.5">
+        <div key="tab-pipeline" data-tab-panel className="space-y-3.5 animate-sales-soft-fade">
           {/* Quick View Presets + Uniform AppSelect Dropdown Filter Bar */}
           <div className="space-y-2.5">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
@@ -2312,7 +2339,7 @@ export default function SalesPipeline() {
 
           {/* VIEW 1A: COMPACT TABLE — ADJUSTABLE COLUMNS, ZERO TRUNCATION & PAGINATED FOR HIGH VOLUME */}
           {viewMode === "table" ? (
-            <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+            <div key="view-table" className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs animate-sales-soft-fade">
               <div className="overflow-x-auto">
                 <table
                   ref={pipelineTableRef}
@@ -2479,7 +2506,7 @@ export default function SalesPipeline() {
             </div>
           ) : (
             /* VIEW 1B: PAPAN 10 TAHAP — IDENTICAL UI STYLE TO TASK MANAGEMENT (Board.jsx) */
-            <div className="space-y-3">
+            <div key="view-kanban" className="space-y-3 animate-sales-soft-fade">
               {/* Stage Quick-Jump Pill Strip matching Board.jsx */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 {localizedStages.map((st) => {
@@ -2539,9 +2566,9 @@ export default function SalesPipeline() {
                         }
                       }}
                       onDrop={(e) => handleKanbanDrop(e, st.key)}
-                      className={`flex w-[295px] shrink-0 snap-center flex-col rounded-2xl sm:rounded-3xl border p-2.5 sm:p-3 transition-[transform,box-shadow,border-color] duration-150 ease-out ${
+                      className={`flex w-[295px] shrink-0 snap-center flex-col rounded-2xl sm:rounded-3xl border p-2.5 sm:p-3 transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                         isColumnOver
-                          ? "border-brand scale-[1.01] shadow-lg"
+                          ? "border-brand scale-[1.012] shadow-lg ring-2 ring-brand/15"
                           : "border-transparent scale-100 shadow-none"
                       }`}
                       style={{
@@ -2582,6 +2609,7 @@ export default function SalesPipeline() {
                             defaultSenderName={defaultSenderName}
                             followUpIndex={followUpIndex}
                             isDragging={draggingDealId === d.id}
+                            justDropped={justDroppedDealId === d.id}
                             isOpeningLegalDm={openingLegalDmDealId === d.id}
                             onDragStartDeal={handleDragStartDeal}
                             onDragEndDeal={handleDragEndDeal}
@@ -2635,7 +2663,7 @@ export default function SalesPipeline() {
 
       {/* TAB 2: ANTREAN LEGAL (NDA & PKS) DAN TAGIHAN INVOICE (FINANCE) */}
       {activeTab === "legal_invoice" && (
-        <div className="space-y-6">
+        <div key="tab-legal-invoice" data-tab-panel className="space-y-6 animate-sales-soft-fade">
           {/* Tracker Legal Section */}
           <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface2/40 px-5 py-3.5">
@@ -2756,7 +2784,7 @@ export default function SalesPipeline() {
 
       {/* TAB 3: SIKLUS KLIEN AKTIF & SAPA ULANG 90H */}
       {activeTab === "siklus_klien" && (
-        <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+        <div key="tab-siklus-klien" data-tab-panel className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs animate-sales-soft-fade">
           <div className="border-b border-border bg-surface2/40 px-5 py-3.5">
             <h2 className="text-sm font-extrabold text-ink">
               {t(
@@ -2812,6 +2840,7 @@ export default function SalesPipeline() {
           />
         </div>
       )}
+      </div>
 
       {/* Deal Detail / Edit Drawer (Sheet Portal) */}
       <SalesDealDrawer

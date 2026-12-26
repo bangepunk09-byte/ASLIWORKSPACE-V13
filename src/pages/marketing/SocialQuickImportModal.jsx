@@ -175,7 +175,7 @@ export default function SocialQuickImportModal({ open, brands = [], onClose, onI
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div key={tab} className="flex-1 overflow-y-auto p-5 space-y-4 animate-tab-in">
           {tab === "import" ? (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">

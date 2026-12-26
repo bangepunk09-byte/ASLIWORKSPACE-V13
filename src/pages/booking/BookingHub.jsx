@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   CalendarCheck,
@@ -24,16 +24,24 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
-import { api, errMsg } from "../../lib/api";
+import { api, errMsg, invalidateApiGetCache } from "../../lib/api";
 import { ProgressLoader } from "../../components/ProgressLoader";
 import { Avatar, ExpandWidthButton, PageHeader, SearchBar } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu";
+import { SlidingTabsTrack } from "../../components/ui/SlidingTabsTrack";
 import { useSmoothExpandWidth, runSmoothExpandTransition } from "../../lib/useSmoothExpandWidth";
 import {
   getInitialBookingOverview,
@@ -45,6 +53,7 @@ import {
   BOOKING_STAGES,
   LOCKING_STAGE_SET,
   STAGE_MAP,
+  buildPublicBookingPath,
   buildPublicBookingUrl,
   buildWhatsAppLink,
   computeEndTime,
@@ -482,19 +491,20 @@ const BookingTablePagination = memo(function BookingTablePagination({
           <strong className="text-ink">{totalItems}</strong> client
         </span>
         <span className="text-border">·</span>
-        <label className="inline-flex items-center gap-1.5">
+        <div className="inline-flex items-center gap-1.5">
           <span>Per halaman:</span>
-          <select
+          <AppSelect
             value={isAll ? "0" : String(pageSize)}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="h-7 rounded-lg border border-border bg-surface px-2 text-[11px] font-bold text-ink outline-none transition focus:border-brand cursor-pointer"
+            aria-label="Per halaman"
+            className="h-7 w-24 text-[11px]"
           >
             <option value="25">25</option>
             <option value="50">50</option>
             <option value="100">100</option>
             <option value="0">Semua</option>
-          </select>
-        </label>
+          </AppSelect>
+        </div>
         {isAll && renderedCount < totalItems && (
           <button
             type="button"
@@ -540,13 +550,14 @@ export default function BookingHub({
   pipelines = [],
   activePipelineId = "b2c_fnb",
   onSelectPipeline = null,
+  onPrefetchPipeline = null,
   canManagePipelines = false,
   onOpenPipelineManager = null,
   isSwitchingPipeline = false,
   wideLayout: propWideLayout,
   onToggleWideLayout: propToggleWideLayout,
 } = {}) {
-  const { me, currentRoomSlug } = useApp();
+  const { me, currentRoomSlug, subscribe } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const {
     containerRef,
@@ -597,6 +608,15 @@ export default function BookingHub({
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createPreset, setCreatePreset] = useState(null);
+  const [addOutletOpen, setAddOutletOpen] = useState(false);
+  const [newOutletForm, setNewOutletForm] = useState({
+    name: "",
+    address: "",
+    whatsapp_pic: "",
+    first_room_name: "Main Event Space",
+    first_room_pax: "40",
+  });
+  const [creatingOutlet, setCreatingOutlet] = useState(false);
   const [activeBookingId, setActiveBookingId] = useState(() => searchParams.get("booking") || "");
   const [invoiceIntent, setInvoiceIntent] = useState(null);
   const [dragBookingId, setDragBookingId] = useState(null);
@@ -605,6 +625,7 @@ export default function BookingHub({
   const [updatingStageId, setUpdatingStageId] = useState(null);
   const shareRef = useRef(null);
   const expandTimerRef = useRef(null);
+  const seenPublicBookingIdsRef = useRef(new Set());
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -680,21 +701,129 @@ export default function BookingHub({
 
   useEffect(() => {
     let wsTimer = null;
-    const onWs = (e) => {
-      if (e?.detail?.type === "booking_updated") {
-        if (wsTimer) clearTimeout(wsTimer);
-        wsTimer = setTimeout(() => {
-          wsTimer = null;
-          fetchOverview(true);
-        }, 220);
+    const handleBookingWsEvent = (evt) => {
+      if (!evt || evt.type !== "booking_updated") return;
+      invalidateApiGetCache("/bookings");
+
+      // Immediate 0ms idempotent upsert into React state so new client bookings appear without refresh
+      if (evt.booking || evt.invoice || evt.outlet || Array.isArray(evt.synced_invoices)) {
+        updateBookingData((prev) => {
+          let nextOutlets = prev.outlets || [];
+          let nextBookings = prev.bookings || [];
+          let nextInvoices = prev.invoices || [];
+
+          if (evt.outlet && evt.outlet.id) {
+            const existsOut = nextOutlets.some((o) => o && o.id === evt.outlet.id);
+            nextOutlets = existsOut
+              ? nextOutlets.map((o) => (o.id === evt.outlet.id ? evt.outlet : o))
+              : [...nextOutlets, evt.outlet];
+          }
+          if (evt.booking && evt.booking.id) {
+            const existsBk = nextBookings.some((b) => b && b.id === evt.booking.id);
+            nextBookings = existsBk
+              ? nextBookings.map((b) => (b.id === evt.booking.id ? evt.booking : b))
+              : [evt.booking, ...nextBookings];
+          }
+          if (evt.invoice && evt.invoice.id) {
+            const existsInv = nextInvoices.some((i) => i && i.id === evt.invoice.id);
+            nextInvoices = existsInv
+              ? nextInvoices.map((i) => (i.id === evt.invoice.id ? evt.invoice : i))
+              : [evt.invoice, ...nextInvoices];
+          }
+          if (Array.isArray(evt.synced_invoices) && evt.synced_invoices.length > 0) {
+            const syncedMap = new Map(evt.synced_invoices.map((s) => [s.id, s]));
+            nextInvoices = nextInvoices.map((inv) => syncedMap.get(inv.id) || inv);
+          }
+          return {
+            ...prev,
+            outlets: nextOutlets,
+            bookings: nextBookings,
+            invoices: nextInvoices,
+          };
+        });
       }
+
+      if (evt.action === "created" && evt.is_public_booking && evt.booking_id) {
+        if (!seenPublicBookingIdsRef.current.has(evt.booking_id)) {
+          seenPublicBookingIdsRef.current.add(evt.booking_id);
+          toast.success(
+            `Booking baru masuk! ${evt.client_name || evt.booking?.full_name || "Client"} · ${evt.room_name || evt.outlet_name || "Event Space"}`
+          );
+        }
+      }
+
+      if (wsTimer) clearTimeout(wsTimer);
+      wsTimer = setTimeout(() => {
+        wsTimer = null;
+        fetchOverview(true);
+      }, 260);
     };
+
+    const unsub = typeof subscribe === "function" ? subscribe(handleBookingWsEvent) : null;
+    const onWs = (e) => handleBookingWsEvent(e?.detail);
     window.addEventListener("circle:ws", onWs);
     return () => {
+      unsub?.();
       window.removeEventListener("circle:ws", onWs);
       if (wsTimer) clearTimeout(wsTimer);
     };
-  }, [fetchOverview]);
+  }, [fetchOverview, subscribe, updateBookingData]);
+
+  const handleQuickCreateOutlet = useCallback(
+    async (e) => {
+      e?.preventDefault?.();
+      const name = String(newOutletForm.name || "").trim();
+      if (!name) {
+        toast.error("Nama outlet wajib diisi.");
+        return;
+      }
+      setCreatingOutlet(true);
+      try {
+        const roomName = String(newOutletForm.first_room_name || "").trim() || "Main Event Space";
+        const maxPax = Math.max(1, Number(newOutletForm.first_room_pax) || 40);
+        const { data: res } = await api.post("/bookings/outlets", {
+          name,
+          address: String(newOutletForm.address || "").trim(),
+          whatsapp_pic: String(newOutletForm.whatsapp_pic || "").trim(),
+          rooms: [
+            {
+              name: roomName,
+              max_pax: maxPax,
+              capacity_label: `up to ${maxPax} people`,
+              description: "Ruang serbaguna untuk gathering, meeting, dan acara komunitas.",
+              image_url: "preset:beezy_regular",
+              color: "#0EA5E9",
+              base_price: 0,
+              min_spend: 0,
+              dp_default: 0,
+              active: true,
+            },
+          ],
+        });
+        const createdOut = res.outlet;
+        updateBookingData((prev) => ({
+          ...prev,
+          outlets: [...(prev.outlets || []).filter((o) => o.id !== createdOut.id), createdOut],
+        }));
+        setSelectedOutletId(createdOut.id);
+        setRoomFilter("ALL");
+        setAddOutletOpen(false);
+        setNewOutletForm({
+          name: "",
+          address: "",
+          whatsapp_pic: "",
+          first_room_name: "Main Event Space",
+          first_room_pax: "40",
+        });
+        toast.success(`Outlet "${createdOut.name}" berhasil ditambahkan.`);
+      } catch (err) {
+        toast.error(errMsg(err, "Gagal menambahkan outlet baru."));
+      } finally {
+        setCreatingOutlet(false);
+      }
+    },
+    [newOutletForm, updateBookingData]
+  );
 
   useEffect(() => {
     if (!shareMenuOpen) return undefined;
@@ -717,8 +846,13 @@ export default function BookingHub({
     [data.outlets, selectedOutletId]
   );
 
+  const location = useLocation();
   const effectiveRoomSlug = data.room_slug || currentRoomSlug || "asli-workspace";
+  const returnToPath = `${location.pathname}${location.search || ""}`;
   const publicFormUrl = activeOutlet ? buildPublicBookingUrl(activeOutlet, effectiveRoomSlug) : "";
+  const publicFormAppPath = activeOutlet
+    ? buildPublicBookingPath(activeOutlet, effectiveRoomSlug, { extraQuery: { from: returnToPath } })
+    : "";
   const publicFormPreviewUrl = activeOutlet
     ? buildPublicBookingUrl(activeOutlet, effectiveRoomSlug, { forceCurrentOrigin: true })
     : "";
@@ -980,7 +1114,8 @@ export default function BookingHub({
   const dark =
     typeof document !== "undefined" && document.documentElement.classList.contains("dark");
 
-  if (loading && !(data.outlets || []).length) {
+  const isColdLoading = loading && !(data.outlets || []).length;
+  if (!embeddedPipeline && isColdLoading) {
     return <ProgressLoader label="Memuat Booking F&B" className="min-h-[60vh]" />;
   }
 
@@ -998,21 +1133,31 @@ export default function BookingHub({
         wideActions
         actions={
           <div className="flex flex-wrap w-full xl:w-auto xl:shrink-0 xl:flex-nowrap items-center gap-2 sm:gap-2.5 whitespace-nowrap">
-            {(data.outlets || []).length > 0 && (
-              <AppSelect
-                value={activeOutlet?.id || ""}
-                onValueChange={(val) => {
-                  setSelectedOutletId(val);
-                  setRoomFilter("ALL");
-                }}
-                placeholder="Pilih Outlet"
-                className="h-10 w-44 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs"
-                options={(data.outlets || []).map((o) => ({
+            <AppSelect
+              value={activeOutlet?.id || ""}
+              onValueChange={(val) => {
+                if (val === "__ADD_OUTLET__") {
+                  setAddOutletOpen(true);
+                  return;
+                }
+                setSelectedOutletId(val);
+                setRoomFilter("ALL");
+              }}
+              placeholder="Pilih Outlet"
+              className="h-10 w-full sm:w-44 min-w-0 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs"
+              options={[
+                ...(data.outlets || []).map((o) => ({
                   value: o.id,
                   label: o.name,
-                }))}
-              />
-            )}
+                })),
+                {
+                  value: "__ADD_OUTLET__",
+                  label: "+ Tambah Outlet Baru...",
+                  dividerTop: (data.outlets || []).length > 0,
+                  className: "font-bold text-brand",
+                },
+              ]}
+            />
 
             {activeOutlet && (
               <div className="relative" ref={shareRef}>
@@ -1025,7 +1170,7 @@ export default function BookingHub({
                   <span>Form Publik Client</span>
                 </button>
                 {shareMenuOpen && (
-                  <div className="absolute right-0 z-40 mt-2 w-80 rounded-2xl border border-border bg-surface p-4 shadow-xl whitespace-normal">
+                  <div className="absolute left-0 sm:left-auto sm:right-0 z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-border bg-surface p-4 shadow-xl whitespace-normal">
                     <p className="text-xs font-bold text-ink">Link Form Booking · {activeOutlet.name}</p>
                     <p className="mt-0.5 text-[11px] text-sub">
                       Bagikan ke bio Instagram atau WhatsApp client. Slot bentrok otomatis terblokir live.
@@ -1033,7 +1178,7 @@ export default function BookingHub({
                     <div className="mt-3 rounded-xl border border-border bg-surface2 px-3 py-2 font-mono text-[11px] text-ink break-all">
                       {publicFormUrl}
                     </div>
-                    <div className="mt-3 grid grid-cols-2 gap-2">
+                    <div className="mt-3 flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
@@ -1041,20 +1186,28 @@ export default function BookingHub({
                           toast.success("Link form publik disalin.");
                           setShareMenuOpen(false);
                         }}
-                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface2 px-3 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap cursor-pointer"
+                        className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface2 px-3 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap cursor-pointer"
                       >
                         <Copy size={13} />
                         Salin Link
                       </button>
+                      <Link
+                        to={publicFormAppPath}
+                        onClick={() => setShareMenuOpen(false)}
+                        className="btn-accent inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap"
+                      >
+                        <ExternalLink size={13} />
+                        Buka Form
+                      </Link>
                       <a
                         href={publicFormPreviewUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        title="Buka di tab baru"
                         onClick={() => setShareMenuOpen(false)}
-                        className="btn-accent inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap"
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface2 text-sub hover:bg-surface hover:text-ink"
                       >
                         <ExternalLink size={13} />
-                        Buka Form
                       </a>
                     </div>
                     <a
@@ -1101,60 +1254,70 @@ export default function BookingHub({
           className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface px-3.5 py-2.5"
           data-testid="sales-pipeline-switcher-bar"
         >
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-sub">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="mr-0.5 text-[11px] font-bold uppercase tracking-wider text-sub">
               Sub-Menu Pipeline
             </span>
-            {pipelines.map((p) => {
-              const active = p.id === activePipelineId;
-              const isB2c = p.pipeline_mode === "b2c";
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSelectPipeline?.(p.id)}
-                  data-testid={`sales-pipeline-tab-${p.id}`}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-                    active
-                      ? "bg-brand text-white shadow-2xs"
-                      : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
-                  }`}
-                >
-                  <span className="truncate max-w-[200px]">{p.name}</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
+            <SlidingTabsTrack
+              activeKey={activePipelineId}
+              persistKey="sales-pipeline-switcher"
+              className="flex flex-wrap items-center gap-1.5 min-w-0"
+              indicatorClassName="rounded-xl bg-brand shadow-2xs"
+            >
+              {pipelines.map((p) => {
+                const active = p.id === activePipelineId;
+                const isB2c = p.pipeline_mode === "b2c";
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    data-sliding-active={active ? "true" : "false"}
+                    onClick={() => onSelectPipeline?.(p.id)}
+                    onMouseEnter={() => onPrefetchPipeline?.(p)}
+                    onFocus={() => onPrefetchPipeline?.(p)}
+                    data-testid={`sales-pipeline-tab-${p.id}`}
+                    className={`relative z-10 inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
                       active
-                        ? "bg-white/20 text-white"
-                        : isB2c
-                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                        : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                        ? "border border-transparent text-white"
+                        : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
                     }`}
                   >
-                    {isB2c ? "B2C" : "B2B"}
-                  </span>
-                  {p.company_label && (
+                    <span className="truncate max-w-[200px]">{p.name}</span>
                     <span
-                      className={`hidden sm:inline text-[10.5px] font-semibold truncate max-w-[140px] ${
-                        active ? "text-white/80" : "text-sub"
-                      }`}
-                    >
-                      · {p.company_label}
-                    </span>
-                  )}
-                  {typeof p.active_deals_count === "number" && (
-                    <span
-                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                      className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider transition-colors duration-200 ${
                         active
                           ? "bg-white/20 text-white"
-                          : "bg-surface text-sub border border-border/70"
+                          : isB2c
+                          ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
                       }`}
                     >
-                      {p.active_deals_count}
+                      {isB2c ? "B2C" : "B2B"}
                     </span>
-                  )}
-                </button>
-              );
-            })}
+                    {p.company_label && (
+                      <span
+                        className={`hidden sm:inline text-[10.5px] font-semibold truncate max-w-[140px] transition-colors duration-200 ${
+                          active ? "text-white/80" : "text-sub"
+                        }`}
+                      >
+                        · {p.company_label}
+                      </span>
+                    )}
+                    {typeof p.active_deals_count === "number" && (
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums transition-colors duration-200 ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-surface text-sub border border-border/70"
+                        }`}
+                      >
+                        {p.active_deals_count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </SlidingTabsTrack>
             {isSwitchingPipeline && (
               <span className="ml-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-sub">
                 <span className="h-3 w-3 animate-spin rounded-full border-2 border-brand border-t-transparent" />
@@ -1177,6 +1340,14 @@ export default function BookingHub({
         </div>
       )}
 
+      <div
+        key={`b2c-content-${activePipelineId}`}
+        className="space-y-5 animate-pipeline-enter"
+      >
+      {isColdLoading ? (
+        <ProgressLoader label="Memuat Booking F&B" className="min-h-[45vh]" />
+      ) : (
+      <>
       {/* 4 KPI Cards — Mirroring SalesPipeline.jsx */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
         <button
@@ -1383,13 +1554,18 @@ export default function BookingHub({
 
       {/* Primary Section Tabs + Layout Switcher Pill (Default: Tabel Compact + Mode Card) */}
       <div className="flex flex-col gap-2.5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
-        <div className="flex w-full lg:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
+        <SlidingTabsTrack
+          activeKey={activeTab}
+          className="flex w-full lg:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0"
+          indicatorClassName="rounded-xl bg-brand shadow-xs"
+        >
           <button
             type="button"
+            data-sliding-active={activeTab === "pipeline" ? "true" : "false"}
             onClick={() => setActiveTab("pipeline")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "pipeline"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
@@ -1399,10 +1575,11 @@ export default function BookingHub({
 
           <button
             type="button"
+            data-sliding-active={activeTab === "calendar" ? "true" : "false"}
             onClick={() => setActiveTab("calendar")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "calendar"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
@@ -1412,10 +1589,11 @@ export default function BookingHub({
 
           <button
             type="button"
+            data-sliding-active={activeTab === "invoices" ? "true" : "false"}
             onClick={() => setActiveTab("invoices")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "invoices"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
@@ -1425,26 +1603,32 @@ export default function BookingHub({
 
           <button
             type="button"
+            data-sliding-active={activeTab === "settings" ? "true" : "false"}
             onClick={() => setActiveTab("settings")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "settings"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
             <Store className="h-3.5 w-3.5 shrink-0" />
             <span>Outlet & Form Publik</span>
           </button>
-        </div>
+        </SlidingTabsTrack>
 
         {activeTab === "pipeline" && (
           <div className="flex w-full lg:w-auto items-center justify-end gap-2">
-            <div className="inline-flex h-9 flex-1 lg:flex-initial items-center rounded-full border border-border bg-surface p-1 shadow-xs">
+            <SlidingTabsTrack
+              activeKey={pipelineLayout}
+              className="inline-flex h-9 flex-1 lg:flex-initial items-center rounded-full border border-border bg-surface p-1 shadow-xs"
+              indicatorClassName="rounded-full bg-brand shadow-xs"
+            >
               <button
                 type="button"
+                data-sliding-active={pipelineLayout === "table" ? "true" : "false"}
                 onClick={() => setPipelineLayout("table")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                  pipelineLayout === "table" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
+                className={`relative z-10 inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+                  pipelineLayout === "table" ? "text-white" : "text-sub hover:text-ink"
                 }`}
               >
                 <Table2 className="h-3.5 w-3.5 shrink-0" />
@@ -1452,22 +1636,23 @@ export default function BookingHub({
               </button>
               <button
                 type="button"
+                data-sliding-active={pipelineLayout === "card" ? "true" : "false"}
                 onClick={() => setPipelineLayout("card")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                  pipelineLayout === "card" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
+                className={`relative z-10 inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+                  pipelineLayout === "card" ? "text-white" : "text-sub hover:text-ink"
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
                 <span>Mode Card</span>
               </button>
-            </div>
+            </SlidingTabsTrack>
           </div>
         )}
       </div>
 
       {/* TAB 1: PIPELINE BOOKING (Quick Filter Chips + SearchBar + AppSelect Filter Bar + Table/Card View) */}
       {activeTab === "pipeline" && (
-        <div className="space-y-3.5">
+        <div key="bk-tab-pipeline" data-tab-panel className="space-y-3.5 animate-sales-soft-fade">
           {/* Quick View Presets + Uniform AppSelect Filter Bar */}
           <div className="space-y-2.5">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
@@ -1574,7 +1759,7 @@ export default function BookingHub({
 
           {/* DEFAULT VIEW: COMPACT CLIENT LIST TABLE (Mirroring SalesPipelineTableRow) */}
           {pipelineLayout === "table" ? (
-            <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+            <div key="bk-layout-table" className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs animate-sales-soft-fade">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[920px] table-fixed text-left text-xs">
                   <thead>
@@ -1637,7 +1822,7 @@ export default function BookingHub({
             </div>
           ) : (
             /* MODE CARD (Kanban Board Matching SalesKanbanCard & Board.jsx) */
-            <div className="space-y-3">
+            <div key="bk-layout-card" className="space-y-3 animate-sales-soft-fade">
               {/* Stage Quick-Jump Pill Strip */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 {BOOKING_STAGES.map((st) => {
@@ -1793,74 +1978,83 @@ export default function BookingHub({
 
       {/* TAB 2: ROOM SCHEDULE CALENDAR */}
       {activeTab === "calendar" && (
-        <BookingCalendarView
-          outlet={activeOutlet}
-          bookings={data.bookings || []}
-          onSelectBooking={openBookingDrawer}
-          onCreateFromSlot={(slot) => {
-            setCreatePreset({ ...slot, fromCalendar: true });
-            setCreateOpen(true);
-          }}
-        />
+        <div key="bk-tab-calendar" data-tab-panel className="animate-sales-soft-fade">
+          <BookingCalendarView
+            outlet={activeOutlet}
+            bookings={data.bookings || []}
+            onSelectBooking={openBookingDrawer}
+            onCreateFromSlot={(slot) => {
+              setCreatePreset({ ...slot, fromCalendar: true });
+              setCreateOpen(true);
+            }}
+          />
+        </div>
       )}
 
       {/* TAB 3: INVOICE STUDIO & PDF EXPORT */}
       {activeTab === "invoices" && (
-        <BookingInvoiceStudio
-          outlet={activeOutlet}
-          outlets={data.outlets || []}
-          bookings={data.bookings || []}
-          invoices={data.invoices || []}
-          roomSlug={effectiveRoomSlug}
-          currentUserName={me?.name || ""}
-          initialIntent={invoiceIntent}
-          onClearIntent={() => setInvoiceIntent(null)}
-          onSaved={(savedInv, updatedBooking) => {
-            updateBookingData((prev) => {
-              const exists = (prev.invoices || []).some((i) => i.id === savedInv.id);
-              const nextInvoices = exists
-                ? prev.invoices.map((i) => (i.id === savedInv.id ? savedInv : i))
-                : [savedInv, ...(prev.invoices || [])];
-              const nextBookings = updatedBooking
-                ? (prev.bookings || []).map((b) => (b.id === updatedBooking.id ? updatedBooking : b))
-                : prev.bookings;
-              return {
+        <div key="bk-tab-invoices" data-tab-panel className="animate-sales-soft-fade">
+          <BookingInvoiceStudio
+            outlet={activeOutlet}
+            outlets={data.outlets || []}
+            bookings={data.bookings || []}
+            invoices={data.invoices || []}
+            roomSlug={effectiveRoomSlug}
+            currentUserName={me?.name || ""}
+            initialIntent={invoiceIntent}
+            onClearIntent={() => setInvoiceIntent(null)}
+            onSaved={(savedInv, updatedBooking) => {
+              updateBookingData((prev) => {
+                const exists = (prev.invoices || []).some((i) => i.id === savedInv.id);
+                const nextInvoices = exists
+                  ? prev.invoices.map((i) => (i.id === savedInv.id ? savedInv : i))
+                  : [savedInv, ...(prev.invoices || [])];
+                const nextBookings = updatedBooking
+                  ? (prev.bookings || []).map((b) => (b.id === updatedBooking.id ? updatedBooking : b))
+                  : prev.bookings;
+                return {
+                  ...prev,
+                  invoices: nextInvoices,
+                  bookings: nextBookings,
+                };
+              });
+            }}
+            onDeleted={(invId) => {
+              updateBookingData((prev) => ({
                 ...prev,
-                invoices: nextInvoices,
-                bookings: nextBookings,
-              };
-            });
-          }}
-          onDeleted={(invId) => {
-            updateBookingData((prev) => ({
-              ...prev,
-              invoices: (prev.invoices || []).filter((i) => i.id !== invId),
-            }));
-          }}
-        />
+                invoices: (prev.invoices || []).filter((i) => i.id !== invId),
+              }));
+            }}
+          />
+        </div>
       )}
 
       {/* TAB 4: OUTLETS, ROOMS & PUBLIC FORM EDITOR */}
       {activeTab === "settings" && (
-        <BookingOutletSettings
-          outlet={activeOutlet}
-          teamMembers={data.team_members || []}
-          roomSlug={effectiveRoomSlug}
-          onOutletSaved={(updatedOut) => {
-            updateBookingData((prev) => ({
-              ...prev,
-              outlets: (prev.outlets || []).map((o) => (o.id === updatedOut.id ? updatedOut : o)),
-            }));
-          }}
-          onOutletCreated={(createdOut) => {
-            updateBookingData((prev) => ({
-              ...prev,
-              outlets: [...(prev.outlets || []), createdOut],
-            }));
-            setSelectedOutletId(createdOut.id);
-          }}
-        />
+        <div key="bk-tab-settings" data-tab-panel className="animate-sales-soft-fade">
+          <BookingOutletSettings
+            outlet={activeOutlet}
+            teamMembers={data.team_members || []}
+            roomSlug={effectiveRoomSlug}
+            onOutletSaved={(updatedOut) => {
+              updateBookingData((prev) => ({
+                ...prev,
+                outlets: (prev.outlets || []).map((o) => (o.id === updatedOut.id ? updatedOut : o)),
+              }));
+            }}
+            onOutletCreated={(createdOut) => {
+              updateBookingData((prev) => ({
+                ...prev,
+                outlets: [...(prev.outlets || []), createdOut],
+              }));
+              setSelectedOutletId(createdOut.id);
+            }}
+          />
+        </div>
       )}
+      </>
+      )}
+      </div>
 
       {/* Create Booking Modal */}
       <BookingCreateModal
@@ -1917,6 +2111,111 @@ export default function BookingHub({
           setActiveTab("invoices");
         }}
       />
+
+      {/* Quick Add New Outlet Modal */}
+      <Dialog open={addOutletOpen} onOpenChange={(next) => !creatingOutlet && setAddOutletOpen(next)}>
+        <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl">
+          <DialogHeader className="border-b border-border bg-surface2/50 px-5 py-4 text-left">
+            <div className="flex items-center gap-2 pr-6">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-brand/10 text-brand">
+                <Store className="h-4 w-4" />
+              </span>
+              <DialogTitle className="text-sm font-extrabold text-ink">
+                Tambah Outlet F&amp;B Baru
+              </DialogTitle>
+            </div>
+            <DialogDescription className="pt-1 text-xs text-sub">
+              Setiap outlet memiliki kalender ruangan, link form booking publik, dan pengaturan invoice tersendiri.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleQuickCreateOutlet} className="space-y-3.5 p-5">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">
+                Nama Outlet <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={newOutletForm.name}
+                onChange={(e) => setNewOutletForm((p) => ({ ...p, name: e.target.value }))}
+                placeholder="Contoh: Beezy Coffee Senopati"
+                className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink outline-none transition focus:border-brand"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">
+                Alamat Outlet
+              </label>
+              <input
+                type="text"
+                value={newOutletForm.address}
+                onChange={(e) => setNewOutletForm((p) => ({ ...p, address: e.target.value }))}
+                placeholder="Contoh: Jl. Senopati No. 18, Jakarta Selatan"
+                className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink outline-none transition focus:border-brand"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">
+                No. WhatsApp PIC Outlet
+              </label>
+              <input
+                type="tel"
+                value={newOutletForm.whatsapp_pic}
+                onChange={(e) => setNewOutletForm((p) => ({ ...p, whatsapp_pic: e.target.value }))}
+                placeholder="0812-xxxx-xxxx"
+                className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink tabular-nums outline-none transition focus:border-brand"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-sub">
+                  Ruangan Pertama
+                </label>
+                <input
+                  type="text"
+                  value={newOutletForm.first_room_name}
+                  onChange={(e) => setNewOutletForm((p) => ({ ...p, first_room_name: e.target.value }))}
+                  placeholder="Main Event Space"
+                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink outline-none transition focus:border-brand"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-sub">
+                  Kapasitas
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={2000}
+                  value={newOutletForm.first_room_pax}
+                  onChange={(e) => setNewOutletForm((p) => ({ ...p, first_room_pax: e.target.value }))}
+                  placeholder="40"
+                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink tabular-nums outline-none transition focus:border-brand"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-border pt-3.5">
+              <button
+                type="button"
+                disabled={creatingOutlet}
+                onClick={() => setAddOutletOpen(false)}
+                className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={creatingOutlet}
+                className="btn-accent inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{creatingOutlet ? "Menyimpan..." : "Simpan Outlet"}</span>
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

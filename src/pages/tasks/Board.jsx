@@ -1,5 +1,5 @@
-import { memo, useCallback, useMemo, useState } from "react";
-import { Paperclip, ListChecks, Plus, AlertTriangle, RotateCw, MoreHorizontal, Users, UserPlus, Archive, Trash2, ExternalLink, Copy } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Paperclip, ListChecks, Plus, AlertTriangle, RotateCw, MoreHorizontal, Users, UserPlus, Archive, Trash2, ExternalLink, Copy, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
@@ -39,7 +39,16 @@ function formatUpdatedAgo(iso, tr) {
   }
 }
 
-export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onDragStart, onDragEnd, isDragging, reload, onMoveTask }) {
+function isLegalSigningTask(t, board) {
+  return (
+    ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(String(t?.sales_task_kind || "").toLowerCase()) ||
+    t?.board_id === "brd_div_legal" ||
+    String(board?.department || t?.department || "").trim().toLowerCase() === "legal" ||
+    String(board?.name || t?.board?.name || "").trim().toLowerCase() === "legal"
+  );
+}
+
+export const TaskCard = memo(function TaskCard({ t, board, onOpen, done, draggable, onDragStart, onDragEnd, isDragging, justDropped = false, reload, onMoveTask }) {
   const { me, t: tr } = useApp();
   const [refreshing, setRefreshing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -54,8 +63,10 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
   }, [me?.user_id, t]);
 
   const approvalCount = (t.approvals?.approved_by || t.approval?.approved_by || []).length;
-  const approvalPct = t.status === "done" || done || approvalCount >= 2 ? 100 : approvalCount === 1 ? 50 : 0;
-  const progressVal = approvalCount >= 2
+  const isLegalCard = isLegalSigningTask(t, board);
+  const isDoneStatus = Boolean(done || t.status === "done");
+  const approvalPct = isDoneStatus || (approvalCount >= 2 && !isLegalCard) ? 100 : approvalCount >= 2 ? 85 : approvalCount === 1 ? 50 : 0;
+  const progressVal = approvalCount >= 2 && (!isLegalCard || isDoneStatus)
     ? 100
     : Math.round(
         (t.checkpoints?.length || 0) > 0
@@ -133,7 +144,7 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
     toast.success(`ID ${textToCopy} berhasil disalin`);
   };
 
-  const isLockedDone = approvalCount >= 2;
+  const isLockedDone = approvalCount >= 2 && (!isLegalCard || isDoneStatus);
   const canDrag = Boolean(draggable && !isLockedDone);
 
   return (
@@ -143,9 +154,9 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
       onDragEnd={canDrag ? onDragEnd : undefined}
       onClick={() => onOpen(t.id)}
       data-testid={`task-card-${t.id}`}
-      className={`group relative w-full min-w-0 overflow-hidden ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} rounded-2xl sm:rounded-[26px] border border-slate-100/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 text-left shadow-[0_4px_20px_rgba(0,0,0,0.03)] transition-[transform,box-shadow,opacity] duration-150 ease-out hover:-translate-y-0.5 hover:shadow-[0_8px_30px_rgba(0,0,0,0.08)] ${
-        isDragging ? "opacity-30 scale-95 shadow-none border-dashed border-brand" : "opacity-100 scale-100"
-      }`}
+      className={`cv-auto group relative w-full min-w-0 overflow-hidden ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} rounded-2xl sm:rounded-[26px] border border-slate-100/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 text-left shadow-[0_4px_20px_rgba(0,0,0,0.03)] transition-[transform,box-shadow,opacity,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-brand/20 hover:shadow-[0_10px_28px_-10px_rgba(15,23,42,0.14)] ${
+        isDragging ? "opacity-35 scale-[0.96] -rotate-[1deg] shadow-none border-dashed border-brand" : "opacity-100 scale-100"
+      } ${justDropped ? "animate-sales-card-settle ring-2 ring-brand/30" : ""}`}
       style={t.card_color ? { borderTop: `4px solid ${t.card_color}` } : undefined}
     >
       {/* Top Header: Updated X ago + icons */}
@@ -242,7 +253,7 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
 
       {/* Item pill badge & Status compliance (On time / Overdue) */}
       <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
-        {t.item_type && <ItemChip name={t.item_type} small />}
+        {t.item_type && <ItemChip name={t.item_type} department={t.department || ""} small />}
         {(() => {
           const comp = getTaskCompliance(t);
           if (!comp) return null;
@@ -296,8 +307,8 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
         <div className="flex items-center gap-3">
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-slate-800">
             <div
-              className="h-full rounded-full bg-[#10B981] transition-[width] duration-200"
-              style={{ width: `${Math.min(100, Math.max(0, progressVal))}%` }}
+              className="h-full w-full origin-left rounded-full bg-[#10B981] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform"
+              style={{ transform: `scaleX(${Math.min(100, Math.max(0, progressVal)) / 100})` }}
             />
           </div>
           <span className="text-[13px] font-extrabold tracking-tight text-[#0F172A] dark:text-slate-100 min-w-[34px] text-right">
@@ -353,8 +364,238 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
     : (getStatusesForDivision ? getStatusesForDivision(board?.department) : wsStatuses);
   const [over, setOver] = useState(null);
   const [draggingId, setDraggingId] = useState(null);
+  const [justDroppedId, setJustDroppedId] = useState(null);
   const [expandedCols, setExpandedCols] = useState({});
   const dark = document.documentElement.classList.contains("dark");
+
+  // Activate horizontal slider mode ONLY when board has more than 4 statuses
+  const useSlider = statuses.length > 4;
+  const sliderRef = useRef(null);
+  const autoScrollRafRef = useRef(null);
+  const autoScrollVelRef = useRef(0);
+  const trackRef = useRef(null);
+  const [isThumbDragging, setIsThumbDragging] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+  const [scrollState, setScrollState] = useState({
+    left: 0,
+    max: 0,
+    clientWidth: 1,
+    scrollWidth: 1,
+    canLeft: false,
+    canRight: false,
+  });
+
+  const syncSliderMetrics = useCallback(() => {
+    const el = sliderRef.current;
+    if (!el || !useSlider) return;
+    const left = Math.max(0, Math.round(el.scrollLeft));
+    const scrollWidth = Math.max(1, Math.round(el.scrollWidth));
+    const clientWidth = Math.max(1, Math.round(el.clientWidth));
+    const max = Math.max(0, scrollWidth - clientWidth);
+    setScrollState((prev) => {
+      if (
+        prev.left === left &&
+        prev.max === max &&
+        prev.clientWidth === clientWidth &&
+        prev.scrollWidth === scrollWidth
+      ) {
+        return prev;
+      }
+      return {
+        left,
+        max,
+        clientWidth,
+        scrollWidth,
+        canLeft: left > 2,
+        canRight: max - left > 2,
+      };
+    });
+  }, [useSlider]);
+
+  useEffect(() => {
+    if (!useSlider) return;
+    const el = sliderRef.current;
+    if (!el) return;
+    syncSliderMetrics();
+    const onScroll = () => syncSliderMetrics();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => syncSliderMetrics());
+      ro.observe(el);
+    }
+    window.addEventListener("resize", syncSliderMetrics, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", syncSliderMetrics);
+      if (ro) ro.disconnect();
+    };
+  }, [useSlider, syncSliderMetrics, board?.id, statuses.length]);
+
+  useEffect(() => {
+    if (useSlider && sliderRef.current) {
+      sliderRef.current.scrollTo({ left: 0, behavior: "auto" });
+      requestAnimationFrame(syncSliderMetrics);
+    }
+  }, [board?.id, useSlider, syncSliderMetrics]);
+
+  const stopAutoScroll = useCallback(() => {
+    autoScrollVelRef.current = 0;
+    if (autoScrollRafRef.current) {
+      cancelAnimationFrame(autoScrollRafRef.current);
+      autoScrollRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopAutoScroll, [stopAutoScroll]);
+
+  const handleSliderDragOver = useCallback(
+    (e) => {
+      if (!useSlider || !draggingId || !sliderRef.current) return;
+      const rect = sliderRef.current.getBoundingClientRect();
+      const edgeZone = 84;
+      const distLeft = e.clientX - rect.left;
+      const distRight = rect.right - e.clientX;
+      let vel = 0;
+      if (distLeft >= 0 && distLeft < edgeZone) {
+        vel = -Math.round(((edgeZone - distLeft) / edgeZone) * 16) - 3;
+      } else if (distRight >= 0 && distRight < edgeZone) {
+        vel = Math.round(((edgeZone - distRight) / edgeZone) * 16) + 3;
+      }
+      autoScrollVelRef.current = vel;
+      if (vel !== 0 && !autoScrollRafRef.current) {
+        const step = () => {
+          if (!sliderRef.current || autoScrollVelRef.current === 0) {
+            autoScrollRafRef.current = null;
+            return;
+          }
+          sliderRef.current.scrollLeft += autoScrollVelRef.current;
+          autoScrollRafRef.current = requestAnimationFrame(step);
+        };
+        autoScrollRafRef.current = requestAnimationFrame(step);
+      } else if (vel === 0) {
+        stopAutoScroll();
+      }
+    },
+    [useSlider, draggingId, stopAutoScroll]
+  );
+
+  const slideByColumns = useCallback(
+    (dir) => {
+      const el = sliderRef.current;
+      if (!el || !useSlider) return;
+      const step = Math.max(280, Math.round(el.scrollWidth / Math.max(1, statuses.length)));
+      el.scrollBy({ left: dir * step, behavior: "smooth" });
+      playSound("click");
+    },
+    [useSlider, statuses.length]
+  );
+
+  // Native-feeling horizontal scrollbar metrics (proportional grey thumb)
+  const thumbWidthPct = useMemo(() => {
+    if (!scrollState.scrollWidth || scrollState.max <= 0) return 100;
+    return Math.min(100, Math.max(16, (scrollState.clientWidth / scrollState.scrollWidth) * 100));
+  }, [scrollState.clientWidth, scrollState.scrollWidth, scrollState.max]);
+
+  const thumbLeftPct = useMemo(() => {
+    if (scrollState.max <= 0) return 0;
+    const ratio = Math.min(1, Math.max(0, scrollState.left / scrollState.max));
+    return ratio * (100 - thumbWidthPct);
+  }, [scrollState.left, scrollState.max, thumbWidthPct]);
+
+  const handleThumbPointerDown = useCallback((e) => {
+    const el = sliderRef.current;
+    const trackEl = trackRef.current;
+    if (!el || !trackEl) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (maxScroll <= 0) return;
+
+    const trackRect = trackEl.getBoundingClientRect();
+    const thumbPx = (thumbWidthPct / 100) * trackRect.width;
+    const usableTrack = Math.max(1, trackRect.width - thumbPx);
+    const startX = e.clientX;
+    const startScrollLeft = el.scrollLeft;
+
+    setIsThumbDragging(true);
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+
+    const onMove = (ev) => {
+      const deltaX = ev.clientX - startX;
+      const nextLeft = startScrollLeft + (deltaX / usableTrack) * maxScroll;
+      el.scrollLeft = Math.min(maxScroll, Math.max(0, nextLeft));
+    };
+
+    const onUp = () => {
+      setIsThumbDragging(false);
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, [thumbWidthPct]);
+
+  const handleTrackClick = useCallback((e) => {
+    const el = sliderRef.current;
+    const trackEl = trackRef.current;
+    if (!el || !trackEl || e.target !== trackEl) return;
+    const rect = trackEl.getBoundingClientRect();
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (maxScroll <= 0) return;
+    const clickX = e.clientX - rect.left;
+    const thumbPx = (thumbWidthPct / 100) * rect.width;
+    const usableTrack = Math.max(1, rect.width - thumbPx);
+    const ratio = Math.min(1, Math.max(0, (clickX - thumbPx / 2) / usableTrack));
+    el.scrollTo({ left: ratio * maxScroll, behavior: "smooth" });
+  }, [thumbWidthPct]);
+
+  const handleBoardPanMouseDown = useCallback((e) => {
+    if (!useSlider || e.button !== 0) return;
+    const el = sliderRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+    // Do not intercept card drags, clicks on buttons/inputs/links, or interactive controls
+    if (
+      e.target?.closest?.(
+        '[draggable="true"], button, a, input, textarea, select, [role="button"], [role="menuitem"]'
+      )
+    ) {
+      return;
+    }
+    const startX = e.clientX;
+    const startScrollLeft = el.scrollLeft;
+    let moved = false;
+    const prevUserSelect = document.body.style.userSelect;
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      if (!moved && Math.abs(dx) > 4) {
+        moved = true;
+        setIsPanning(true);
+        document.body.style.userSelect = "none";
+      }
+      if (moved) {
+        el.scrollLeft = startScrollLeft - dx;
+      }
+    };
+
+    const onUp = () => {
+      if (moved) {
+        setIsPanning(false);
+        document.body.style.userSelect = prevUserSelect;
+      }
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }, [useSlider]);
 
   const { tasksByStatus, tasksById } = useMemo(() => {
     const buckets = new Map();
@@ -386,9 +627,18 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
     const prevStatus = t.status;
     const targetStatus = statuses.find((s) => s.key === key);
     const isDone = key === "done" || targetStatus?.is_done;
-    if (approvalCount >= 2 && !isDone) {
-      toast.error("Tugas sudah 2/2 Approved (100%) dan terkunci saklek di Done.");
-      return;
+    const isLegalCard = isLegalSigningTask(t, board);
+    const prevDone = prevStatus === "done" || Boolean(statuses.find((s) => s.key === prevStatus)?.is_done);
+    if (approvalCount >= 2) {
+      if (isLegalCard && !prevDone) {
+        if (key !== "signing" && !isDone) {
+          toast.error("Dokumen Legal sudah 2/2 Approved — hanya dapat berada di Signing atau dipindahkan ke Done.");
+          return;
+        }
+      } else if (!isDone) {
+        toast.error("Tugas sudah 2/2 Approved (100%) dan terkunci saklek di Done.");
+        return;
+      }
     }
     const nowIso = new Date().toISOString();
 
@@ -440,9 +690,16 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
   const drop = async (e, key) => {
     e.preventDefault();
     e.stopPropagation();
+    stopAutoScroll();
     const id = e.dataTransfer.getData("task") || draggingId;
     setOver(null);
     setDraggingId(null);
+    if (id) {
+      setJustDroppedId(id);
+      setTimeout(() => {
+        setJustDroppedId((cur) => (cur === id ? null : cur));
+      }, 420);
+    }
     await moveTaskToStatus(id, key);
   };
 
@@ -453,9 +710,10 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
   }, []);
 
   const handleDragEnd = useCallback(() => {
+    stopAutoScroll();
     setDraggingId(null);
     setOver(null);
-  }, []);
+  }, [stopAutoScroll]);
 
   return (
     <div className="w-full min-w-0">
@@ -484,110 +742,209 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
         })}
       </div>
 
-      <div
-        className="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 md:grid md:overflow-visible md:gap-4 md:[grid-template-columns:repeat(var(--cols),minmax(0,1fr))]"
-        style={{ "--cols": statuses.length }}
-        data-testid="task-board"
-      >
-      {statuses.map((s) => {
-        const col = tasksByStatus.get(s.key) || [];
-        const colLimit = expandedCols[s.key] || BOARD_INITIAL_COL_LIMIT;
-        const visibleCol = col.length > colLimit ? col.slice(0, colLimit) : col;
-        const hiddenCount = col.length - visibleCol.length;
-        const isColumnOver = over === s.key;
-        return (
-          <div
-            key={s.key}
-            id={`kanban-col-${s.key}`}
-            onDragOver={(e) => {
+      {/* Desktop Horizontal Scrollbar Control — ONLY shown when statuses > 4 and scrollable */}
+      {useSlider && scrollState.max > 2 && (
+        <div
+          onWheel={(e) => {
+            const el = sliderRef.current;
+            if (!el) return;
+            const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+            if (delta !== 0) {
               e.preventDefault();
-              e.dataTransfer.dropEffect = "move";
-              if (over !== s.key) setOver(s.key);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget)) {
-                setOver(null);
-              }
-            }}
-            onDrop={(e) => drop(e, s.key)}
-            className={`flex w-[84vw] max-w-[330px] shrink-0 snap-center md:w-auto md:max-w-none min-w-0 flex-col rounded-2xl sm:rounded-3xl p-2.5 sm:p-3 border transition-[transform,box-shadow,border-color] duration-150 ease-out ${
-              isColumnOver
-                ? "border-brand scale-[1.01] shadow-lg"
-                : "border-transparent scale-100 shadow-none"
-            }`}
-            style={{
-              background: dark ? `${s.color}1A` : s.color
-            }}
-            data-testid={`kanban-column-${s.key}`}
+              el.scrollLeft += delta;
+            }
+          }}
+          className="hidden md:flex items-center gap-3 mb-3 px-0.5 select-none"
+          data-testid="board-slider-controls"
+        >
+          <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0">
+            Geser kolom
+          </span>
+
+          {/* Proportional macOS-style horizontal scrollbar (neutral grey) */}
+          <div
+            ref={trackRef}
+            onClick={handleTrackClick}
+            role="scrollbar"
+            aria-orientation="horizontal"
+            aria-label="Geser kolom status tugas"
+            aria-valuemin={0}
+            aria-valuemax={scrollState.max}
+            aria-valuenow={Math.min(scrollState.left, scrollState.max)}
+            data-testid="board-slider-range"
+            className="relative flex-1 h-2.5 rounded-full bg-slate-200/80 dark:bg-slate-800/80 cursor-pointer transition-colors hover:bg-slate-200 dark:hover:bg-slate-700/80"
           >
-            {/* Column Header */}
-            <div className="mb-3 flex items-center gap-2 px-1">
-              <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-surface px-1.5 text-xs font-bold text-ink shadow-2xs">
-                {col.length}
-              </span>
-              <span className="flex-1 font-bold text-ink text-sm sm:text-base capitalize">
-                {s.name}
-              </span>
-              <button
-                onClick={() => onNew(s.key)}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-sub hover:bg-surface hover:text-ink transition-colors"
-                aria-label={`Tambah tugas ke ${s.name}`}
-                data-testid={`kanban-add-${s.key}`}
-              >
-                <Plus size={16} />
-              </button>
-            </div>
+            <div
+              onPointerDown={handleThumbPointerDown}
+              className={`absolute top-0 bottom-0 rounded-full transition-colors ${
+                isThumbDragging
+                  ? "bg-slate-500/90 dark:bg-slate-400 cursor-grabbing"
+                  : "bg-slate-400/75 hover:bg-slate-400 dark:bg-slate-600 dark:hover:bg-slate-500 cursor-grab"
+              }`}
+              style={{
+                width: `${thumbWidthPct}%`,
+                left: `${thumbLeftPct}%`,
+              }}
+              data-testid="board-slider-thumb"
+            />
+          </div>
 
-            {/* Column Task List */}
-            <div className="flex min-h-[120px] flex-1 flex-col gap-3">
-              {visibleCol.map((t) => (
-                <TaskCard
-                  key={t.id}
-                  t={t}
-                  onOpen={onOpen}
-                  done={s.is_done}
-                  draggable
-                  isDragging={draggingId === t.id}
-                  onDragStart={handleDragStart}
-                  onDragEnd={handleDragEnd}
-                  reload={reload}
-                  onMoveTask={onMoveTask}
-                />
-              ))}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => slideByColumns(-1)}
+              disabled={!scrollState.canLeft}
+              aria-label="Geser kolom ke kiri"
+              data-testid="board-slider-prev"
+              className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200/90 dark:border-slate-700/80 bg-surface text-slate-500 dark:text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 active:scale-95 disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+            >
+              <ChevronLeft size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => slideByColumns(1)}
+              disabled={!scrollState.canRight}
+              aria-label="Geser kolom ke kanan"
+              data-testid="board-slider-next"
+              className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200/90 dark:border-slate-700/80 bg-surface text-slate-500 dark:text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 active:scale-95 disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+            >
+              <ChevronRight size={15} />
+            </button>
+          </div>
+        </div>
+      )}
 
-              {hiddenCount > 0 && (
+      <div className="relative">
+        {/* Subtle edge scroll-hint gradients when slider is active */}
+        {useSlider && scrollState.canLeft && (
+          <div className="pointer-events-none hidden md:block absolute inset-y-0 left-0 z-10 w-6 rounded-l-3xl bg-gradient-to-r from-[var(--c-bg)]/70 to-transparent" />
+        )}
+        {useSlider && scrollState.canRight && (
+          <div className="pointer-events-none hidden md:block absolute inset-y-0 right-0 z-10 w-6 rounded-r-3xl bg-gradient-to-l from-[var(--c-bg)]/70 to-transparent" />
+        )}
+
+        <div
+          ref={useSlider ? sliderRef : null}
+          onMouseDown={useSlider ? handleBoardPanMouseDown : undefined}
+          onDragOver={useSlider ? handleSliderDragOver : undefined}
+          onDragLeave={useSlider ? (e) => { if (!e.currentTarget.contains(e.relatedTarget)) stopAutoScroll(); } : undefined}
+          className={
+            useSlider
+              ? `flex overflow-x-auto no-scrollbar max-md:snap-x max-md:snap-mandatory gap-3 md:gap-4 pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 ${
+                  isPanning ? "cursor-grabbing" : ""
+                }`
+              : "flex overflow-x-auto snap-x snap-mandatory gap-3 pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 md:grid md:overflow-visible md:gap-4 md:[grid-template-columns:repeat(var(--cols),minmax(0,1fr))]"
+          }
+          style={!useSlider ? { "--cols": statuses.length } : undefined}
+          data-testid="task-board"
+          data-slider-mode={useSlider ? "true" : "false"}
+        >
+        {statuses.map((s) => {
+          const col = tasksByStatus.get(s.key) || [];
+          const colLimit = expandedCols[s.key] || BOARD_INITIAL_COL_LIMIT;
+          const visibleCol = col.length > colLimit ? col.slice(0, colLimit) : col;
+          const hiddenCount = col.length - visibleCol.length;
+          const isColumnOver = over === s.key;
+          return (
+            <div
+              key={s.key}
+              id={`kanban-col-${s.key}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (over !== s.key) setOver(s.key);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) {
+                  setOver(null);
+                }
+              }}
+              onDrop={(e) => drop(e, s.key)}
+              className={`flex shrink-0 flex-col rounded-2xl sm:rounded-3xl p-2.5 sm:p-3 border transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                useSlider
+                  ? "w-[84vw] max-w-[330px] max-md:snap-center md:w-[calc((100%-32px)/3)] md:max-w-none md:min-w-[260px] lg:w-[calc((100%-48px)/4)] lg:min-w-[272px]"
+                  : "w-[84vw] max-w-[330px] snap-center md:w-auto md:max-w-none min-w-0"
+              } ${
+                isColumnOver
+                  ? "border-brand scale-[1.01] shadow-lg ring-2 ring-brand/15"
+                  : "border-transparent scale-100 shadow-none"
+              }`}
+              style={{
+                background: dark ? `${s.color}1A` : s.color
+              }}
+              data-testid={`kanban-column-${s.key}`}
+            >
+              {/* Column Header */}
+              <div className="mb-3 flex items-center gap-2 px-1">
+                <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-surface px-1.5 text-xs font-bold text-ink shadow-2xs">
+                  {col.length}
+                </span>
+                <span className="flex-1 truncate font-bold text-ink text-sm sm:text-base capitalize">
+                  {s.name}
+                </span>
+                <button
+                  onClick={() => onNew(s.key)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sub hover:bg-surface hover:text-ink transition-colors cursor-pointer"
+                  aria-label={`Tambah tugas ke ${s.name}`}
+                  data-testid={`kanban-add-${s.key}`}
+                >
+                  <Plus size={16} />
+                </button>
+              </div>
+
+              {/* Column Task List */}
+              <div className="flex min-h-[120px] flex-1 flex-col gap-3">
+                {visibleCol.map((t) => (
+                  <TaskCard
+                    key={t.id}
+                    t={t}
+                    board={board}
+                    onOpen={onOpen}
+                    done={s.is_done}
+                    draggable
+                    isDragging={draggingId === t.id}
+                    justDropped={justDroppedId === t.id}
+                    onDragStart={handleDragStart}
+                    onDragEnd={handleDragEnd}
+                    reload={reload}
+                    onMoveTask={onMoveTask}
+                  />
+                ))}
+
+                {hiddenCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedCols((prev) => ({
+                        ...prev,
+                        [s.key]: (prev[s.key] || BOARD_INITIAL_COL_LIMIT) + 30,
+                      }))
+                    }
+                    className="flex h-9 items-center justify-center rounded-xl border bg-surface/80 text-xs font-bold text-ink hover:bg-surface transition-colors cursor-pointer"
+                  >
+                    Tampilkan +{Math.min(30, hiddenCount)} tugas lagi (tersisa {hiddenCount})
+                  </button>
+                )}
+
+                {/* Drop Target Helper when dragging over empty column */}
+                {isColumnOver && draggingId && draggingBucketKey !== s.key && (
+                  <div className="pointer-events-none rounded-2xl border-2 border-dashed border-brand/60 bg-brand/5 p-4 text-center text-xs font-bold text-brand animate-pulse">
+                    {tr("board_drop_move_prefix", "Lepas untuk pindahkan ke")} {s.name}
+                  </div>
+                )}
+
                 <button
                   type="button"
-                  onClick={() =>
-                    setExpandedCols((prev) => ({
-                      ...prev,
-                      [s.key]: (prev[s.key] || BOARD_INITIAL_COL_LIMIT) + 30,
-                    }))
-                  }
-                  className="flex h-9 items-center justify-center rounded-xl border bg-surface/80 text-xs font-bold text-ink hover:bg-surface transition-colors cursor-pointer"
+                  onClick={() => onNew(s.key)}
+                  className="btn-ghost mt-1 flex h-11 items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-[color:var(--c-border)] text-sm font-semibold text-sub hover:bg-surface hover:text-ink transition-colors cursor-pointer"
                 >
-                  Tampilkan +{Math.min(30, hiddenCount)} tugas lagi (tersisa {hiddenCount})
+                  {tr("board_add_task_btn", "+ Tugas Baru")}
                 </button>
-              )}
-
-              {/* Drop Target Helper when dragging over empty column */}
-              {isColumnOver && draggingId && draggingBucketKey !== s.key && (
-                <div className="pointer-events-none rounded-2xl border-2 border-dashed border-brand/60 bg-brand/5 p-4 text-center text-xs font-bold text-brand animate-pulse">
-                  {tr("board_drop_move_prefix", "Lepas untuk pindahkan ke")} {s.name}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => onNew(s.key)}
-                className="btn-ghost mt-1 flex h-11 items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-[color:var(--c-border)] text-sm font-semibold text-sub hover:bg-surface hover:text-ink transition-colors cursor-pointer"
-              >
-                {tr("board_add_task_btn", "+ Tugas Baru")}
-              </button>
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+        </div>
       </div>
     </div>
   );

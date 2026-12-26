@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CheckSquare, Plus, Search, Download, KanbanSquare, List, GanttChart, CalendarDays, SlidersHorizontal, X, Archive, ChevronDown, Users, Printer, Upload, FileSpreadsheet, Pencil, Check } from "lucide-react";
+import { CheckSquare, Plus, Search, Download, KanbanSquare, List, GanttChart, CalendarDays, SlidersHorizontal, X, Archive, ChevronDown, Users, Printer, FileSpreadsheet, Pencil, Check } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, downloadFrom } from "../lib/api";
 import { playSound } from "../lib/sound";
@@ -15,7 +15,6 @@ import { readStoredWideLayout, runSmoothExpandTransition } from "../lib/useSmoot
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { AppSelect } from "../components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "../components/ui/dialog";
 import Board from "./tasks/Board";
 import ListView, { ColumnMenu, COLS, DEFAULT_HIDDEN } from "./tasks/ListView";
 import { DEFAULT_ITEM_TYPES } from "./tasks/fields";
@@ -28,6 +27,7 @@ import BoardMembersModal from "./tasks/BoardMembersModal";
 import ArchiveView from "./tasks/ArchiveView";
 import PrintPreviewDialog from "../components/PrintPreviewDialog";
 import { tryNativePrint } from "../lib/printReport";
+import { exportTasksToStyledExcel } from "../lib/tasksExcelExport";
 
 export const SAVED_VIEWS = [["all", "Semua Tugas"], ["active", "Aktif"], ["my", "Tugas Saya"], ["requested", "Request Saya"], ["assigned", "Ditugaskan ke Saya"], ["today", "Deadline Hari Ini"], ["upcoming", "Mendatang"], ["overdue", "Overdue"], ["issues", "Ada Kendala"], ["completed", "Selesai"], ["archived", "Arsip"]];
 const VIEWS = [["board", "Board", KanbanSquare], ["list", "List", List], ["timeline", "Timeline", GanttChart], ["calendar", "Calendar", CalendarDays]];
@@ -316,10 +316,26 @@ function IsolatedExpandWidthButton({ containerRef, storageKey }) {
   return <ExpandWidthButton wideLayout={wide} onToggle={handleToggle} />;
 }
 
+function isPrimaryOfficialBoard(b) {
+  if (!b?.id) return false;
+  return (
+    String(b.id).startsWith("brd_div_") ||
+    b.id === "board_sales_pipeline" ||
+    b.system_key === "sales_pipeline"
+  );
+}
+
 function findDepartmentBoard(boardList, department) {
   const deptLower = String(department || "").trim().toLowerCase();
   if (!deptLower || !Array.isArray(boardList)) return null;
   return (
+    boardList.find(
+      (b) =>
+        b?.department &&
+        String(b.department).trim().toLowerCase() === deptLower &&
+        !isBoardCollaborative(b) &&
+        isPrimaryOfficialBoard(b)
+    ) ||
     boardList.find(
       (b) => b?.department && String(b.department).trim().toLowerCase() === deptLower && !isBoardCollaborative(b)
     ) ||
@@ -400,19 +416,15 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
   const canEditBoardItem = useCallback((b) => {
     if (!b?.id) return false;
-    const isOfficialDiv =
-      String(b.id).startsWith("brd_div_") ||
-      b.id === "board_sales_pipeline" ||
-      b.system_key === "sales_pipeline";
+    const isOfficialDiv = isPrimaryOfficialBoard(b);
+    const lvl = String(me?.org_level || "").trim().toLowerCase();
+    const isDeptLeader =
+      ["c level", "direktur", "manager", "lead"].includes(lvl) &&
+      String(me?.department || "").trim().toLowerCase() === String(b.department || "").trim().toLowerCase();
     if (isOfficialDiv) {
-      if (isAdmin || isManager) return true;
-      const lvl = String(me?.org_level || "").trim().toLowerCase();
-      return (
-        ["c level", "direktur", "manager", "lead"].includes(lvl) &&
-        String(me?.department || "").trim().toLowerCase() === String(b.department || "").trim().toLowerCase()
-      );
+      return Boolean(isAdmin || isManager || isDeptLeader);
     }
-    return Boolean(isBoardCollaborative(b) || isAdmin || isManager || b.created_by === me?.user_id);
+    return Boolean(isBoardCollaborative(b) || isAdmin || isManager || isDeptLeader || b.created_by === me?.user_id);
   }, [isAdmin, isManager, me?.org_level, me?.department, me?.user_id]);
   const [tasks, setTasks] = useState(() => {
     syncTasksCacheRoom();
@@ -439,82 +451,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     return Array.isArray(ctxTasks) ? ctxTasks : (isDefaultRoom ? INITIAL_TASKS : []);
   });
   const [loading] = useState(false);
-  const [importModal, setImportModal] = useState(null); // null | "csv" | "json"
-  const [allImportBoards, setAllImportBoards] = useState(() => GLOBAL_ALL_BOARDS_CACHE || GLOBAL_BOARDS_CACHE || (isDefaultRoom ? DEFAULT_BOARDS : []));
-  const [importTargetBoardId, setImportTargetBoardId] = useState("");
-  const [overrideImportBoard, setOverrideImportBoard] = useState(true);
-  const jsonInputRef = useRef(null);
-  const csvInputRef = useRef(null);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const isSuperAdmin = me?.role === "super_admin";
-  const openImportModal = (type) => {
-    if (!isSuperAdmin) return toast.error(t("tasks_import_only_admin", "Hanya Super Admin yang dapat mengimpor tugas."));
-    setImportTargetBoardId(boardId || boards.find((b) => b.department?.toLowerCase() === me?.department?.toLowerCase())?.id || allImportBoards[0]?.id || "");
-    setOverrideImportBoard(true);
-    setImportModal(type);
-  };
-
-  const importCSVTasks = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsedItems = parseCSV(text);
-      if (!parsedItems.length) {
-        return toast.error(t("tasks_import_csv_empty", "File CSV tidak berisi data tugas yang valid. Pastikan header memiliki kolom Title/Judul."));
-      }
-      const targetBoard = allImportBoards.find((b) => b.id === importTargetBoardId) || boards.find((b) => b.id === importTargetBoardId);
-      const { data } = await api.post("/tasks/import-csv", {
-        items: parsedItems,
-        board_id: importTargetBoardId || boardId || undefined,
-        department: targetBoard?.department || undefined,
-        override_board: Boolean(importTargetBoardId && overrideImportBoard)
-      });
-      setImportModal(null);
-      toast.success(`Berhasil mengimpor ${data.count || parsedItems.length} kartu tugas ke ${targetBoard?.name || "Board tujuan"}!`);
-      if (importTargetBoardId && boards.some((b) => b.id === importTargetBoardId) && importTargetBoardId !== boardId) {
-        setBoardId(importTargetBoardId);
-        params.set("board", importTargetBoardId);
-        setParams(params);
-      }
-      loadBoards();
-      load();
-    } catch (err) {
-      toast.error(errMsg(err, t("tasks_import_csv_err", "Gagal mengimpor file CSV")));
-    } finally {
-      e.target.value = "";
-    }
-  };
-
-  const importJSONTasks = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const items = Array.isArray(parsed) ? parsed : (parsed.items || parsed.tasks || [parsed]);
-      const targetBoard = allImportBoards.find((b) => b.id === importTargetBoardId) || boards.find((b) => b.id === importTargetBoardId);
-      const { data } = await api.post("/tasks/import", {
-        items,
-        board_id: importTargetBoardId || boardId || undefined,
-        department: targetBoard?.department || undefined,
-        override_board: Boolean(importTargetBoardId && overrideImportBoard)
-      });
-      setImportModal(null);
-      toast.success(`Berhasil mengimpor ${data.count || items.length} kartu tugas ke ${targetBoard?.name || "Board tujuan"}!`);
-      if (importTargetBoardId && boards.some((b) => b.id === importTargetBoardId) && importTargetBoardId !== boardId) {
-        setBoardId(importTargetBoardId);
-        params.set("board", importTargetBoardId);
-        setParams(params);
-      }
-      loadBoards();
-      load();
-    } catch (err) {
-      toast.error(errMsg(err, t("tasks_import_json_err", "Gagal mengimpor file JSON")));
-    } finally {
-      e.target.value = "";
-    }
-  };
 
   const [projects, setProjects] = useState(() => {
     try {
@@ -583,7 +522,6 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       api.get("/boards", { params: { all: "1" } }).then((r) => {
         if (Array.isArray(r.data)) {
           GLOBAL_ALL_BOARDS_CACHE = r.data;
-          setAllImportBoards(r.data);
         }
       }).catch(() => {});
     }
@@ -692,10 +630,17 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           t.project_id === projectId &&
           !t.board_id
         );
+        const isSelectedPrimaryOfficial = isPrimaryOfficialBoard(selectedBoard);
+        const taskBoard = t.board_id ? boardById.get(t.board_id) : null;
+        const belongsToSiblingSubBoard = Boolean(
+          taskBoard &&
+          !isBoardCollaborative(taskBoard) &&
+          String(taskBoard.department || "").trim().toLowerCase() === String(selectedBoard?.department || "").trim().toLowerCase()
+        );
         const userDept = String(me?.department || "").trim().toLowerCase();
         const boardDept = String(selectedBoard?.department || "").trim().toLowerCase();
-        const isOwnDivBoard = Boolean(userDept && boardDept && userDept === boardDept);
-        const canSeeCrossBoard = !isAdmin && isOwnDivBoard && me?.user_id && (
+        const isOwnDivBoard = Boolean(isSelectedPrimaryOfficial && userDept && boardDept && userDept === boardDept);
+        const canSeeCrossBoard = !isAdmin && isOwnDivBoard && !belongsToSiblingSubBoard && me?.user_id && (
           isTaskAssignedToMe(t, me.user_id) ||
           t.created_by === me.user_id ||
           (Array.isArray(t.requestor_ids) && t.requestor_ids.includes(me.user_id))
@@ -1074,6 +1019,35 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
   const exp = async (format, ids) => {
     if (!isSuperAdmin) return toast.error(t("tasks_export_only_admin", "Hanya Super Admin yang dapat mengekspor tugas."));
+    if (format === "xlsx") {
+      if (exportingExcel) return;
+      setExportingExcel(true);
+      try {
+        const res = await api.get("/tasks/export", {
+          params: { ...query(), format: "json", ...(ids ? { ids: ids.join(",") } : {}) },
+          noCache: true
+        });
+        const list = Array.isArray(res.data) ? res.data : [];
+        const fileName = listPeriodSlug ? `asli-tasks-${listPeriodSlug}.xlsx` : `asli-tasks.xlsx`;
+        await exportTasksToStyledExcel({
+          tasks: list,
+          users,
+          boards: Array.isArray(GLOBAL_ALL_BOARDS_CACHE) && GLOBAL_ALL_BOARDS_CACHE.length ? GLOBAL_ALL_BOARDS_CACHE : boards,
+          labels,
+          statuses: activeStatuses,
+          workspaceName: ws?.brand_name || ws?.name || "ASLISPACE",
+          boardName: activeBoardName,
+          periodLabel: listPeriodLabel,
+          fileName
+        });
+        toast.success(`Berhasil mengekspor ${list.length} tugas ke Excel`);
+      } catch (e) {
+        toast.error(errMsg(e, t("tasks_export_err", "Ekspor Excel gagal")));
+      } finally {
+        setExportingExcel(false);
+      }
+      return;
+    }
     try {
       const fileName = listPeriodSlug ? `asli-tasks-${listPeriodSlug}.${format}` : `asli-tasks.${format}`;
       const res = await downloadFrom("/tasks/export", { ...query(), format, ...(ids ? { ids: ids.join(",") } : {}) }, fileName);
@@ -1104,38 +1078,78 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     return Array.from(byId.values());
   }, [isListReportMode, tasks, archivedTasks]);
 
-  const listBaseTasks = useMemo(() => {
+  const listBaseWithPeriod = useMemo(() => {
     if (!isListReportMode) return [];
-    return listCombinedTasks.filter(shouldShowTask);
+    return listCombinedTasks
+      .filter(shouldShowTask)
+      .map((taskItem) => ({ task: taskItem, ym: resolveTaskReportYearMonth(taskItem) }));
   }, [isListReportMode, listCombinedTasks, shouldShowTask]);
 
   const { availableReportYears, yearCounts, monthCounts } = useMemo(() => {
     const yearsSet = new Set([currentPeriod.year, String(Number(currentPeriod.year) - 1)]);
     const yCounts = {};
     const mCounts = {};
-    listBaseTasks.forEach((taskItem) => {
-      const ym = resolveTaskReportYearMonth(taskItem);
-      if (!ym) return;
+    for (let i = 0; i < listBaseWithPeriod.length; i += 1) {
+      const ym = listBaseWithPeriod[i].ym;
+      if (!ym) continue;
       yearsSet.add(ym.year);
       yCounts[ym.year] = (yCounts[ym.year] || 0) + 1;
       if (ym.year === reportYear) {
         mCounts[ym.month] = (mCounts[ym.month] || 0) + 1;
       }
-    });
+    }
     const sortedYears = Array.from(yearsSet).sort((a, b) => Number(b) - Number(a));
     return { availableReportYears: sortedYears, yearCounts: yCounts, monthCounts: mCounts };
-  }, [listBaseTasks, currentPeriod.year, reportYear]);
+  }, [listBaseWithPeriod, currentPeriod.year, reportYear]);
 
   const visibleTasks = useMemo(() => {
     if (!isListReportMode) return tasks.filter(shouldShowTask);
-    return listBaseTasks.filter((taskItem) => {
-      const ym = resolveTaskReportYearMonth(taskItem);
-      if (!ym) return false;
-      if (reportYear && reportYear !== "all" && ym.year !== reportYear) return false;
-      if (reportMonth && reportMonth !== "all" && ym.month !== reportMonth) return false;
+    const out = [];
+    for (let i = 0; i < listBaseWithPeriod.length; i += 1) {
+      const { task: taskItem, ym } = listBaseWithPeriod[i];
+      if (!ym) continue;
+      if (reportYear && reportYear !== "all" && ym.year !== reportYear) continue;
+      if (reportMonth && reportMonth !== "all" && ym.month !== reportMonth) continue;
+      out.push(taskItem);
+    }
+    return out;
+  }, [isListReportMode, tasks, listBaseWithPeriod, shouldShowTask, reportYear, reportMonth]);
+
+  const listColumnMenuCols = useMemo(() => {
+    if (view !== "list") return [];
+    const standardKeys = new Set(COLS.map((c) => c[0].toLowerCase()));
+    const standardNames = new Set(COLS.map((c) => c[1].toLowerCase()));
+    const customCols = (ws.task_fields || [])
+      .filter((field) => {
+        const k = (field.key || field.name || "").toLowerCase();
+        const n = (field.name || "").toLowerCase();
+        return n !== "estimate" && !standardKeys.has(k) && !standardNames.has(n);
+      })
+      .map((field) => [field.key || field.name, field.name, 10]);
+
+    const rawCols = [...COLS, ...customCols];
+    const seen = new Set();
+    const allCols = rawCols.filter(([k]) => {
+      if (seen.has(k)) return false;
+      seen.add(k);
       return true;
     });
-  }, [isListReportMode, tasks, listBaseTasks, shouldShowTask, reportYear, reportMonth]);
+
+    const targetPrefix = ["requestor_id", "assignee_id", "label_ids", "item_type", "title", "priority", "link_url", "status"];
+    const order = prefs.task_sheet?.order;
+    const isOutdatedOrder =
+      !order ||
+      order.includes("deadline_compliance") ||
+      order.indexOf("link_url") > order.indexOf("status") ||
+      order.indexOf("priority") > order.indexOf("link_url") ||
+      order.filter((x) => x === "priority").length > 1;
+
+    const effectiveOrder = isOutdatedOrder ? targetPrefix : order;
+    return [
+      ...(effectiveOrder || []).map((k) => allCols.find((c) => c[0] === k)).filter(Boolean),
+      ...allCols.filter((c) => !(effectiveOrder || []).includes(c[0]))
+    ];
+  }, [view, ws?.task_fields, prefs.task_sheet?.order]);
 
   const handleReportMonthChange = useCallback((m) => {
     setReportMonth(m);
@@ -1190,7 +1204,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       const b = boards[i];
       if (!b?.id) continue;
       let total = boardCounts.get(b.id) || 0;
-      if (!isBoardCollaborative(b)) {
+      if (isPrimaryOfficialBoard(b) && !isBoardCollaborative(b)) {
         const bDept = String(b.department || "").trim().toLowerCase();
         if (bDept) total += fallbackDeptCounts.get(bDept) || 0;
       }
@@ -1248,13 +1262,6 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
   return (
     <div className="w-full min-w-0">
-      {isSuperAdmin && (
-        <>
-          <input type="file" ref={jsonInputRef} onChange={importJSONTasks} accept=".json,application/json" hidden className="hidden" />
-          <input type="file" ref={csvInputRef} onChange={importCSVTasks} accept=".csv,text/csv" hidden className="hidden" />
-        </>
-      )}
-
       {/* Print-only executive header */}
       <div className="hidden print:block border-b-2 border-slate-800 pb-3 mb-4">
         <div className="flex items-end justify-between">
@@ -1295,33 +1302,24 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
-                        className="btn-ghost group inline-flex h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
+                        disabled={exportingExcel}
+                        className="btn-ghost group inline-flex h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer disabled:opacity-60"
                         data-testid="export-menu-btn"
                       >
                         <Download size={14} className="text-sub" />
-                        <span>{t("tasks_export_import", "Ekspor / Impor")}</span>
+                        <span>{exportingExcel ? t("tasks_exporting", "Menyiapkan...") : t("tasks_export_only", "Ekspor")}</span>
                         <ChevronDown size={14} className="text-sub opacity-75 shrink-0 transition-transform duration-150 ease-out group-data-[state=open]:rotate-180" />
                       </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent className="bg-surface min-w-[220px]" align="end">
-                      <DropdownMenuItem onClick={() => exp("csv")} data-testid="export-csv-btn">
-                        <Download size={13} className="mr-2" /> {t("tasks_export_csv", "Ekspor CSV")}
+                      <DropdownMenuItem onClick={() => exp("xlsx")} disabled={exportingExcel} data-testid="export-xlsx-btn">
+                        <FileSpreadsheet size={13} className="mr-2 text-emerald-600 dark:text-emerald-400" /> {t("tasks_export_xlsx", "Ekspor Excel (.xlsx)")}
                       </DropdownMenuItem>
                       {selected.length > 0 && (
-                        <DropdownMenuItem onClick={() => exp("csv", selected)} data-testid="export-selected-btn">
-                          <Download size={13} className="mr-2" /> {t("tasks_export_selected_prefix", "Ekspor")} {selected.length} {t("tasks_selected_suffix", "terpilih")}
+                        <DropdownMenuItem onClick={() => exp("xlsx", selected)} disabled={exportingExcel} data-testid="export-selected-btn">
+                          <FileSpreadsheet size={13} className="mr-2 text-emerald-600 dark:text-emerald-400" /> {t("tasks_export_selected_prefix", "Ekspor")} {selected.length} {t("tasks_selected_suffix", "terpilih (.xlsx)")}
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem onClick={() => exp("json")} data-testid="export-json-btn">
-                        <Download size={13} className="mr-2" /> {t("tasks_export_json", "Ekspor JSON")}
-                      </DropdownMenuItem>
-                      <div className="my-1 border-t opacity-50" />
-                      <DropdownMenuItem onClick={() => openImportModal("csv")} data-testid="import-csv-btn">
-                        <FileSpreadsheet size={13} className="mr-2 text-emerald-600 dark:text-emerald-400" /> {t("tasks_import_csv", "Impor File CSV")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => openImportModal("json")} data-testid="import-json-btn">
-                        <Upload size={13} className="mr-2 text-blue-600 dark:text-blue-400" /> {t("tasks_import_json", "Impor File JSON")}
-                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
@@ -1369,14 +1367,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             <Plus size={14} /> {t("tasks_new_btn", "Tugas Baru")}
           </AccentButton>
           {isSuperAdmin && (
-            <>
-              <GhostButton onClick={() => openImportModal("csv")} className="h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold" data-testid="import-csv-compact-btn">
-                <Upload size={14} /> {t("tasks_import_short", "Impor")}
-              </GhostButton>
-              <GhostButton onClick={() => exp("csv")} className="h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold" data-testid="export-csv-btn">
-                <Download size={14} /> {t("tasks_export_short", "Ekspor")}
-              </GhostButton>
-            </>
+            <GhostButton onClick={() => exp("xlsx")} disabled={exportingExcel} className="h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold" data-testid="export-xlsx-compact-btn">
+              <FileSpreadsheet size={14} className="text-emerald-600 dark:text-emerald-400" /> {exportingExcel ? t("tasks_exporting", "Menyiapkan...") : t("tasks_export_excel_short", "Ekspor Excel")}
+            </GhostButton>
           )}
           <button
             type="button"
@@ -1452,7 +1445,17 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             ? boards.filter((b) => b.project_id === projectId || isBoardCollaborative(b))
             : boards;
           const currentBoard = displayedBoards.find((b) => b.id === boardId) || boards.find((b) => b.id === boardId);
-          const divisionBoards = displayedBoards.filter((b) => !isBoardCollaborative(b));
+          const divisionBoards = displayedBoards
+            .filter((b) => !isBoardCollaborative(b))
+            .sort((a, b) => {
+              const deptA = String(a?.department || a?.name || "").trim().toLowerCase();
+              const deptB = String(b?.department || b?.name || "").trim().toLowerCase();
+              if (deptA !== deptB) return deptA.localeCompare(deptB, "id");
+              const pA = isPrimaryOfficialBoard(a) ? 0 : 1;
+              const pB = isPrimaryOfficialBoard(b) ? 0 : 1;
+              if (pA !== pB) return pA - pB;
+              return String(a?.name || "").localeCompare(String(b?.name || ""), "id");
+            });
           const projectBoards = displayedBoards.filter((b) => isBoardCollaborative(b));
           const fallbackBoardLabel = projectId
             ? t("tasks_project_board", "Board Proyek")
@@ -1464,6 +1467,10 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           const renderBoardOption = (b, isProjectBoard = false) => {
             const selected = boardId === b.id;
             const editable = canEditBoardItem(b);
+            const isSubDivBoard = !isProjectBoard && !isPrimaryOfficialBoard(b) && b.department;
+            const showDeptTag =
+              isSubDivBoard &&
+              !String(b.name || "").toLowerCase().includes(String(b.department || "").toLowerCase());
             return (
               <div
                 key={b.id}
@@ -1482,8 +1489,10 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                   className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-3 pr-1 text-left text-xs sm:text-sm outline-none cursor-pointer"
                   data-testid={`board-option-${b.id}`}
                 >
-                  <span className="truncate">
+                  <span className="min-w-0 flex-1 truncate">
+                    {isSubDivBoard && <span className="mr-1 text-sub/70">↳</span>}
                     {b.name}
+                    {showDeptTag ? ` · ${b.department}` : ""}
                     {isProjectBoard ? ` · ${t("board_project_tag", "Proyek")}` : ""} · {getBoardTaskCount(b)}
                   </span>
                   {selected && <Check className="h-3.5 w-3.5 shrink-0 text-brand ml-auto" />}
@@ -1559,17 +1568,30 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
               <GhostButton
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  if (projectId) {
+                    setEditBoard({
+                      is_collaborative: true,
+                      board_type: "collaborative",
+                      project_id: projectId,
+                      department: "Semua Divisi",
+                    });
+                    return;
+                  }
+                  const activeDept =
+                    currentBoard && !isBoardCollaborative(currentBoard) && currentBoard.department
+                      ? currentBoard.department
+                      : me?.department || "";
                   setEditBoard({
-                    is_collaborative: true,
-                    board_type: "collaborative",
-                    project_id: projectId || "",
-                    department: "Semua Divisi"
-                  })
-                }
+                    is_collaborative: activeDept ? false : true,
+                    board_type: activeDept ? "department" : "collaborative",
+                    project_id: "",
+                    department: activeDept || "Semua Divisi",
+                  });
+                }}
                 className="h-10 w-10 shrink-0 rounded-full p-0 text-brand shadow-xs hover:bg-brand/5"
-                title={t("board_create_btn_title", "Buat Board Kolaborasi / Proyek")}
-                aria-label={t("board_create_btn_title", "Buat Board Kolaborasi / Proyek")}
+                title={t("board_create_btn_title", "Buat Board Baru (Divisi / Kolaborasi)")}
+                aria-label={t("board_create_btn_title", "Buat Board Baru (Divisi / Kolaborasi)")}
                 data-testid="create-board-btn"
               >
                 <Plus size={16} className="shrink-0" />
@@ -1645,42 +1667,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             <span>Invite</span>
           </GhostButton>
 
-          {view === "list" && (() => {
-            const standardKeys = new Set(COLS.map((c) => c[0].toLowerCase()));
-            const standardNames = new Set(COLS.map((c) => c[1].toLowerCase()));
-            const customCols = (ws.task_fields || [])
-              .filter((field) => {
-                const k = (field.key || field.name || "").toLowerCase();
-                const n = (field.name || "").toLowerCase();
-                return n !== "estimate" && !standardKeys.has(k) && !standardNames.has(n);
-              })
-              .map((field) => [field.key || field.name, field.name, 10]);
-
-            const rawCols = [...COLS, ...customCols];
-            const seen = new Set();
-            const allCols = rawCols.filter(([k]) => {
-              if (seen.has(k)) return false;
-              seen.add(k);
-              return true;
-            });
-
-            const targetPrefix = ["requestor_id", "assignee_id", "label_ids", "item_type", "title", "priority", "link_url", "status"];
-            const isOutdatedOrder =
-              !prefs.task_sheet?.order ||
-              prefs.task_sheet.order.includes("deadline_compliance") ||
-              prefs.task_sheet.order.indexOf("link_url") > prefs.task_sheet.order.indexOf("status") ||
-              prefs.task_sheet.order.indexOf("priority") > prefs.task_sheet.order.indexOf("link_url") ||
-              prefs.task_sheet.order.filter((x) => x === "priority").length > 1;
-
-            const effectiveOrder = isOutdatedOrder ? targetPrefix : prefs.task_sheet.order;
-            const sheetCols = [
-              ...(effectiveOrder || []).map((k) => allCols.find((c) => c[0] === k)).filter(Boolean),
-              ...allCols.filter((c) => !(effectiveOrder || []).includes(c[0]))
-            ];
-            return (
-              <ColumnMenu cols={sheetCols} cfg={prefs.task_sheet || { hidden: DEFAULT_HIDDEN }} save={(c) => savePrefs({ task_sheet: c })} />
-            );
-          })()}
+          {view === "list" && (
+            <ColumnMenu cols={listColumnMenuCols} cfg={prefs.task_sheet || { hidden: DEFAULT_HIDDEN }} save={(c) => savePrefs({ task_sheet: c })} />
+          )}
         </div>
 
         {/* Display Modes (Board, List, Timeline, Calendar) on Right */}
@@ -1847,7 +1836,11 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <GhostButton type="button" onClick={() => setSelected([])} className="ml-auto h-9 w-9 rounded-full p-0 text-sub hover:text-ink" aria-label="Hapus pilihan"><X size={15} /></GhostButton>
         </div>
       )}
-        <div className="min-h-[350px]">
+        <div
+          key={view === "archive" || saved === "archived" ? "archive" : view}
+          data-tab-panel
+          className="min-h-[350px] animate-tab-in"
+        >
           {(view === "archive" || saved === "archived") ? <ArchiveView tasks={visibleTasks} onOpen={open} reload={load} projects={projects} />
           : view === "board" ? (
             <Board
@@ -1893,76 +1886,6 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           )
           : view === "timeline" ? <Timeline tasks={visibleTasks} onOpen={open} onPatchTask={updateTaskLocally} reload={load} initialFilterMode={urlBottleneckParam ? "bottleneck" : "all"} /> : <Calendar tasks={visibleTasks} onOpen={open} />}
         </div>
-
-      {/* Import Target Division/Board Modal (Super Admin Only) */}
-      <Dialog open={isSuperAdmin && !!importModal} onOpenChange={(v) => !v && setImportModal(null)}>
-        <DialogContent className="bg-surface rounded-3xl max-w-md" data-testid="task-import-dialog">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg font-bold">
-              {importModal === "json" ? <Upload size={18} className="text-blue-600" /> : <FileSpreadsheet size={18} className="text-emerald-600" />}
-              {t("tasks_import_modal_title", "Impor Tugas")} {importModal === "json" ? "JSON" : "CSV"}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-1">
-            <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-sub">
-                {t("tasks_import_target_label", "Divisi / Board Tujuan")}
-              </label>
-              <AppSelect
-                value={importTargetBoardId}
-                onChange={(e) => setImportTargetBoardId(e.target.value)}
-                className="h-10 w-full rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink"
-                data-testid="import-target-board-select"
-              >
-                <option value="">{t("tasks_import_auto_option", "Otomatis sesuai kolom di file")}</option>
-                {allImportBoards.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} {b.department && b.department !== b.name ? `· ${b.department}` : ""}
-                  </option>
-                ))}
-              </AppSelect>
-            </div>
-            {importTargetBoardId && (
-              <label className="flex items-start gap-2 rounded-xl border bg-surface2/60 p-3 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={overrideImportBoard}
-                  onChange={(e) => setOverrideImportBoard(e.target.checked)}
-                  className="mt-0.5 accent-[var(--c-accent)]"
-                  data-testid="import-override-board-checkbox"
-                />
-                <span className="text-ink">
-                  <b>{t("tasks_import_override_title", "Masukkan semua data impor ke board ini")}</b>
-                  <span className="block text-sub mt-0.5">
-                    {t("tasks_import_override_desc", "Centang agar semua baris masuk ke divisi terpilih meski file tidak memiliki kolom Board/Department atau nilainya berbeda.")}
-                  </span>
-                </span>
-              </label>
-            )}
-            <div className="rounded-xl bg-surface2 p-3 text-xs text-sub space-y-1">
-              <p className="font-semibold text-ink">{t("tasks_import_supported_cols", "Kolom yang didukung:")}</p>
-              <p>Title, Requestor, Assignee, Brand, Item, Priority, Link, Deadline, Status, Progress, ApprovedBy, Checkpoints, Description, Department/Board</p>
-              <p className="opacity-80">{t("tasks_import_supported_desc", "Mendukung pemisah koma dan titik koma dari Excel.")}</p>
-            </div>
-          </div>
-          <DialogFooter className="gap-2">
-            <GhostButton type="button" onClick={() => setImportModal(null)} className="h-10 rounded-full px-4 text-sm">
-              {t("tasks_cancel_btn", "Batal")}
-            </GhostButton>
-            <AccentButton
-              type="button"
-              onClick={() => {
-                if (importModal === "json") jsonInputRef.current?.click();
-                else csvInputRef.current?.click();
-              }}
-              className="h-10 rounded-full px-5 text-sm font-semibold"
-              data-testid="confirm-pick-import-file-btn"
-            >
-              {t("tasks_import_pick_btn", "Pilih File & Impor")}
-            </AccentButton>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <TaskCreate
         open={!!create}

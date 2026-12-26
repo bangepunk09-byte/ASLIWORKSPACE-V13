@@ -1,13 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { api, wsUrl, fileUrl, setAuthUserId, setAuthToken, getAuthToken, getAuthGeneration, invalidateApiGetCache, switchActiveRoom } from "../lib/api";
 import { DEFAULT_ROOM_SLUG, getActiveRoomSlug, setActiveRoomSlug, extractRoomSlugFromPath, roomStorageKey, recordRecentGoogleAccount } from "../lib/roomContext";
-import { applyTheme, buildTheme } from "../lib/theme";
+import { applyTheme, buildTheme, resolveMode, runThemeTransition } from "../lib/theme";
 import { getTranslation, getEffectiveCopywriting } from "../lib/i18nCore";
 import { playSound, setWorkspaceSoundConfig } from "../lib/sound";
 import {
   hydrateConversationsCache,
   getCachedConversationList,
+  getCachedUnreadMessagesCount,
+  subscribeUnreadMessages,
+  incrementConversationUnreadInCache,
+  markConversationReadInCache,
   upsertConversationInCache,
   removeConversationFromCache,
   purgeDeletedUserConversationsFromCache,
@@ -24,8 +29,8 @@ import {
 } from "../lib/workspaceCaches";
 import { setDraftActiveUserId, flushAllDrafts } from "../lib/draftStorage";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
-import { preloadAllRoutes } from "../lib/routePreload";
-import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, canAccessMarketingHub, getUserSalesPersona, getWorkspaceSalesPipelines, getAccessibleSalesPipelines } from "../lib/orgLevels";
+import { preloadAllRoutes, preloadRoute, prefetchRouteData } from "../lib/routePreload";
+import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, canAccessMarketingHub, canAccessMiniStudio as canAccessMiniStudioRole, getUserSalesPersona, getWorkspaceSalesPipelines, getAccessibleSalesPipelines } from "../lib/orgLevels";
 import { writeCachedSalesOverview, clearCachedSalesOverview } from "../lib/salesCache";
 import { clearArchivesCache } from "../lib/archivesCache";
 import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatuses } from "../lib/taskStatuses";
@@ -44,32 +49,6 @@ const loadPersistentMirror = () => {
     persistentMirrorPromise = import("../lib/persistentMirror");
   }
   return persistentMirrorPromise;
-};
-let firestoreBackupPromise = null;
-const loadFirestoreBackup = () => {
-  if (!firestoreBackupPromise) {
-    firestoreBackupPromise = import("../lib/firestoreBackup");
-  }
-  return firestoreBackupPromise;
-};
-let authModulePromise = null;
-const loadAuthModule = () => {
-  if (!authModulePromise) {
-    authModulePromise = import("../lib/auth");
-  }
-  return authModulePromise;
-};
-const INITIAL_CLOUD_SYNC_STATUS = {
-  firebaseConnected: false,
-  emailVerified: false,
-  userEmail: null,
-  isSharedTeamMember: false,
-  syncing: false,
-  lastSyncedAt: null,
-  lastSyncedSummary: null,
-  lastError: null,
-  lastErrorIsQuota: false,
-  quotaUpgradeUrl: null,
 };
 import {
   DEFAULT_BOARDS,
@@ -316,10 +295,35 @@ export function AppProvider({ children }) {
       : new Set()
   );
   const [unread, setUnread] = useState(0);
-  const [serverCanAccessArchives, setServerCanAccessArchives] = useState(false);
+  const [unreadMessages, setUnreadMessages] = useState(() =>
+    getCachedUnreadMessagesCount(session?.user?.user_id)
+  );
+  useEffect(() => {
+    setUnreadMessages(getCachedUnreadMessagesCount(session?.user?.user_id));
+    return subscribeUnreadMessages((count) => {
+      setUnreadMessages((prev) => (prev === count ? prev : count));
+    });
+  }, [session?.user?.user_id, currentRoomSlug]);
+  const [serverCanAccessArchives, setServerCanAccessArchivesState] = useState(() => {
+    try {
+      const rid = getActiveRoomSlug();
+      return localStorage.getItem(roomStorageKey("circle_can_access_archives_cache", rid)) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setServerCanAccessArchives = useCallback((allowed, ridOverride = null) => {
+    const nextVal = Boolean(allowed);
+    setServerCanAccessArchivesState((prev) => (prev === nextVal ? prev : nextVal));
+    try {
+      const rid = ridOverride || getActiveRoomSlug();
+      localStorage.setItem(roomStorageKey("circle_can_access_archives_cache", rid), nextVal ? "1" : "0");
+    } catch {}
+  }, []);
   const [themeDraft, setThemeDraft] = useState(null);
+  const themeDraftRef = useRef(themeDraft);
+  themeDraftRef.current = themeDraft;
   const [topNotif, setTopNotif] = useState(null);
-  const [cloudSyncStatus, setCloudSyncStatus] = useState(INITIAL_CLOUD_SYNC_STATUS);
   const [tasks, setTasks] = useState(() => {
     try {
       const rid = getActiveRoomSlug();
@@ -356,13 +360,87 @@ export function AppProvider({ children }) {
     } catch {}
     return INITIAL_UNITS;
   });
-  const [platformNotices, setPlatformNotices] = useState({
-    announcements: [],
-    maintenance: { enabled: false, scope: null, message: "" },
-    ads: [],
-    login_branding: null,
-    copywriting: {},
+  const readCachedPlatformNotices = useCallback((ridOverride = null) => {
+    const fallback = {
+      announcements: [],
+      maintenance: { enabled: false, scope: null, message: "" },
+      ads: [],
+      login_branding: null,
+      copywriting: {},
+    };
+    try {
+      const rid = ridOverride || getActiveRoomSlug();
+      const rawRoom = localStorage.getItem(roomStorageKey("circle_platform_notices_cache", rid));
+      const rawGlobalCopy = localStorage.getItem("circle_platform_copywriting_cache");
+      const parsedRoom = rawRoom ? JSON.parse(rawRoom) : null;
+      const parsedGlobalCopy = rawGlobalCopy ? JSON.parse(rawGlobalCopy) : null;
+      const copywriting =
+        parsedRoom?.copywriting && typeof parsedRoom.copywriting === "object" && Object.keys(parsedRoom.copywriting).length > 0
+          ? parsedRoom.copywriting
+          : parsedGlobalCopy && typeof parsedGlobalCopy === "object"
+            ? parsedGlobalCopy
+            : {};
+      return {
+        announcements: Array.isArray(parsedRoom?.announcements) ? parsedRoom.announcements : [],
+        maintenance: parsedRoom?.maintenance || fallback.maintenance,
+        ads: Array.isArray(parsedRoom?.ads) ? parsedRoom.ads : [],
+        login_branding: parsedRoom?.login_branding || null,
+        copywriting,
+      };
+    } catch {
+      return fallback;
+    }
+  }, []);
+  const [platformNotices, setPlatformNoticesState] = useState(() => {
+    const fallback = {
+      announcements: [],
+      maintenance: { enabled: false, scope: null, message: "" },
+      ads: [],
+      login_branding: null,
+      copywriting: {},
+    };
+    try {
+      const rid = getActiveRoomSlug();
+      const rawRoom = localStorage.getItem(roomStorageKey("circle_platform_notices_cache", rid));
+      const rawGlobalCopy = localStorage.getItem("circle_platform_copywriting_cache");
+      const parsedRoom = rawRoom ? JSON.parse(rawRoom) : null;
+      const parsedGlobalCopy = rawGlobalCopy ? JSON.parse(rawGlobalCopy) : null;
+      const copywriting =
+        parsedRoom?.copywriting && typeof parsedRoom.copywriting === "object" && Object.keys(parsedRoom.copywriting).length > 0
+          ? parsedRoom.copywriting
+          : parsedGlobalCopy && typeof parsedGlobalCopy === "object"
+            ? parsedGlobalCopy
+            : {};
+      return {
+        announcements: Array.isArray(parsedRoom?.announcements) ? parsedRoom.announcements : [],
+        maintenance: parsedRoom?.maintenance || fallback.maintenance,
+        ads: Array.isArray(parsedRoom?.ads) ? parsedRoom.ads : [],
+        login_branding: parsedRoom?.login_branding || null,
+        copywriting,
+      };
+    } catch {
+      return fallback;
+    }
   });
+  const platformNoticesRef = useRef(platformNotices);
+  platformNoticesRef.current = platformNotices;
+  const setPlatformNotices = useCallback((updater, ridOverride = null) => {
+    setPlatformNoticesState((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      if (!next || typeof next !== "object") return prev;
+      try {
+        const rid = ridOverride || getActiveRoomSlug();
+        scheduleJsonStorageWrite(roomStorageKey("circle_platform_notices_cache", rid), next);
+        if (next.copywriting && typeof next.copywriting === "object") {
+          localStorage.setItem("circle_platform_copywriting_cache", JSON.stringify(next.copywriting));
+        }
+      } catch {}
+      try {
+        if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
+      } catch {}
+      return next;
+    });
+  }, []);
   const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState([]);
   const dismissPlatformAnnouncement = useCallback((id) => {
     if (!id) return;
@@ -387,6 +465,7 @@ export function AppProvider({ children }) {
   const lastSecondaryEtagRef = useRef(null);
   const secondaryBootTimerRef = useRef(null);
   const lastMsgSoundAtRef = useRef(0);
+  const lastBookingSoundAtRef = useRef(0);
 
   const me = session?.user;
   const ws = session?.workspace;
@@ -910,6 +989,9 @@ export function AppProvider({ children }) {
       if (Array.isArray(data.drive_shortcuts)) {
         setCachedDriveShortcuts(data.drive_shortcuts);
       }
+      if (typeof data.can_access_archives === "boolean") {
+        setServerCanAccessArchives(data.can_access_archives, rid);
+      }
       if (data.platform_notices && typeof data.platform_notices === "object") {
         setPlatformNotices((prev) => ({
           announcements: Array.isArray(data.platform_notices.announcements)
@@ -924,7 +1006,7 @@ export function AppProvider({ children }) {
             data.platform_notices.copywriting && typeof data.platform_notices.copywriting === "object"
               ? data.platform_notices.copywriting
               : prev.copywriting || {},
-        }));
+        }), rid);
       }
       scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs", rid), mergedPrefs);
     } catch (err) {
@@ -948,6 +1030,25 @@ export function AppProvider({ children }) {
             });
             if (rec?.token && rec?.user) {
               setAuthToken(rec.token);
+              if (typeof rec.can_access_archives === "boolean") {
+                setServerCanAccessArchives(rec.can_access_archives, rid);
+              }
+              if (rec.platform_notices && typeof rec.platform_notices === "object") {
+                setPlatformNotices((prev) => ({
+                  announcements: Array.isArray(rec.platform_notices.announcements)
+                    ? rec.platform_notices.announcements
+                    : prev.announcements || [],
+                  maintenance: rec.platform_notices.maintenance || prev.maintenance || { enabled: false, scope: null, message: "" },
+                  ads: Array.isArray(rec.platform_notices.ads)
+                    ? rec.platform_notices.ads
+                    : prev.ads || [],
+                  login_branding: rec.platform_notices.login_branding || prev.login_branding || null,
+                  copywriting:
+                    rec.platform_notices.copywriting && typeof rec.platform_notices.copywriting === "object"
+                      ? rec.platform_notices.copywriting
+                      : prev.copywriting || {},
+                }), rid);
+              }
               setSession({
                 token: rec.token,
                 user: rec.user,
@@ -1096,138 +1197,6 @@ export function AppProvider({ children }) {
     }
   }, [me?.user_id, session?.token, loadAll]);
 
-  // Reactive Cloud Firestore sync status + automatic persistent mirror (deferred after first paint & only when authenticated)
-  useEffect(() => {
-    if (!me?.user_id) {
-      return undefined;
-    }
-    let cancelled = false;
-    let fbSyncTimer = null;
-    let unsubStatus = null;
-    let unsubFb = null;
-
-    const attachFirebaseListeners = () => {
-      loadFirestoreBackup()
-        .then((fb) => {
-          if (cancelled) return;
-          unsubStatus = fb.subscribeCloudSyncStatus(setCloudSyncStatus);
-          unsubFb = fb.subscribeFirebaseAuth((fbUser) => {
-            if (fbUser?.emailVerified && me?.user_id) {
-              if (fbSyncTimer) clearTimeout(fbSyncTimer);
-              fbSyncTimer = setTimeout(async () => {
-                const mirrorMod = await loadPersistentMirror().catch(() => null);
-                if (!mirrorMod) return;
-                const restored = await mirrorMod.attemptAutoHydrateServer(api).catch(() => false);
-                if (restored) {
-                  loadAll().catch(() => {});
-                } else {
-                  mirrorMod.syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})).catch(() => {});
-                }
-              }, 8000);
-            }
-          });
-        })
-        .catch(() => {});
-    };
-
-    const bootDeferTimer = setTimeout(() => {
-      if (cancelled) return;
-      if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(attachFirebaseListeners, { timeout: 2500 });
-      } else {
-        attachFirebaseListeners();
-      }
-    }, 2400);
-
-    const intervalId = setInterval(() => {
-      loadPersistentMirror()
-        .then((m) => m.syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})))
-        .catch(() => {});
-    }, 300000);
-
-    const onHide = () => {
-      if (document.visibilityState === "hidden") {
-        loadPersistentMirror().then((m) => m.syncWorkspaceMirror(api, false)).catch(() => {});
-      }
-    };
-    const onPageHide = () => {
-      loadPersistentMirror().then((m) => m.syncWorkspaceMirror(api, false)).catch(() => {});
-    };
-
-    document.addEventListener("visibilitychange", onHide);
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      cancelled = true;
-      clearTimeout(bootDeferTimer);
-      if (fbSyncTimer) clearTimeout(fbSyncTimer);
-      unsubStatus?.();
-      unsubFb?.();
-      clearInterval(intervalId);
-      document.removeEventListener("visibilitychange", onHide);
-      window.removeEventListener("pagehide", onPageHide);
-    };
-  }, [me?.user_id, loadAll]);
-
-  const syncCloudNow = useCallback(async () => {
-    const [fb, mirrorMod] = await Promise.all([loadFirestoreBackup(), loadPersistentMirror()]);
-    if (!fb.firebaseAuth.currentUser?.emailVerified) {
-      toast.info("Hubungkan akun Google terlebih dahulu agar Cloud Firestore aktif.");
-      return false;
-    }
-    if (fb.isFirestoreQuotaPaused()) {
-      toast.warning("Kuota tulis harian gratis Firestore sudah tercapai hari ini (reset besok 00:05 UTC). Data Anda tetap aman tersimpan di server & cache lokal.");
-      return false;
-    }
-    const res = await mirrorMod.syncWorkspaceMirror(api, true, () => loadAllRef.current?.().catch(() => {}), true);
-    const latest = fb.getCloudSyncStatus();
-    if (latest.lastError) {
-      toast.error(latest.lastError);
-      return false;
-    }
-    if (res?.pulledNewFromShared) {
-      await loadAllRef.current?.().catch(() => {});
-      toast.success("Data tim terbaru dari Cloud Firestore berhasil digabungkan & disinkronkan!");
-    } else {
-      toast.success("Semua data workspace tersimpan aman di Cloud Firestore!");
-    }
-    return true;
-  }, []);
-
-  const connectCloudGoogle = useCallback(async () => {
-    try {
-      const [{ googleBasicSignIn }, fb, mirrorMod] = await Promise.all([
-        loadAuthModule(),
-        loadFirestoreBackup(),
-        loadPersistentMirror(),
-      ]);
-      const res = await googleBasicSignIn();
-      if (res?.user) {
-        await mirrorMod.attemptAutoHydrateServer(api).catch(() => false);
-        await mirrorMod.syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {}), false).catch(() => {});
-        await loadAllRef.current?.().catch(() => {});
-        if (fb.isFirestoreQuotaPaused()) {
-          toast.info(`Akun Google terhubung (${res.user.email}). Sinkronisasi Firestore dijeda hingga reset kuota besok; data aman di server lokal.`);
-        } else {
-          toast.success(`Cloud Firestore aktif (${res.user.email})!`);
-        }
-        return true;
-      }
-      return false;
-    } catch (err) {
-      const code = err?.code || "";
-      if (code === "auth/unauthorized-domain") {
-        toast.error(`Domain "${window.location.hostname}" belum ditambahkan ke Authorized Domains Firebase Auth.`);
-      } else if (code === "auth/popup-blocked") {
-        toast.error("Popup Google diblokir browser. Izinkan pop-up untuk menghubungkan Cloud Firestore.");
-      } else if (code === "auth/popup-closed-by-user") {
-        toast.info("Popup login Google ditutup sebelum selesai.");
-      } else {
-        toast.error(err?.message || "Gagal menghubungkan Google OAuth (pastikan popup tidak diblokir atau email terverifikasi).");
-      }
-      return false;
-    }
-  }, []);
-
   // Sync PWA App Badge count with unread notifications
   useEffect(() => {
     syncAppBadge(unread);
@@ -1290,10 +1259,27 @@ export function AppProvider({ children }) {
     const effectiveMode = prefs?.theme_mode || ws?.theme?.default_mode || "light";
     if (effectiveMode !== "system") return undefined;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const fn = () => applyTheme(buildTheme(ws?.theme, prefs, themeDraft));
+    const fn = () =>
+      runThemeTransition(
+        () => {
+          applyTheme(buildTheme(ws?.theme, prefs, themeDraft));
+        },
+        {
+          mode: platformNotices?.login_branding?.theme_transition_mode || "circular",
+          duration: platformNotices?.login_branding?.theme_transition_duration || "medium",
+          durationMs: platformNotices?.login_branding?.theme_transition_duration_ms,
+        }
+      );
     mq.addEventListener("change", fn);
     return () => mq.removeEventListener("change", fn);
-  }, [prefs, ws?.theme, themeDraft]);
+  }, [
+    prefs,
+    ws?.theme,
+    themeDraft,
+    platformNotices?.login_branding?.theme_transition_mode,
+    platformNotices?.login_branding?.theme_transition_duration,
+    platformNotices?.login_branding?.theme_transition_duration_ms,
+  ]);
 
   useEffect(() => {
     if (!me?.user_id || me?.is_demo || me?.needs_onboarding || me?.is_verified) return;
@@ -1400,6 +1386,13 @@ export function AppProvider({ children }) {
             playSound("message_notif");
           }
         };
+        const playBookingRegisterSoundOnce = () => {
+          const nowMs = Date.now();
+          if (nowMs - lastBookingSoundAtRef.current > 1800) {
+            lastBookingSoundAtRef.current = nowMs;
+            playSound("cash_register");
+          }
+        };
         const myUid = meRef.current?.user_id || me?.user_id;
         if (evt.type === "notification") {
           if (evt.data?.user_id && myUid && evt.data.user_id !== myUid) return;
@@ -1429,12 +1422,15 @@ export function AppProvider({ children }) {
             };
             if (hasTopNotifQuickAction(nextNotif)) setTopQuickActionNotifActive(true);
             setTopNotif(nextNotif);
+            const isBookingNotif = evt.data?.type === "booking_new";
             const isMsgNotif =
               evt.data?.category === "messages" ||
               evt.data?.category === "dm" ||
               ["dm", "message", "group_message"].includes(evt.data?.type) ||
               Boolean(evt.data?.conversation_id);
-            if (isMsgNotif) {
+            if (isBookingNotif) {
+              playBookingRegisterSoundOnce();
+            } else if (isMsgNotif) {
               playMsgSoundOnce();
             } else {
               playSound("notification");
@@ -1475,6 +1471,14 @@ export function AppProvider({ children }) {
           }
           // Always cache incoming messages immediately in memory & localStorage so opening any chat has 0ms delay
           appendMessageToCache(evt.data);
+          const curPathForUnread = typeof window !== "undefined" ? window.location.pathname : "";
+          const incomingCid = evt.data.conversation_id;
+          const isViewingIncomingChat = Boolean(
+            incomingCid && (curPathForUnread === `/messages/${incomingCid}` || curPathForUnread.endsWith(`/messages/${incomingCid}`))
+          );
+          if (evt.data.sender_id !== myUid && incomingCid && !isViewingIncomingChat) {
+            incrementConversationUnreadInCache(incomingCid, myUid, evt.data.id);
+          }
           const alreadyNotifiedViaEvent =
             Array.isArray(evt.data.notified_user_ids) &&
             Boolean(myUid) &&
@@ -1490,11 +1494,13 @@ export function AppProvider({ children }) {
               const curDeleted = deletedUsersRef.current || [];
               const curWs = wsRef.current || ws;
               const curPrefs = prefsRef.current || prefs;
-              const userMapObj = Object.fromEntries([
-                ...(Array.isArray(curDeleted) ? curDeleted : []).map((u) => [u.user_id, u]),
-                ...(Array.isArray(curUsers) ? curUsers : []).map((u) => [u.user_id, u]),
-              ]);
-              const sender = userMapObj[evt.data.sender_id] || (evt.data.sender_id === "user_circle_assistant" ? { name: curWs?.assistant_name || "Asli", avatar: curWs?.assistant_avatar } : null);
+              const sid = evt.data.sender_id;
+              const sender =
+                (sid === "user_circle_assistant"
+                  ? { name: curWs?.assistant_name || "Asli", avatar: curWs?.assistant_avatar }
+                  : null) ||
+                (Array.isArray(curUsers) ? curUsers.find((u) => u && u.user_id === sid) : null) ||
+                (Array.isArray(curDeleted) ? curDeleted.find((u) => u && u.user_id === sid) : null);
               const msgTitle = evt.data.conversation_type === "group" && evt.data.conversation_name
                 ? `${sender?.name || "Rekan Kerja"} di ${evt.data.conversation_name}`
                 : `Pesan Baru dari ${sender?.name || "Asli"}`;
@@ -1530,6 +1536,9 @@ export function AppProvider({ children }) {
               }
             }
           }
+        }
+        if (evt.type === "read" && evt.data?.conversation_id && evt.data?.user_id === myUid) {
+          markConversationReadInCache(evt.data.conversation_id, myUid);
         }
         if (evt.type === "message:update" && evt.data) {
           updateMessageInCache(evt.data);
@@ -1577,19 +1586,34 @@ export function AppProvider({ children }) {
         if (evt.type === "sales:changed") {
           invalidateApiGetCache("/sales");
         }
-        if (
-          evt.type === "tasks:changed" ||
-          evt.type === "boards:changed" ||
-          evt.type === "post:updated" ||
-          evt.type === "post:created" ||
-          evt.type === "post:deleted" ||
-          evt.type === "meeting:new" ||
-          evt.type === "meeting:updated" ||
-          evt.type === "meeting:delete" ||
-          evt.type === "projects:changed" ||
-          evt.type === "drive_shortcuts:changed" ||
-          evt.type === "marketplace:changed" ||
-          evt.type === "users:changed" ||
+        if (evt.type === "booking_updated") {
+          invalidateApiGetCache("/bookings");
+          if (evt.action === "created" && evt.is_public_booking) {
+            playBookingRegisterSoundOnce();
+          }
+        }
+        if (evt.type === "tasks:changed" || evt.type === "boards:changed") {
+          invalidateApiGetCache("/tasks");
+          invalidateApiGetCache("/boards");
+          invalidateApiGetCache("/stats/team");
+          invalidateApiGetCache("/projects");
+          invalidateApiGetCache("/sales");
+        } else if (evt.type === "post:updated" || evt.type === "post:created" || evt.type === "post:deleted") {
+          invalidateApiGetCache("/posts");
+        } else if (evt.type === "meeting:new" || evt.type === "meeting:updated" || evt.type === "meeting:delete") {
+          invalidateApiGetCache("/meetings");
+        } else if (evt.type === "projects:changed") {
+          invalidateApiGetCache("/projects");
+        } else if (evt.type === "drive_shortcuts:changed") {
+          invalidateApiGetCache("/drive-shortcuts");
+        } else if (evt.type === "marketplace:changed") {
+          invalidateApiGetCache("/marketplace");
+        } else if (evt.type === "users:changed") {
+          invalidateApiGetCache("/users");
+          invalidateApiGetCache("/admin/users");
+          invalidateApiGetCache("/hr");
+          invalidateApiGetCache("/org");
+        } else if (
           evt.type === "workspace:changed" ||
           evt.type === "workspace:updated" ||
           evt.type === "workspace:restored"
@@ -1954,34 +1978,12 @@ export function AppProvider({ children }) {
             prefetchMarketplaceStateLazy(me?.user_id);
           }
         }
-        if (
-          [
-            "tasks:changed",
-            "tasks:deleted",
-            "notes:changed",
-            "message:new",
-            "message:update",
-            "posts:changed",
-            "users:changed",
-            "workspace:changed",
-            "workspace:updated",
-            "org:changed",
-            "groups:changed",
-            "conversations:changed",
-            "conversation:deleted",
-            "marketplace:changed",
-            "auto_backup:created",
-          ].includes(evt.type)
-        ) {
-          loadPersistentMirror()
-            .then((m) =>
-              m.scheduleRealtimeCloudSync(api, 4000, () => {
-                loadAllRef.current?.().catch(() => {});
-              })
-            )
-            .catch(() => {});
-        }
         emit(evt);
+        try {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("circle:ws", { detail: evt }));
+          }
+        } catch {}
         } catch (err) {
           console.error("WS message handler error:", err);
         }
@@ -2130,11 +2132,54 @@ export function AppProvider({ children }) {
   }), [setSession]);
 
   const savePrefs = useCallback(async (patch) => {
-    setSession((s) => {
-      const nextPrefs = { ...(s?.prefs || {}), ...patch };
-      scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs"), nextPrefs);
-      return s ? { ...s, prefs: nextPrefs } : s;
-    });
+    const hasThemeModeChange = patch && Object.prototype.hasOwnProperty.call(patch, "theme_mode");
+    const currentLiveMode =
+      typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+        ? "dark"
+        : "light";
+    const nextResolvedMode = hasThemeModeChange
+      ? resolveMode(patch.theme_mode || wsRef.current?.theme?.default_mode || "light")
+      : currentLiveMode;
+
+    const commitLocalPrefs = () => {
+      let computedPrefs = null;
+      setSession((s) => {
+        const nextPrefs = { ...(s?.prefs || {}), ...patch };
+        computedPrefs = nextPrefs;
+        scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs"), nextPrefs);
+        return s ? { ...s, prefs: nextPrefs } : s;
+      });
+      return computedPrefs;
+    };
+
+    if (hasThemeModeChange && nextResolvedMode !== currentLiveMode) {
+      const lb = platformNoticesRef.current?.login_branding;
+      const transitionMode = lb?.theme_transition_mode || "circular";
+      const transitionDuration = lb?.theme_transition_duration || "medium";
+      const transitionDurationMs = lb?.theme_transition_duration_ms;
+      runThemeTransition(
+        () => {
+          let computedPrefs = null;
+          flushSync(() => {
+            setSession((s) => {
+              const nextPrefs = { ...(s?.prefs || {}), ...patch };
+              computedPrefs = nextPrefs;
+              scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs"), nextPrefs);
+              return s ? { ...s, prefs: nextPrefs } : s;
+            });
+          });
+          applyTheme(buildTheme(wsRef.current?.theme, computedPrefs || patch, themeDraftRef.current));
+        },
+        {
+          mode: transitionMode,
+          duration: transitionDuration,
+          durationMs: transitionDurationMs,
+        }
+      );
+    } else {
+      commitLocalPrefs();
+    }
+
     try {
       const { data } = await api.put("/prefs", patch);
       setSession((s) => {
@@ -2215,8 +2260,33 @@ export function AppProvider({ children }) {
     setBoards([]);
     setOrgUnits([]);
     setUnread(0);
+    setPlatformNotices(readCachedPlatformNotices(cleanSlug), cleanSlug);
+    try {
+      setServerCanAccessArchivesState(
+        localStorage.getItem(roomStorageKey("circle_can_access_archives_cache", cleanSlug)) === "1"
+      );
+    } catch {}
     if (sessionPayload && sessionPayload.user?.user_id) {
       lastFreshLoginAtRef.current = Date.now();
+      if (typeof sessionPayload.can_access_archives === "boolean") {
+        setServerCanAccessArchives(sessionPayload.can_access_archives, cleanSlug);
+      }
+      if (sessionPayload.platform_notices && typeof sessionPayload.platform_notices === "object") {
+        setPlatformNotices((prev) => ({
+          announcements: Array.isArray(sessionPayload.platform_notices.announcements)
+            ? sessionPayload.platform_notices.announcements
+            : prev.announcements || [],
+          maintenance: sessionPayload.platform_notices.maintenance || prev.maintenance || { enabled: false, scope: null, message: "" },
+          ads: Array.isArray(sessionPayload.platform_notices.ads)
+            ? sessionPayload.platform_notices.ads
+            : prev.ads || [],
+          login_branding: sessionPayload.platform_notices.login_branding || prev.login_branding || null,
+          copywriting:
+            sessionPayload.platform_notices.copywriting && typeof sessionPayload.platform_notices.copywriting === "object"
+              ? sessionPayload.platform_notices.copywriting
+              : prev.copywriting || {},
+        }), cleanSlug);
+      }
       const nextSess = {
         token: sessionPayload.token,
         user: sessionPayload.user,
@@ -2303,6 +2373,7 @@ export function AppProvider({ children }) {
   const hrModuleEnabled = ws?.hr_enabled !== false;
   const salesModuleEnabled = ws?.sales_enabled !== false;
   const marketingModuleEnabled = ws?.marketing_enabled !== false;
+  const studioModuleEnabled = ws?.studio_enabled !== false;
   const canAccessHr = useMemo(() => hrModuleEnabled && canAccessHrHub(me), [hrModuleEnabled, me]);
   const isHr = useMemo(() => isHrRole(me), [me]);
   const salesPipelines = useMemo(() => getWorkspaceSalesPipelines(ws), [ws]);
@@ -2318,6 +2389,21 @@ export function AppProvider({ children }) {
     () => marketingModuleEnabled && canAccessMarketingHub(me),
     [marketingModuleEnabled, me]
   );
+  const canAccessMiniStudio = useMemo(
+    () => studioModuleEnabled && canAccessMiniStudioRole(me),
+    [studioModuleEnabled, me]
+  );
+
+  // Prewarm Marketing Hub chunk & dashboard data during idle so first click opens instantly with 0ms delay
+  useEffect(() => {
+    if (!me?.user_id || !canAccessMarketing) return undefined;
+    const timer = setTimeout(() => {
+      preloadRoute("/marketing");
+      prefetchRouteData("/marketing");
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [me?.user_id, canAccessMarketing, currentRoomSlug]);
+
   const salesPersona = useMemo(() => getUserSalesPersona(me), [me]);
 
   const [gpsStatus, setGpsStatus] = useState("idle");
@@ -2439,7 +2525,7 @@ export function AppProvider({ children }) {
   const value = useMemo(() => {
     return {
       session, setSession, currentRoomSlug, enterRoomSession,
-      me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, online, unread, setUnread,
+      me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, online, unread, setUnread, unreadMessages,
       tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday,
       reloadTasks,
       topNotif,
@@ -2454,6 +2540,7 @@ export function AppProvider({ children }) {
       canAccessHr,
       canAccessSales,
       canAccessMarketing,
+      canAccessMiniStudio,
       salesPipelines,
       accessibleSalesPipelines,
       salesPersona,
@@ -2474,9 +2561,6 @@ export function AppProvider({ children }) {
       logout,
       checkAuth,
       reloadAll: loadAll,
-      cloudSyncStatus,
-      syncCloudNow,
-      connectCloudGoogle,
       gpsStatus,
       gpsActivating,
       activateLiveGpsNow,
@@ -2484,7 +2568,7 @@ export function AppProvider({ children }) {
       dismissedAnnouncementIds,
       dismissPlatformAnnouncement,
     };
-  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
+  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, unreadMessages, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

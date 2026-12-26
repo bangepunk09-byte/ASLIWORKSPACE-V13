@@ -34,13 +34,21 @@ import {
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
-import { api, downloadAttachment, extractAttachmentFileId, fileUrl, resolveAttachmentSafeUrl } from "../../lib/api";
+import { api, downloadAttachment, extractAttachmentFileId, fileUrl, invalidateApiGetCache, resolveAttachmentSafeUrl } from "../../lib/api";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
 import { Avatar, SearchBar } from "../../components/common";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { normalizeExplicitLinkInput, normalizeSafeHttpUrl } from "../../lib/smartLinks";
 import { isPreviewableDocument, openDocumentPreview } from "../../lib/docPreview";
+import { partitionSalesDirectory } from "../../lib/orgLevels";
 import {
   googleGmailOAuthSignIn,
   getGmailAccessToken,
@@ -48,10 +56,12 @@ import {
   getConnectedGmailEmail,
 } from "../../lib/auth";
 import {
+  buildGmailComposeUrl,
+  buildGmailThreadUrl,
   buildSalesDocumentCopy,
   buildSalesDocumentWhatsAppUrl,
-  buildSalesDocumentGmailUrl,
   formatShortDateId,
+  resolveSalesTeamCcEmails,
 } from "../../lib/salesUtils";
 import { ReviewFeedbackComposer, formatFeedbackTimestamp } from "./ReviewFeedbackComposer";
 
@@ -938,6 +948,8 @@ export function UnifiedDocumentCard({
   extraContent = null,
   deal = null,
   linkedThread = null,
+  salesTeam = null,
+  onGmailSent = null,
 }) {
   const { t: tr } = useApp();
   const [isEditMetaOpen, setIsEditMetaOpen] = useState(false);
@@ -1141,7 +1153,66 @@ export function UnifiedDocumentCard({
     }
   };
 
-  const resolvedDocLink = safeUrl || (attList[0] ? resolveAbsoluteDocHref(attList[0]) : "");
+  const { latestAttList, latestSendVersionLabel } = useMemo(() => {
+    const parseVerScore = (vStr) => {
+      const m = String(vStr || "").match(/v?(\d+)(?:\.(\d+))?/i);
+      if (!m) return 0;
+      return (Number(m[1]) || 0) * 1000 + (Number(m[2]) || 0);
+    };
+    const matchKey = (a) => String(extractAttachmentFileId(a) || a?.id || a?.url || a?.name || "").trim();
+
+    if (versionList.length > 0) {
+      const sortedVers = [...versionList].sort((a, b) => {
+        const diff = parseVerScore(b?.version) - parseVerScore(a?.version);
+        if (diff !== 0) return diff;
+        return String(b?.created_at || "").localeCompare(String(a?.created_at || ""));
+      });
+      const latestVer = sortedVers[0];
+      const latestVerTag = String(latestVer?.version || "").trim();
+      const latestVerFiles = Array.isArray(latestVer?.files) ? latestVer.files : [];
+      const verFileKeys = new Set(latestVerFiles.map(matchKey).filter(Boolean));
+
+      const matchedActive = attList.filter((a) => {
+        const k = matchKey(a);
+        const aVer = String(a?.sales_version || "").trim();
+        return (k && verFileKeys.has(k)) || (latestVerTag && aVer === latestVerTag);
+      });
+
+      if (matchedActive.length > 0) {
+        return { latestAttList: matchedActive, latestSendVersionLabel: latestVerTag };
+      }
+      if (latestVerFiles.length > 0) {
+        return { latestAttList: latestVerFiles, latestSendVersionLabel: latestVerTag };
+      }
+      if (latestVer?.link_url) {
+        return { latestAttList: [], latestSendVersionLabel: latestVerTag };
+      }
+    }
+
+    const versionedAtts = attList.filter((a) => Boolean(String(a?.sales_version || "").trim()));
+    if (versionedAtts.length > 0) {
+      let bestScore = -1;
+      let bestVerTag = "";
+      for (const a of versionedAtts) {
+        const s = parseVerScore(a.sales_version);
+        if (s > bestScore) {
+          bestScore = s;
+          bestVerTag = String(a.sales_version || "").trim();
+        }
+      }
+      return {
+        latestAttList: attList.filter((a) => String(a?.sales_version || "").trim() === bestVerTag),
+        latestSendVersionLabel: bestVerTag,
+      };
+    }
+
+    return { latestAttList: attList, latestSendVersionLabel: currentVersionVal || "" };
+  }, [attList, versionList, currentVersionVal]);
+
+  const resolvedDocLink =
+    safeUrl ||
+    (latestAttList[0] ? resolveAbsoluteDocHref(latestAttList[0]) : "") ||
+    (attList[0] ? resolveAbsoluteDocHref(attList[0]) : "");
   const activeThread = linkedThread?.thread_id
     ? linkedThread
     : preview.linkedThread?.thread_id
@@ -1151,42 +1222,170 @@ export function UnifiedDocumentCard({
     : null;
   const senderDisplayName = me?.name || tr("sales_default_sender", "Tim ASLI RI");
 
-  const waUrl = buildSalesDocumentWhatsAppUrl(form, {
-    docLabel,
-    draftVersion: currentVersionVal,
-    docUrl: resolvedDocLink,
-    senderName: senderDisplayName,
-    t: tr,
-  });
+  const mergedDeal = useMemo(
+    () => ({ ...(deal || {}), ...(form || {}) }),
+    [deal, form]
+  );
 
-  const gmailDocUrl = buildSalesDocumentGmailUrl(form, {
-    docLabel,
-    draftVersion: currentVersionVal,
-    docUrl: resolvedDocLink,
-    senderName: senderDisplayName,
-    linkedThread: activeThread,
-    currentUserEmail: me?.email || "",
-    currentUserId: me?.user_id || "",
-    t: tr,
-  });
-
-  const handleOpenGmailDirect = () => {
-    if (activeThread?.thread_id) {
-      const docCopy = buildSalesDocumentCopy(
-        { ...(deal || {}), ...(form || {}) },
-        {
-          docLabel,
-          draftVersion: currentVersionVal,
-          docUrl: resolvedDocLink,
-          senderName: senderDisplayName,
-          t: tr,
-        }
-      );
-      if (docCopy?.message && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(docCopy.message).catch(() => {});
-      }
+  const effectiveSalesTeam = useMemo(() => {
+    if (Array.isArray(salesTeam) && salesTeam.length > 0) return salesTeam;
+    if (Array.isArray(meetingParticipantCandidates) && meetingParticipantCandidates.length > 0) {
+      return partitionSalesDirectory(meetingParticipantCandidates).salesTeam;
     }
+    return [];
+  }, [salesTeam, meetingParticipantCandidates]);
+
+  const salesCcEmails = useMemo(
+    () =>
+      resolveSalesTeamCcEmails({
+        deal: mergedDeal,
+        salesOwnerUser,
+        salesTeam: effectiveSalesTeam,
+        currentUserEmail: me?.email || "",
+        clientEmail: mergedDeal?.client_pic_email || "",
+      }),
+    [mergedDeal, salesOwnerUser, effectiveSalesTeam, me?.email]
+  );
+
+  const waUrl = buildSalesDocumentWhatsAppUrl(mergedDeal, {
+    docLabel,
+    draftVersion: currentVersionVal,
+    docUrl: resolvedDocLink,
+    senderName: senderDisplayName,
+    t: tr,
+  });
+
+  const threadViewUrl = activeThread?.thread_id
+    ? buildGmailThreadUrl(activeThread, {
+        currentUserEmail: me?.email || "",
+        currentUserId: me?.user_id || "",
+      })
+    : "";
+
+  const [gmailModalOpen, setGmailModalOpen] = useState(false);
+  const [gmailTo, setGmailTo] = useState("");
+  const [gmailCc, setGmailCc] = useState("");
+  const [gmailSubject, setGmailSubject] = useState("");
+  const [gmailBody, setGmailBody] = useState("");
+  const [gmailReplyInThread, setGmailReplyInThread] = useState(true);
+  const [gmailAttachFiles, setGmailAttachFiles] = useState(true);
+  const [gmailSending, setGmailSending] = useState(false);
+  const [gmailSendError, setGmailSendError] = useState("");
+
+  const openGmailDispatchModal = () => {
+    const docCopy = buildSalesDocumentCopy(mergedDeal, {
+      docLabel,
+      draftVersion: currentVersionVal,
+      docUrl: resolvedDocLink,
+      senderName: senderDisplayName,
+      t: tr,
+    });
+    const rawThreadSubj = String(activeThread?.subject || "").trim();
+    const defaultSubject =
+      activeThread?.thread_id && rawThreadSubj
+        ? /^re:/i.test(rawThreadSubj)
+          ? rawThreadSubj
+          : `Re: ${rawThreadSubj}`
+        : docCopy.subject;
+
+    setGmailTo(String(mergedDeal?.client_pic_email || "").trim());
+    setGmailCc(salesCcEmails);
+    setGmailSubject(defaultSubject);
+    setGmailBody(docCopy.message || "");
+    setGmailReplyInThread(Boolean(activeThread?.thread_id));
+    setGmailAttachFiles(latestAttList.length > 0);
+    setGmailSendError("");
+    setGmailModalOpen(true);
+  };
+
+  const composeWindowUrl = useMemo(
+    () =>
+      buildGmailComposeUrl({
+        to: gmailTo,
+        cc: gmailCc,
+        subject: gmailSubject,
+        body: gmailBody,
+        authUser: me?.email || "",
+      }),
+    [gmailTo, gmailCc, gmailSubject, gmailBody, me?.email]
+  );
+
+  const handleOpenGmailWindowFallback = () => {
+    if (gmailBody && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(gmailBody).catch(() => {});
+    }
+    setGmailModalOpen(false);
     onSendDocument?.("email", safeUrl);
+  };
+
+  const handleSendDirectGmail = async () => {
+    if (gmailSending || isCreate || !deal?.id) return;
+    const cleanTo = String(gmailTo || "").trim();
+    if (!cleanTo || !cleanTo.includes("@")) {
+      setGmailSendError("Masukkan alamat email klien yang valid pada kolom Kepada (To).");
+      return;
+    }
+    const cleanBody = String(gmailBody || "").trim();
+    if (!cleanBody) {
+      setGmailSendError("Isi pesan email tidak boleh kosong.");
+      return;
+    }
+
+    setGmailSending(true);
+    setGmailSendError("");
+    try {
+      const activeAttachmentIds = latestAttList
+        .map((a) => extractAttachmentFileId(a) || String(a?.id || "").trim())
+        .filter(Boolean);
+      let authInfo = await ensureSalesGmailToken(false);
+      const postSend = async (token, accountEmail) =>
+        api.post(`/sales/deals/${deal.id}/documents/${target}/send-gmail`, {
+          gmail_access_token: token,
+          account_email: accountEmail || me?.email || "",
+          to_email: cleanTo,
+          cc_email: String(gmailCc || "").trim(),
+          subject: String(gmailSubject || "").trim(),
+          body: cleanBody,
+          thread_id: gmailReplyInThread && activeThread?.thread_id ? activeThread.thread_id : "",
+          reply_in_thread: Boolean(gmailReplyInThread && activeThread?.thread_id),
+          attach_files: Boolean(gmailAttachFiles && activeAttachmentIds.length > 0),
+          ...(gmailAttachFiles && activeAttachmentIds.length > 0
+            ? { attachment_ids: activeAttachmentIds }
+            : {}),
+        });
+
+      let resp;
+      try {
+        resp = await postSend(authInfo.token, authInfo.email);
+      } catch (err) {
+        const status = err?.response?.status;
+        const expired = Boolean(err?.response?.data?.gmail_auth_expired);
+        if (status === 401 || status === 403 || expired) {
+          authInfo = await ensureSalesGmailToken(true);
+          resp = await postSend(authInfo.token, authInfo.email);
+        } else {
+          throw err;
+        }
+      }
+
+      const data = resp?.data || {};
+      invalidateApiGetCache("/sales");
+      if (data?.deal) {
+        onGmailSent?.(data.deal, data);
+      }
+      setGmailModalOpen(false);
+      toast.success(
+        `${docLabel} berhasil dikirim via Gmail ke ${cleanTo}${
+          gmailCc ? ` (CC: ${gmailCc})` : ""
+        }.`
+      );
+    } catch (err) {
+      setGmailSendError(
+        formatGmailAuthError(err, "Gagal mengirim email ke klien via Gmail.")
+      );
+    } finally {
+      setGmailSending(false);
+    }
   };
 
   const taskStatusBadge = (() => {
@@ -1204,6 +1403,14 @@ export function UnifiedDocumentCard({
         <span className="inline-flex h-7 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-bold text-indigo-700 dark:border-indigo-800/70 dark:bg-indigo-950/55 dark:text-indigo-300">
           <CheckCircle2 className="h-3.5 w-3.5" />
           <span>Signing</span>
+        </span>
+      );
+    }
+    if (taskStatus === "in_review") {
+      return (
+        <span className="inline-flex h-7 items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-bold text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/55 dark:text-amber-300">
+          <Clock className="h-3.5 w-3.5" />
+          <span>In Review</span>
         </span>
       );
     }
@@ -2129,17 +2336,15 @@ export function UnifiedDocumentCard({
             )}
 
             {canSendToClient ? (
-              <a
-                href={gmailDocUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={handleOpenGmailDirect}
+              <button
+                type="button"
+                onClick={openGmailDispatchModal}
                 title={
                   activeThread?.thread_id
-                    ? `Buka Gmail di thread "${activeThread.subject || docLabel}" untuk mengirim ${docLabel}`
-                    : `Buka Gmail untuk mengirim ${docLabel}`
+                    ? `Balas thread "${activeThread.subject || docLabel}" ke klien (CC Tim Sales)`
+                    : `Kirim ${docLabel} ke klien via Gmail (CC Tim Sales)`
                 }
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-700/60 dark:bg-sky-950/45 dark:text-sky-300 dark:hover:bg-sky-950/70"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-700/60 dark:bg-sky-950/45 dark:text-sky-300 dark:hover:bg-sky-950/70 cursor-pointer"
               >
                 {activeThread?.thread_id ? (
                   <Reply className="h-3.5 w-3.5 shrink-0" />
@@ -2147,7 +2352,7 @@ export function UnifiedDocumentCard({
                   <Mail className="h-3.5 w-3.5 shrink-0" />
                 )}
                 <span>{activeThread?.thread_id ? "Balas Thread Gmail" : "Kirim Gmail"}</span>
-              </a>
+              </button>
             ) : (
               <button
                 type="button"
@@ -2205,6 +2410,172 @@ export function UnifiedDocumentCard({
           )}
         </div>
       )}
+      {/* Gmail Dispatch Dialog: ensures To = client email & CC = Sales team */}
+      <Dialog open={gmailModalOpen} onOpenChange={(open) => !gmailSending && setGmailModalOpen(open)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-extrabold text-ink">
+              <Mail className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              <span>
+                {activeThread?.thread_id
+                  ? `Balas Thread & Kirim ${docLabel} ke Klien`
+                  : `Kirim ${docLabel} ke Klien via Gmail`}
+              </span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-sub">
+              Penerima utama otomatis diarahkan ke email klien dengan CC Tim Sales agar komunikasi tetap tersinkron.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs">
+            {activeThread?.thread_id && (
+              <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 dark:border-sky-800/70 dark:bg-sky-950/35 px-3 py-2.5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 font-bold text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={gmailReplyInThread}
+                      onChange={(e) => setGmailReplyInThread(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-sky-600"
+                    />
+                    <span className="truncate">
+                      Balas di dalam thread: {activeThread.subject || "(Tanpa Subjek)"}
+                    </span>
+                  </label>
+                  {threadViewUrl && (
+                    <a
+                      href={threadViewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 hover:underline dark:text-sky-300 shrink-0"
+                    >
+                      <span>Lihat Thread</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+                <p className="text-[11px] text-sub">
+                  Jika thread tidak ada di akun Gmail Anda, pengiriman langsung tetap mengirim email baru ke klien dengan CC Tim Sales.
+                </p>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2.5">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-sub">
+                  Kepada (Email Klien) <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={gmailTo}
+                  onChange={(e) => setGmailTo(e.target.value)}
+                  placeholder="email@klien.co.id"
+                  className={inpCls}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-sub">
+                  CC (Tim Sales)
+                </label>
+                <input
+                  type="text"
+                  value={gmailCc}
+                  onChange={(e) => setGmailCc(e.target.value)}
+                  placeholder="sales@perusahaan.com"
+                  className={inpCls}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-sub">
+                  Subjek Email
+                </label>
+                <input
+                  type="text"
+                  value={gmailSubject}
+                  onChange={(e) => setGmailSubject(e.target.value)}
+                  className={inpCls}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-sub">
+                  Pesan Email
+                </label>
+                <textarea
+                  rows={5}
+                  value={gmailBody}
+                  onChange={(e) => setGmailBody(e.target.value)}
+                  className={`${areaCls} min-h-[120px] leading-relaxed resize-y`}
+                />
+              </div>
+            </div>
+
+            {latestAttList.length > 0 && (
+              <div className="rounded-xl border border-border/80 bg-surface2/40 px-3 py-2 space-y-1">
+                <label className="flex items-start gap-2 text-[11px] font-semibold text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={gmailAttachFiles}
+                    onChange={(e) => setGmailAttachFiles(e.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 rounded accent-brand"
+                  />
+                  <span>
+                    Lampirkan otomatis {latestAttList.length} file versi terakhir
+                    {latestSendVersionLabel ? ` (${latestSendVersionLabel})` : ""} saat{" "}
+                    <strong>Kirim Langsung via Gmail</strong>
+                    {latestAttList.some((a) => a?.name)
+                      ? `: ${latestAttList.map((a) => a?.name).filter(Boolean).join(", ")}`
+                      : ""}
+                  </span>
+                </label>
+                <p className="pl-5.5 text-[10.5px] text-sub">
+                  Catatan: tombol &ldquo;Buka Window Gmail&rdquo; hanya mengisi teks template (lampiran file perlu diunggah manual di tab Gmail).
+                </p>
+              </div>
+            )}
+
+            {gmailSendError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-300">
+                {gmailSendError}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={gmailSending}
+              onClick={() => setGmailModalOpen(false)}
+              className="h-9 rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink disabled:opacity-50 cursor-pointer"
+            >
+              Batal
+            </button>
+            <a
+              href={composeWindowUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleOpenGmailWindowFallback}
+              title="Buka jendela compose Gmail di tab baru dengan penerima & CC terisi"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 text-xs font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/45 dark:text-sky-300 dark:hover:bg-sky-900/60"
+            >
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              <span>Buka Window Gmail</span>
+            </a>
+            <button
+              type="button"
+              disabled={gmailSending}
+              onClick={handleSendDirectGmail}
+              className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold disabled:opacity-55 cursor-pointer"
+            >
+              {gmailSending ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
+              ) : (
+                <Send className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{gmailSending ? "Mengirim..." : "Kirim Langsung via Gmail"}</span>
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

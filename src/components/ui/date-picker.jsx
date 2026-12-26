@@ -168,7 +168,7 @@ export function KVCalendarGrid({
             })}
           </div>
           <div className="flex items-center justify-between gap-1 pt-1">
-            {[-5, -1, 0, 1].map((offset) => {
+            {[-10, -5, -1, 0, 1].map((offset) => {
               const yr = offset === 0 ? today.getFullYear() : yearCursor + offset;
               return (
                 <button
@@ -176,13 +176,13 @@ export function KVCalendarGrid({
                   type="button"
                   onClick={() => setYearCursor(yr)}
                   className={cn(
-                    "flex-1 rounded-full border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+                    "flex-1 rounded-full border px-1.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
                     yearCursor === yr
                       ? "border-[var(--c-accent)] bg-[var(--s-red)] text-[var(--c-accent)]"
                       : "border-[var(--c-border)] bg-[var(--c-surface2)] text-[var(--c-muted)] hover:text-[var(--c-text)]"
                   )}
                 >
-                  {offset === 0 ? `Skrg (${yr})` : yr}
+                  {offset === 0 ? "Skrg" : offset < 0 ? `${offset}th` : "+1th"}
                 </button>
               );
             })}
@@ -405,7 +405,7 @@ export function DatePicker({
       </PopoverTrigger>
       <PopoverContent
         align={align}
-        className="w-[304px] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 shadow-2xl"
+        className="w-[min(304px,calc(100vw-1.5rem))] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 shadow-2xl"
       >
         <KVCalendarGrid
           selectedDate={parsed}
@@ -535,7 +535,7 @@ export function MultiDatePicker({
       </PopoverTrigger>
       <PopoverContent
         align={align}
-        className="w-[312px] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 shadow-2xl"
+        className="w-[min(312px,calc(100vw-1.5rem))] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 shadow-2xl"
       >
         <KVCalendarGrid
           selectedDates={normalized}
@@ -678,7 +678,7 @@ export function DateTimePicker({
       </PopoverTrigger>
       <PopoverContent
         align={align}
-        className="w-[316px] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 shadow-2xl"
+        className="w-[min(316px,calc(100vw-1.5rem))] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 shadow-2xl"
       >
         <KVCalendarGrid
           selectedDate={draftDate}
@@ -848,7 +848,7 @@ export function TimePicker({
       </PopoverTrigger>
       <PopoverContent
         align={align}
-        className="w-[264px] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-3.5 shadow-2xl"
+        className="w-[min(264px,calc(100vw-1.5rem))] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-3.5 shadow-2xl"
       >
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--c-text)]">

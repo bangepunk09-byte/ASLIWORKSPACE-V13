@@ -15,6 +15,7 @@ export const CHAT_CACHE = {};
 
 const pendingStorageWrites = new Map();
 const lastWrittenStorageValues = new Map();
+const lastScheduledJsonRefs = new Map();
 let storageFlushTimer = null;
 
 function flushPendingStorageWrites() {
@@ -23,10 +24,15 @@ function flushPendingStorageWrites() {
     pendingStorageWrites.clear();
     return;
   }
-  pendingStorageWrites.forEach((value, key) => {
+  pendingStorageWrites.forEach((entry, key) => {
     try {
+      const value =
+        entry && typeof entry === "object" && entry.__jsonPending
+          ? JSON.stringify(entry.data)
+          : entry;
       if (value === null) {
         lastWrittenStorageValues.delete(key);
+        lastScheduledJsonRefs.delete(key);
         localStorage.removeItem(key);
       } else if (lastWrittenStorageValues.get(key) !== value) {
         localStorage.setItem(key, value);
@@ -37,9 +43,20 @@ function flushPendingStorageWrites() {
   pendingStorageWrites.clear();
 }
 
+function scheduleFlushTimer() {
+  if (!storageFlushTimer) {
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      storageFlushTimer = window.requestIdleCallback(flushPendingStorageWrites, { timeout: 300 });
+    } else {
+      storageFlushTimer = setTimeout(flushPendingStorageWrites, 64);
+    }
+  }
+}
+
 export function cancelScheduledStorageWrite(key) {
   if (!key) return;
   pendingStorageWrites.delete(key);
+  lastScheduledJsonRefs.delete(key);
 }
 
 export function scheduleStorageWrite(key, serializedValue) {
@@ -47,21 +64,51 @@ export function scheduleStorageWrite(key, serializedValue) {
   if (serializedValue !== null && lastWrittenStorageValues.get(key) === serializedValue && !pendingStorageWrites.has(key)) {
     return;
   }
+  lastScheduledJsonRefs.delete(key);
   pendingStorageWrites.set(key, serializedValue);
-  if (!storageFlushTimer) {
-    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-      storageFlushTimer = window.requestIdleCallback(flushPendingStorageWrites, { timeout: 250 });
-    } else {
-      storageFlushTimer = setTimeout(flushPendingStorageWrites, 64);
-    }
-  }
+  scheduleFlushTimer();
 }
 
 export function scheduleJsonStorageWrite(key, data) {
   if (!key) return;
+  if (data === null) {
+    scheduleStorageWrite(key, null);
+    return;
+  }
+  if (typeof data === "object" && lastScheduledJsonRefs.get(key) === data) {
+    return;
+  }
+  if (typeof data === "object") {
+    lastScheduledJsonRefs.set(key, data);
+  }
+  pendingStorageWrites.set(key, { __jsonPending: true, data });
+  scheduleFlushTimer();
+}
+
+function readPendingOrLocalList(key) {
+  const pending = pendingStorageWrites.get(key);
+  if (pending !== undefined) {
+    if (pending === null) return null;
+    if (typeof pending === "object" && pending.__jsonPending) {
+      return Array.isArray(pending.data) ? pending.data : null;
+    }
+    if (typeof pending === "string") {
+      try {
+        const parsed = JSON.parse(pending);
+        return Array.isArray(parsed) ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+  }
   try {
-    scheduleStorageWrite(key, data === null ? null : JSON.stringify(data));
-  } catch {}
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function stripMessagesFromConv(conv) {
@@ -71,17 +118,83 @@ function stripMessagesFromConv(conv) {
   return rest;
 }
 
+const unreadMessageListeners = new Set();
+const countedUnreadMessageIds = new Set();
+
+export function computeTotalUnreadMessages(convs) {
+  if (!Array.isArray(convs) || convs.length === 0) return 0;
+  const seen = new Set();
+  let total = 0;
+  for (const c of convs) {
+    if (!c || !c.id || seen.has(c.id)) continue;
+    seen.add(c.id);
+    const n = Number(c.unread || 0);
+    if (Number.isFinite(n) && n > 0) total += Math.floor(n);
+  }
+  return total;
+}
+
+function notifyUnreadMessages(total) {
+  const safeTotal = Math.max(0, Math.floor(Number(total || 0) || 0));
+  unreadMessageListeners.forEach((fn) => {
+    try {
+      fn(safeTotal);
+    } catch {}
+  });
+}
+
+export function subscribeUnreadMessages(listener) {
+  if (typeof listener !== "function") return () => {};
+  unreadMessageListeners.add(listener);
+  return () => {
+    unreadMessageListeners.delete(listener);
+  };
+}
+
+export function getCachedUnreadMessagesCount(userId) {
+  return computeTotalUnreadMessages(getCachedConversationList(userId));
+}
+
 export function saveConversationListCache(convs, userId) {
   if (!Array.isArray(convs)) return;
   if (convs.length === 0 && !hasCompletedInitialHydrate()) return;
   const slim = convs.map(stripMessagesFromConv);
   const rid = getActiveRoomSlug();
   CHAT_CACHE[userId ? `__convs_list_${rid}_${userId}` : `__convs_list_${rid}`] = slim;
-  try {
-    const serialized = JSON.stringify(slim);
-    if (userId) scheduleStorageWrite(roomStorageKey(`circle_convs_cache_${userId}`, rid), serialized);
-    scheduleStorageWrite(roomStorageKey("circle_convs_cache", rid), serialized);
-  } catch {}
+  notifyUnreadMessages(computeTotalUnreadMessages(slim));
+  if (userId) scheduleJsonStorageWrite(roomStorageKey(`circle_convs_cache_${userId}`, rid), slim);
+  scheduleJsonStorageWrite(roomStorageKey("circle_convs_cache", rid), slim);
+}
+
+export function incrementConversationUnreadInCache(convId, userId, messageId = null) {
+  if (!convId) return;
+  if (messageId) {
+    const key = `${convId}:${messageId}`;
+    if (countedUnreadMessageIds.has(key)) return;
+    countedUnreadMessageIds.add(key);
+    if (countedUnreadMessageIds.size > 200) {
+      const first = countedUnreadMessageIds.values().next().value;
+      if (first) countedUnreadMessageIds.delete(first);
+    }
+  }
+  const existing = getCachedConversationList(userId);
+  if (!Array.isArray(existing) || existing.length === 0) return;
+  const idx = existing.findIndex((c) => c && c.id === convId);
+  if (idx === -1) return;
+  const next = existing.map((c, i) =>
+    i === idx ? { ...c, unread: Math.max(0, Number(c.unread || 0)) + 1 } : c
+  );
+  saveConversationListCache(next, userId);
+}
+
+export function markConversationReadInCache(convId, userId) {
+  if (!convId) return;
+  const existing = getCachedConversationList(userId);
+  if (!Array.isArray(existing) || existing.length === 0) return;
+  const target = existing.find((c) => c && c.id === convId);
+  if (!target || !target.unread) return;
+  const next = existing.map((c) => (c && c.id === convId ? { ...c, unread: 0 } : c));
+  saveConversationListCache(next, userId);
 }
 
 export function getCachedConversationList(userId) {
@@ -110,11 +223,14 @@ export function getLastConvsHydratedAt(userId) {
 
 export function clearChatCache() {
   Object.keys(CHAT_CACHE).forEach((k) => delete CHAT_CACHE[k]);
+  countedUnreadMessageIds.clear();
   pendingStorageWrites.clear();
   lastWrittenStorageValues.clear();
+  lastScheduledJsonRefs.clear();
   postsCacheByRoom.clear();
   trendingCacheByRoom.clear();
   groupsCache = [];
+  notifyUnreadMessages(0);
 }
 
 export function getInitialMsgs(cid) {
@@ -157,9 +273,7 @@ export function hydrateConversationsCache(convs, userId) {
         if (existing.length > 0) return;
       }
       CHAT_CACHE[`msgs_${rid}_${c.id}`] = c.messages;
-      try {
-        scheduleStorageWrite(roomStorageKey(`circle_msgs_cache_${c.id}`, rid), JSON.stringify(c.messages));
-      } catch {}
+      scheduleJsonStorageWrite(roomStorageKey(`circle_msgs_cache_${c.id}`, rid), c.messages);
     }
   });
   saveConversationListCache(convs, userId);
@@ -182,23 +296,26 @@ export function upsertConversationInCache(conv, userId) {
   CHAT_CACHE[`conv_${rid}_${conv.id}`] = merged;
   if (Array.isArray(conv.messages) && conv.messages.length > 0) {
     CHAT_CACHE[`msgs_${rid}_${conv.id}`] = conv.messages;
-    try {
-      scheduleStorageWrite(roomStorageKey(`circle_msgs_cache_${conv.id}`, rid), JSON.stringify(conv.messages));
-    } catch {}
+    scheduleJsonStorageWrite(roomStorageKey(`circle_msgs_cache_${conv.id}`, rid), conv.messages);
   }
   try {
     const key = roomStorageKey(userId ? `circle_convs_cache_${userId}` : "circle_convs_cache", rid);
     const fallbackKey = roomStorageKey("circle_convs_cache", rid);
-    const raw = pendingStorageWrites.get(key) || localStorage.getItem(key) || localStorage.getItem(fallbackKey);
-    const list = raw ? JSON.parse(raw) : [];
+    const memKey = userId ? `__convs_list_${rid}_${userId}` : `__convs_list_${rid}`;
+    const list =
+      (Array.isArray(CHAT_CACHE[memKey]) ? CHAT_CACHE[memKey] : null) ||
+      readPendingOrLocalList(key) ||
+      readPendingOrLocalList(fallbackKey) ||
+      [];
     if (Array.isArray(list)) {
       const idx = list.findIndex((c) => c && c.id === conv.id);
       const next = idx !== -1
         ? list.map((c, i) => (i === idx ? stripMessagesFromConv({ ...c, ...merged }) : stripMessagesFromConv(c)))
         : [merged, ...list.map(stripMessagesFromConv)];
-      const serialized = JSON.stringify(next);
-      if (userId) scheduleStorageWrite(roomStorageKey(`circle_convs_cache_${userId}`, rid), serialized);
-      scheduleStorageWrite(fallbackKey, serialized);
+      CHAT_CACHE[memKey] = next;
+      notifyUnreadMessages(computeTotalUnreadMessages(next));
+      if (userId) scheduleJsonStorageWrite(roomStorageKey(`circle_convs_cache_${userId}`, rid), next);
+      scheduleJsonStorageWrite(fallbackKey, next);
     }
   } catch {}
 }
@@ -210,23 +327,26 @@ export function removeConversationFromCache(convId, userId) {
   delete CHAT_CACHE[`msgs_${rid}_${convId}`];
   try {
     const msgsKey = roomStorageKey(`circle_msgs_cache_${convId}`, rid);
-    scheduleStorageWrite(msgsKey, null);
+    cancelScheduledStorageWrite(msgsKey);
     localStorage.removeItem(msgsKey);
     const keys = [
       userId ? roomStorageKey(`circle_convs_cache_${userId}`, rid) : null,
       roomStorageKey("circle_convs_cache", rid),
     ].filter(Boolean);
+    let latestNext = null;
     keys.forEach((key) => {
-      const raw = pendingStorageWrites.get(key) || localStorage.getItem(key);
-      if (!raw) return;
-      const list = JSON.parse(raw);
+      const list = readPendingOrLocalList(key);
       if (Array.isArray(list)) {
         const next = list.filter((c) => c && c.id !== convId);
-        const serialized = JSON.stringify(next);
-        localStorage.setItem(key, serialized);
-        pendingStorageWrites.delete(key);
+        latestNext = next;
+        cancelScheduledStorageWrite(key);
+        localStorage.setItem(key, JSON.stringify(next));
       }
     });
+    if (Array.isArray(latestNext)) {
+      CHAT_CACHE[userId ? `__convs_list_${rid}_${userId}` : `__convs_list_${rid}`] = latestNext;
+      notifyUnreadMessages(computeTotalUnreadMessages(latestNext));
+    }
   } catch {}
 }
 
@@ -269,10 +389,8 @@ export function purgeDeletedUserConversationsFromCache(deletedUserId, currentUse
       roomStorageKey("circle_convs_cache", rid),
     ].filter(Boolean);
     keys.forEach((key) => {
-      const raw = pendingStorageWrites.get(key) || localStorage.getItem(key);
-      if (!raw) return;
-      const list = JSON.parse(raw);
-      scanConvList(list);
+      const list = readPendingOrLocalList(key);
+      if (list) scanConvList(list);
     });
   } catch {}
 
@@ -296,24 +414,22 @@ export function clearConversationMessagesCache(convId, userId) {
   }
   try {
     const msgsKey = roomStorageKey(`circle_msgs_cache_${convId}`, rid);
+    cancelScheduledStorageWrite(msgsKey);
     localStorage.setItem(msgsKey, "[]");
-    pendingStorageWrites.delete(msgsKey);
     const keys = [
       userId ? roomStorageKey(`circle_convs_cache_${userId}`, rid) : null,
       roomStorageKey("circle_convs_cache", rid),
     ].filter(Boolean);
     keys.forEach((key) => {
-      const raw = pendingStorageWrites.get(key) || localStorage.getItem(key);
-      if (!raw) return;
-      const list = JSON.parse(raw);
+      const list = readPendingOrLocalList(key);
       if (Array.isArray(list)) {
         const next = list.map((c) =>
           c && c.id === convId
             ? { ...stripMessagesFromConv(c), last_message_preview: "", unread: 0 }
             : stripMessagesFromConv(c)
         );
+        cancelScheduledStorageWrite(key);
         localStorage.setItem(key, JSON.stringify(next));
-        pendingStorageWrites.delete(key);
       }
     });
   } catch {}
@@ -329,9 +445,7 @@ export function appendMessageToCache(msg) {
     ? existing.map((m, i) => (i === idx ? msg : m))
     : [...existing, msg];
   CHAT_CACHE[`msgs_${rid}_${cid}`] = next;
-  try {
-    scheduleStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), JSON.stringify(next));
-  } catch {}
+  scheduleJsonStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), next);
 }
 
 export function updateMessageInCache(msg) {
@@ -341,9 +455,7 @@ export function updateMessageInCache(msg) {
   const existing = getInitialMsgs(cid);
   const next = existing.map((m) => (m.id === msg.id ? msg : m));
   CHAT_CACHE[`msgs_${rid}_${cid}`] = next;
-  try {
-    scheduleStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), JSON.stringify(next));
-  } catch {}
+  scheduleJsonStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), next);
 }
 
 // ---- Posts / Beranda Feed Cache ----

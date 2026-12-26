@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { format, formatDistanceToNowStrict, isToday, isPast, differenceInHours } from "date-fns";
@@ -392,7 +392,7 @@ export const AvatarStack = memo(function AvatarStack({ ids = [], max = 4, size =
   const uniqueIds = Array.from(new Set((Array.isArray(ids) ? ids : []).filter(Boolean)));
   const visible = [...uniqueIds.slice(0, max)].reverse();
   return (
-    <div className="flex items-center -space-x-1.5">
+    <div className="flex items-center -space-x-1.5 px-1 py-0.5">
       {visible.map((id, index) => (
         <Avatar
           key={`${id}-${index}`}
@@ -534,27 +534,64 @@ export const StatusBadge = memo(function StatusBadge({ status, division }) {
   );
 });
 
+const DATE_FORMAT_CACHE_LIMIT = 2500;
+const fmtTimeCache = new Map();
+const fmtDateCache = new Map();
+const dueInfoDoneCache = new Map();
+let dueInfoActiveCacheBucket = 0;
+const dueInfoActiveCache = new Map();
+
+function setBoundedCache(map, key, value) {
+  if (map.size >= DATE_FORMAT_CACHE_LIMIT) map.clear();
+  map.set(key, value);
+}
+
 export function dueInfo(deadline, done) {
   if (!deadline) return null;
+  const key = String(deadline);
+  if (done) {
+    if (dueInfoDoneCache.has(key)) return dueInfoDoneCache.get(key);
+    const d = new Date(deadline);
+    if (Number.isNaN(d.getTime())) return null;
+    const res = { text: format(d, "d MMM", { locale: localeId }), cls: "text-sub" };
+    setBoundedCache(dueInfoDoneCache, key, res);
+    return res;
+  }
+  const bucket = Math.floor(Date.now() / 30000);
+  if (bucket !== dueInfoActiveCacheBucket) {
+    dueInfoActiveCacheBucket = bucket;
+    dueInfoActiveCache.clear();
+  }
+  if (dueInfoActiveCache.has(key)) return dueInfoActiveCache.get(key);
   const d = new Date(deadline);
   if (Number.isNaN(d.getTime())) return null;
-  if (done) return { text: format(d, "d MMM", { locale: localeId }), cls: "text-sub" };
-  if (isPast(d) && !isToday(d)) return { text: `Overdue · ${format(d, "d MMM", { locale: localeId })}`, cls: "text-rose-600 dark:text-rose-400 font-semibold", state: "overdue" };
-  if (isPast(d)) return { text: `Overdue · ${format(d, "HH:mm")}`, cls: "text-rose-600 dark:text-rose-400 font-semibold", state: "overdue" };
-  if (isToday(d)) return { text: `Hari ini · ${format(d, "HH:mm")}`, cls: "text-amber-600 dark:text-amber-400 font-semibold", state: "today" };
-  if (differenceInHours(d, new Date()) < 72) return { text: format(d, "EEE, d MMM", { locale: localeId }), cls: "text-blue-600 dark:text-blue-400", state: "soon" };
-  return { text: format(d, "d MMM yyyy", { locale: localeId }), cls: "text-sub" };
+  let res;
+  if (isPast(d) && !isToday(d)) res = { text: `Overdue · ${format(d, "d MMM", { locale: localeId })}`, cls: "text-rose-600 dark:text-rose-400 font-semibold", state: "overdue" };
+  else if (isPast(d)) res = { text: `Overdue · ${format(d, "HH:mm")}`, cls: "text-rose-600 dark:text-rose-400 font-semibold", state: "overdue" };
+  else if (isToday(d)) res = { text: `Hari ini · ${format(d, "HH:mm")}`, cls: "text-amber-600 dark:text-amber-400 font-semibold", state: "today" };
+  else if (differenceInHours(d, new Date()) < 72) res = { text: format(d, "EEE, d MMM", { locale: localeId }), cls: "text-blue-600 dark:text-blue-400", state: "soon" };
+  else res = { text: format(d, "d MMM yyyy", { locale: localeId }), cls: "text-sub" };
+  setBoundedCache(dueInfoActiveCache, key, res);
+  return res;
 }
 
 export const fmtTime = (iso) => {
   if (!iso) return "";
+  const k = String(iso);
+  if (fmtTimeCache.has(k)) return fmtTimeCache.get(k);
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : format(d, "HH:mm");
+  const res = Number.isNaN(d.getTime()) ? "" : format(d, "HH:mm");
+  setBoundedCache(fmtTimeCache, k, res);
+  return res;
 };
 export const fmtDate = (iso, f = "d MMM yyyy") => {
   if (!iso) return "—";
+  const k = `${f}\u0000${String(iso)}`;
+  if (fmtDateCache.has(k)) return fmtDateCache.get(k);
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "—" : format(d, f, { locale: localeId });
+  const res = Number.isNaN(d.getTime()) ? "—" : format(d, f, { locale: localeId });
+  setBoundedCache(fmtDateCache, k, res);
+  return res;
 };
 export const rel = (iso) => {
   if (!iso) return "";
@@ -811,13 +848,19 @@ export const MentionText = memo(function MentionText({
   mentionIds = [],
   linkClassName = "font-semibold text-brand hover:underline",
 }) {
-  const { userMap } = useApp() || {};
+  const { userMap, currentRoomSlug } = useApp() || {};
   const str = String(text || "");
+  const mentionKey = Array.isArray(mentionIds) ? mentionIds.join(",") : "";
+  const { resolve, rx } = useMemo(() => {
+    const matcher = buildMentionMatcher(userMap, mentionIds);
+    const allMentionPattern = "(?<![\\p{L}\\p{N}._])@semua(?![\\p{L}\\p{N}_])";
+    const combinedMention = matcher.pattern ? `${allMentionPattern}|${matcher.pattern}` : allMentionPattern;
+    return {
+      resolve: matcher.resolve,
+      rx: new RegExp(`(${combinedMention}|${SMART_LINK_OR_URL_RX_SRC})`, "giu"),
+    };
+  }, [userMap, mentionKey]);
   if (!str) return null;
-  const { pattern: mentionPattern, resolve } = buildMentionMatcher(userMap, mentionIds);
-  const allMentionPattern = "(?<![\\p{L}\\p{N}._])@semua(?![\\p{L}\\p{N}_])";
-  const combinedMention = mentionPattern ? `${allMentionPattern}|${mentionPattern}` : allMentionPattern;
-  const rx = new RegExp(`(${combinedMention}|${SMART_LINK_OR_URL_RX_SRC})`, "giu");
 
   return str.split(rx).map((part, i) => {
     if (!part) return null;
@@ -867,10 +910,13 @@ export const MentionText = memo(function MentionText({
       }
       const u = resolve(part);
       if (u?.user_id) {
+        const profileHref = currentRoomSlug
+          ? `/w/${currentRoomSlug}/people/${u.user_id}`
+          : `/people/${u.user_id}`;
         return (
           <Link
             key={i}
-            to={`/people/${u.user_id}`}
+            to={profileHref}
             onClick={(e) => e.stopPropagation()}
             className={linkClassName}
             title={`Lihat profil ${u.name}`}

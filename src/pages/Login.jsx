@@ -1,7 +1,6 @@
-import { Suspense, lazy, useEffect, useState } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft,
   ArrowRight,
   LogOut,
   Mail,
@@ -21,8 +20,7 @@ import { getActiveRoomSlug, isValidRoomSlug, roomStorageKey, getRecentGoogleAcco
 import { Avatar } from "../components/common";
 import { getTranslation } from "../lib/i18nCore";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
-import { AppSelect } from "../components/ui/select";
-import { preloadRoute, preloadWorkspaceEntryRoutes } from "../lib/routePreload";
+import { preloadWorkspaceEntryRoutes } from "../lib/routePreload";
 import { lazyWithRetry } from "../lib/lazyWithRetry";
 
 const loadCreateRoomModal = () => import("../components/CreateRoomModal");
@@ -213,24 +211,19 @@ export default function Login({ roomSlugOverride = null }) {
   };
   const t = (key, fallback) => getTranslation(key, effectiveCopy, fallback);
 
-  // 'signin' | 'rooms' | 'onboarding'
+  // 'signin' | 'rooms'
   const [step, setStep] = useState("signin");
+  const hadStepSwitchRef = useRef(false);
+  useEffect(() => {
+    if (step !== "signin") hadStepSwitchRef.current = true;
+  }, [step]);
   const [googleAccount, setGoogleAccount] = useState(null); // { email, name, picture, idToken, rooms, is_platform_owner }
+  const [pendingRoomForCode, setPendingRoomForCode] = useState(null); // { slug, name }
   const [recentGoogleAccounts, setRecentGoogleAccounts] = useState(() => getRecentGoogleAccounts());
   const [busyGoogle, setBusyGoogle] = useState(false);
   const [busyRecentEmail, setBusyRecentEmail] = useState("");
   const [enteringSlug, setEnteringSlug] = useState("");
   const [loginAlert, setLoginAlert] = useState(null);
-
-  // Onboarding Profile State (mandatory for first-time room entry / join-by-code)
-  const [onboardingCtx, setOnboardingCtx] = useState(null); // { flow, slug, roomName, inviteCode, divisions, autoApproveEligible }
-  const [obName, setObName] = useState("");
-  const [obDept, setObDept] = useState("");
-  const [obTitle, setObTitle] = useState("");
-  const [obPhone, setObPhone] = useState("");
-  const [obWorkMode, setObWorkMode] = useState("On-site");
-  const [obNote, setObNote] = useState("");
-  const [busyOnboarding, setBusyOnboarding] = useState(false);
 
   // Modals
   const [createRoomOpen, setCreateRoomOpen] = useState(false);
@@ -441,16 +434,26 @@ export default function Login({ roomSlugOverride = null }) {
     // Fast path: server already verified & issued the room session in 1 single request
     if (data?.entered_session?.token && data?.entered_session?.slug) {
       const entered = data.entered_session;
+      setPendingRoomForCode(null);
       enterRoomSession(entered.slug, entered);
       toast.success(`${t("auth_welcome_to_prefix", "Selamat datang di")} ${entered.workspace?.name || entered.slug}!`);
       const needsSetup =
-        (entered?.user?.role === "super_admin" && entered?.workspace?.onboarding_setup_completed === false) ||
-        (entered?.user?.personal_setup_pending === true && entered?.prefs?.personal_setup_completed !== true);
+        entered?.user?.role === "super_admin" && entered?.workspace?.onboarding_setup_completed === false;
       navigate(needsSetup ? `/w/${entered.slug}/setup` : `/w/${entered.slug}`, { replace: true });
       return;
     }
 
+    // Email sudah diundang HR, wajib verifikasi Kode Room sekali pakai sebelum masuk
+    if (data?.requires_room_code) {
+      setPendingRoomForCode(data.pending_room || resolvedAcc.rooms?.[0] || { slug: "", name: "Workspace" });
+      setGoogleAccount(resolvedAcc);
+      setLoginAlert(null);
+      setStep("rooms");
+      return;
+    }
+
     if (data?.entry_blocked?.detail) {
+      setPendingRoomForCode(null);
       setLoginAlert({
         type: data.entry_blocked.status === "pending" ? "quota" : "error",
         message: data.entry_blocked.detail,
@@ -461,16 +464,11 @@ export default function Login({ roomSlugOverride = null }) {
       return;
     }
 
-    if (data?.onboarding_payload?.status === "needs_onboarding") {
-      beginRoomOnboarding(data.onboarding_payload, resolvedAcc, "enter");
-      return;
-    }
-
     // Enforce 1 akun Google = 1 workspace:
-    // Kalo akun Google sudah punya room -> langsung masuk ke room tersebut.
     if (resolvedAcc.rooms.length > 0) {
       const boundRoom = resolvedAcc.rooms[0];
       if (targetRoomSlug && targetRoomSlug !== boundRoom.slug) {
+        setPendingRoomForCode(null);
         setLoginAlert({
           type: "error",
           message: `${t("auth_err_account_bound_prefix", "Akun")} ${resolvedAcc.email} ${t("auth_err_account_bound_mid", "sudah terdaftar di workspace")} "${boundRoom.name}". ${t("auth_err_account_bound_suffix", "1 akun Google hanya dapat masuk ke 1 workspace.")}`,
@@ -483,7 +481,8 @@ export default function Login({ roomSlugOverride = null }) {
       return;
     }
 
-    // Jika belum punya room sama sekali -> tampilkan opsi Masukan Undangan atau Buat Room Baru
+    // Tidak terdaftar / belum diundang oleh HR
+    setPendingRoomForCode(null);
     setGoogleAccount(resolvedAcc);
     setStep("rooms");
   };
@@ -658,42 +657,6 @@ export default function Login({ roomSlugOverride = null }) {
     }
   };
 
-  const beginRoomOnboarding = (data, acc, flowFallback, codeFallback = "") => {
-    const divisions = Array.isArray(data?.room?.divisions)
-      ? data.room.divisions.filter(Boolean)
-      : [];
-    const gp = data?.google_profile || {};
-    setGoogleAccount(acc);
-    setOnboardingCtx({
-      flow: data?.flow || flowFallback,
-      slug: data?.room?.slug || "",
-      roomName: data?.room?.brand_name || data?.room?.name || data?.room?.slug || "Workspace",
-      inviteCode: data?.invite_code || codeFallback || "",
-      divisions,
-      autoApproveEligible: Boolean(data?.auto_approve_eligible),
-      wasRemoved: Boolean(data?.was_removed),
-    });
-    setObName(gp.name || acc?.name || "");
-    setObDept(gp.department && divisions.includes(gp.department) ? gp.department : "");
-    setObTitle(gp.job_title || "");
-    setObPhone(gp.phone || "");
-    setObWorkMode(gp.work_mode || "On-site");
-    setObNote(gp.bio || "");
-    setLoginAlert(
-      data?.was_removed
-        ? {
-            type: "quota",
-            message: t(
-              "auth_alert_was_removed",
-              "Akun Anda sebelumnya telah dihapus dari workspace ini. Silakan lengkapi kembali data profil Anda untuk melanjutkan."
-            ),
-          }
-        : null
-    );
-    preloadRoute("/setup");
-    setStep("onboarding");
-  };
-
   const handleEnterRoom = async (roomSlug, accOverride = null) => {
     const acc = accOverride || googleAccount;
     if (!acc?.email) {
@@ -709,21 +672,17 @@ export default function Login({ roomSlugOverride = null }) {
         picture: acc.picture,
         idToken: acc.idToken || "",
       });
-      if (data?.status === "needs_onboarding") {
-        beginRoomOnboarding(data, acc, "enter");
-        return;
-      }
-      if (data?.status === "registered_pending") {
+      if (data?.requires_room_code || data?.status === "requires_room_code") {
+        setPendingRoomForCode(data.room || { slug: roomSlug, name: roomSlug });
         setGoogleAccount(acc);
-        setLoginAlert({ type: "quota", message: data.detail });
         setStep("rooms");
         return;
       }
+      setPendingRoomForCode(null);
       enterRoomSession(data.slug, data);
       toast.success(`${t("auth_welcome_to_prefix", "Selamat datang di")} ${data.workspace?.name || roomSlug}!`);
       const needsSetup =
-        (data?.user?.role === "super_admin" && data?.workspace?.onboarding_setup_completed === false) ||
-        (data?.user?.personal_setup_pending === true && data?.prefs?.personal_setup_completed !== true);
+        data?.user?.role === "super_admin" && data?.workspace?.onboarding_setup_completed === false;
       navigate(needsSetup ? `/w/${data.slug}/setup` : `/w/${data.slug}`, { replace: true });
     } catch (err) {
       const status = err?.response?.status;
@@ -745,7 +704,7 @@ export default function Login({ roomSlugOverride = null }) {
     e.preventDefault();
     const cleanCode = inviteCode.trim().toUpperCase();
     const cleanEmail = (googleAccount?.email || "").trim().toLowerCase();
-    if (!cleanCode) return toast.error(t("auth_err_enter_invite_code", "Masukkan kode undangan room."));
+    if (!cleanCode) return toast.error(t("auth_err_enter_invite_code", "Masukkan kode room yang diberikan tim HR."));
     if (!cleanEmail || !cleanEmail.includes("@")) {
       return toast.error(t("auth_err_signin_google_first", "Masuk dengan akun Google terlebih dahulu."));
     }
@@ -759,24 +718,16 @@ export default function Login({ roomSlugOverride = null }) {
         picture: googleAccount?.picture || "",
         idToken: googleAccount?.idToken || "",
       });
-      if (data?.status === "needs_onboarding") {
-        beginRoomOnboarding(data, googleAccount, "join_by_code", cleanCode);
-        return;
-      }
-      if (data?.status === "registered_pending") {
-        setLoginAlert({ type: "quota", message: data.detail });
-        toast.info(data.detail);
-        return;
-      }
+      setPendingRoomForCode(null);
+      setInviteCode("");
       enterRoomSession(data.slug, data);
       toast.success(`${t("auth_joined_room_prefix", "Berhasil bergabung ke room")} ${data.workspace?.name || data.slug}!`);
       const needsSetup =
-        (data?.user?.role === "super_admin" && data?.workspace?.onboarding_setup_completed === false) ||
-        (data?.user?.personal_setup_pending === true && data?.prefs?.personal_setup_completed !== true);
+        data?.user?.role === "super_admin" && data?.workspace?.onboarding_setup_completed === false;
       navigate(needsSetup ? `/w/${data.slug}/setup` : `/w/${data.slug}`, { replace: true });
     } catch (err) {
       const errStatus = err?.response?.data?.status;
-      const detail = errMsg(err, t("auth_err_join_invite_code", "Gagal bergabung dengan kode undangan."));
+      const detail = errMsg(err, t("auth_err_join_invite_code", "Gagal bergabung dengan kode room."));
       setLoginAlert({ type: errStatus === "pending" ? "quota" : "error", message: detail });
       toast.error(detail);
     } finally {
@@ -784,64 +735,10 @@ export default function Login({ roomSlugOverride = null }) {
     }
   };
 
-  const handleOnboardingSubmit = async (e) => {
-    e.preventDefault();
-    if (!googleAccount?.email || !onboardingCtx) return;
-    const requiresDivision = Array.isArray(onboardingCtx.divisions) && onboardingCtx.divisions.length > 0;
-    if (!obName.trim() || (requiresDivision && !obDept.trim()) || !obTitle.trim() || !obPhone.trim()) {
-      const msg = requiresDivision
-        ? t("auth_err_onboarding_req_div", "Nama lengkap, divisi, jabatan/posisi, dan nomor WhatsApp wajib diisi.")
-        : t("auth_err_onboarding_req", "Nama lengkap, jabatan/posisi, dan nomor WhatsApp wajib diisi.");
-      setLoginAlert({ type: "error", message: msg });
-      toast.error(msg);
-      return;
-    }
-    setBusyOnboarding(true);
-    setLoginAlert(null);
-    try {
-      const endpoint =
-        onboardingCtx.flow === "join_by_code"
-          ? "/saas/rooms/join-by-code"
-          : `/saas/rooms/${encodeURIComponent(onboardingCtx.slug)}/enter`;
-      const payload = {
-        ...(onboardingCtx.flow === "join_by_code" ? { invite_code: onboardingCtx.inviteCode } : {}),
-        email: googleAccount.email,
-        name: obName.trim(),
-        picture: googleAccount.picture || "",
-        idToken: googleAccount.idToken || "",
-        department: obDept.trim(),
-        job_title: obTitle.trim(),
-        phone: obPhone.trim(),
-        work_mode: obWorkMode || "On-site",
-        note: obNote.trim(),
-        profile_submitted: true,
-      };
-      const { data } = await api.post(endpoint, payload);
-      if (data?.status === "registered_pending") {
-        setOnboardingCtx(null);
-        setLoginAlert({ type: "quota", message: data.detail });
-        setStep("rooms");
-        toast.success(t("auth_onboarding_pending_toast", "Data diri terkirim! Menunggu persetujuan Super Admin room."));
-        return;
-      }
-      enterRoomSession(data.slug, data);
-      toast.success(`${t("auth_welcome_to_prefix", "Selamat datang di")} ${data.workspace?.name || onboardingCtx.roomName}!`);
-      navigate(
-        data?.user?.personal_setup_pending ? `/w/${data.slug}/setup` : `/w/${data.slug}`,
-        { replace: true }
-      );
-    } catch (err) {
-      const detail = errMsg(err, t("auth_err_save_onboarding", "Gagal menyimpan data profil anggota."));
-      setLoginAlert({ type: err?.response?.status === 402 ? "quota" : "error", message: detail });
-      toast.error(detail);
-    } finally {
-      setBusyOnboarding(false);
-    }
-  };
-
   const handleSwitchGoogleAccount = () => {
     setGoogleAccount(null);
-    setOnboardingCtx(null);
+    setPendingRoomForCode(null);
+    setInviteCode("");
     setStep("signin");
     setLoginAlert(null);
   };
@@ -865,7 +762,7 @@ export default function Login({ roomSlugOverride = null }) {
 
       {/* Right Auth / Room Picker Panel */}
       <div className="animate-login-card-enter flex w-full flex-col items-center justify-center px-3 py-6 sm:px-8 lg:w-[540px] lg:shrink-0 lg:overflow-y-auto scroll-thin">
-        <div className="w-full max-w-[440px] space-y-6">
+        <div className="w-full max-w-[440px] space-y-6 overflow-x-clip">
           {/* Top Brand Bar (Platform Wordmark Logo — configurable in Platform Owner Console) */}
           <div className="flex h-11 sm:h-12 items-center justify-center" data-testid="login-brand-bar">
             <img
@@ -889,7 +786,11 @@ export default function Login({ roomSlugOverride = null }) {
 
           {/* Step 1: Google-Only Sign In */}
           {step === "signin" && (
-            <div className="space-y-5 pt-2" data-testid="login-signin-step">
+            <div
+              key="login-step-signin"
+              className={`${hadStepSwitchRef.current ? "animate-oobe-step-prev " : ""}space-y-5 pt-2`}
+              data-testid="login-signin-step"
+            >
               <div className="text-center space-y-1.5">
                 <h1
                   className="text-3xl sm:text-[34px] font-extrabold tracking-tight text-ink leading-tight"
@@ -984,7 +885,7 @@ export default function Login({ roomSlugOverride = null }) {
 
           {/* Step 2: Post-Google Onboarding (Unbound: Invite Code or Create Room | Bound fallback on error) */}
           {step === "rooms" && googleAccount && (
-            <div className="space-y-5" data-testid="login-rooms-step">
+            <div key="login-step-rooms" className="animate-oobe-step-next space-y-5" data-testid="login-rooms-step">
               {/* Signed-in Google Profile Card */}
               <div className="flex items-center justify-between gap-3 rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-surface px-4 py-3 shadow-xs">
                 <div className="flex items-center gap-3 min-w-0">
@@ -1023,7 +924,60 @@ export default function Login({ roomSlugOverride = null }) {
                 </div>
               )}
 
-              {googleAccount.rooms.length > 0 ? (
+              {pendingRoomForCode ? (
+                /* Email sudah diundang HR -> Wajib masukkan Kode Room sekali pakai */
+                <div className="space-y-4" data-testid="hr-room-code-verification-panel">
+                  <div>
+                    <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-ink">
+                      Masukkan Kode Room
+                    </h1>
+                    <p className="mt-1 text-sm text-sub leading-relaxed">
+                      Email Anda telah terdaftar melalui undangan HR untuk{" "}
+                      <span className="font-bold text-ink">{pendingRoomForCode.name || "Workspace"}</span>. Masukkan Kode Room sekali pakai dari tim HR untuk langsung masuk.
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={handleJoinByCodeSubmit}
+                    className="rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-surface p-4 sm:p-5 space-y-3 shadow-xs"
+                    data-testid="onboarding-join-invite-card"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand/10 text-brand shrink-0">
+                        <Ticket size={18} />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="text-sm font-extrabold text-ink">Verifikasi Kode Room</h2>
+                        <p className="text-xs text-sub mt-0.5">
+                          Kode ini hanya diperlukan saat masuk pertama kali dan langsung diganti otomatis setelah disalin/digunakan.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        required
+                        autoFocus
+                        value={inviteCode}
+                        onChange={(e) => setInviteCode(e.target.value.replace(/\s+/g, "").toUpperCase())}
+                        placeholder="Kode room (cth: ASLI-9F2A#1)"
+                        className="h-11 flex-1 rounded-full border border-border bg-surface2/60 px-4 font-sans text-sm font-bold uppercase tracking-wide text-ink placeholder:normal-case placeholder:font-normal placeholder:tracking-normal placeholder:text-sub/70 outline-none focus:border-brand tabular-nums"
+                        data-testid="join-invite-code-input"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyJoinCode || !inviteCode.trim()}
+                        data-testid="join-code-submit-btn"
+                        className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                      >
+                        <span>{busyJoinCode ? t("auth_processing_btn", "Memproses...") : "Masuk Workspace"}</span>
+                        <ArrowRight size={14} />
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              ) : googleAccount.rooms.length > 0 ? (
                 /* Fallback only shown if bound room blocked (quota/suspended/wrong URL) */
                 <div className="space-y-4">
                   <div>
@@ -1096,18 +1050,18 @@ export default function Login({ roomSlugOverride = null }) {
                   })}
                 </div>
               ) : (
-                /* Akun Google belum memiliki room -> hanya opsi Masukan Undangan atau Buat Room Baru */
+                /* Email belum diundang melalui fitur HR */
                 <div className="space-y-4">
                   <div>
                     <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-ink">
-                      {t("auth_unbound_welcome_title", "Selamat datang!")}
+                      Akses Khusus Undangan HR
                     </h1>
                     <p className="mt-1 text-sm text-sub leading-relaxed">
-                      {t("auth_unbound_welcome_desc", "Akun Google ini belum terdaftar di workspace mana pun. Masukkan kode undangan room atau buat workspace baru.")}
+                      Hanya email yang telah diundang melalui fitur <span className="font-semibold text-ink">HR Hub</span> yang dapat masuk ke workspace ini. Silakan hubungi tim HR untuk mendaftarkan email Anda dan mendapatkan Kode Room.
                     </p>
                   </div>
 
-                  {/* Opsi 1: Masukan Kode Undangan / Invitation */}
+                  {/* Form Kode Room tetap disediakan bila HR baru saja mengundang email ini */}
                   <form
                     onSubmit={handleJoinByCodeSubmit}
                     className="rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-surface p-4 sm:p-5 space-y-3 shadow-xs"
@@ -1118,9 +1072,9 @@ export default function Login({ roomSlugOverride = null }) {
                         <Ticket size={18} />
                       </div>
                       <div className="min-w-0">
-                        <h2 className="text-sm font-extrabold text-ink">{t("auth_invite_card_title", "Masukan Undangan / Invitation")}</h2>
+                        <h2 className="text-sm font-extrabold text-ink">Sudah Diundang HR & Punya Kode Room?</h2>
                         <p className="text-xs text-sub mt-0.5">
-                          {t("auth_invite_card_desc", "Masukkan kode undangan unik room yang diberikan Admin perusahaan Anda.")}
+                          Masukkan Kode Room dari tim HR untuk akun email yang sudah diundang.
                         </p>
                       </div>
                     </div>
@@ -1131,7 +1085,7 @@ export default function Login({ roomSlugOverride = null }) {
                         required
                         value={inviteCode}
                         onChange={(e) => setInviteCode(e.target.value.replace(/\s+/g, "").toUpperCase())}
-                        placeholder={t("auth_invite_code_placeholder", "Kode undangan (cth: ASLI-9F2A#1)")}
+                        placeholder="Kode room (cth: ASLI-9F2A#1)"
                         className="h-11 flex-1 rounded-full border border-border bg-surface2/60 px-4 font-sans text-sm font-bold uppercase tracking-wide text-ink placeholder:normal-case placeholder:font-normal placeholder:tracking-normal placeholder:text-sub/70 outline-none focus:border-brand tabular-nums"
                         data-testid="join-invite-code-input"
                       />
@@ -1141,207 +1095,30 @@ export default function Login({ roomSlugOverride = null }) {
                         data-testid="join-code-submit-btn"
                         className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                       >
-                        <span>{busyJoinCode ? t("auth_processing_btn", "Memproses...") : t("auth_join_room_btn", "Gabung Room")}</span>
+                        <span>{busyJoinCode ? t("auth_processing_btn", "Memproses...") : "Gabung Room"}</span>
                         <ArrowRight size={14} />
                       </button>
                     </div>
                   </form>
 
-                  <div className="flex items-center gap-3 py-0.5">
-                    <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-sub">{t("auth_or_divider", "atau")}</span>
-                    <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                  </div>
-
-                  {/* Opsi 2: Buat Workspace / Room Baru */}
-                  <button
-                    type="button"
-                    onClick={() => setCreateRoomOpen(true)}
-                    data-testid="picker-create-room-btn"
-                    className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-amber-300 bg-amber-50/90 dark:bg-amber-950/30 dark:border-amber-700/60 px-4 text-sm font-bold text-ink hover:bg-amber-100/80 transition-colors cursor-pointer"
-                  >
-                    <Plus size={16} />
-                    <span>{t("auth_create_room_btn", "Buat workspace / room baru")}</span>
-                  </button>
+                  {googleAccount.is_platform_owner && (
+                    <button
+                      type="button"
+                      onClick={() => setCreateRoomOpen(true)}
+                      data-testid="picker-create-room-btn"
+                      className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-amber-300 bg-amber-50/90 dark:bg-amber-950/30 dark:border-amber-700/60 px-4 text-sm font-bold text-ink hover:bg-amber-100/80 transition-colors cursor-pointer"
+                    >
+                      <Plus size={16} />
+                      <span>{t("auth_create_room_btn", "Buat workspace / room baru")}</span>
+                    </button>
+                  )}
                 </div>
               )}
 
               <div className="flex items-center justify-center gap-2 pt-1 text-xs text-sub">
                 <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
-                <span>{t("auth_single_room_rule", "1 akun Google hanya dapat masuk ke 1 workspace room.")}</span>
+                <span>Hanya email undangan HR + Kode Room yang dapat masuk.</span>
               </div>
-            </div>
-          )}
-
-          {/* Step 3: Wajib Lengkapi Data Diri Sebelum Masuk Room */}
-          {step === "onboarding" && googleAccount && onboardingCtx && (
-            <div className="space-y-4" data-testid="login-onboarding-step">
-              <div className="flex items-center justify-between gap-3 rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-surface px-4 py-3 shadow-xs">
-                <div className="flex items-center gap-3 min-w-0">
-                  <Avatar
-                    user={{ name: googleAccount.name, avatar: googleAccount.picture }}
-                    size={38}
-                    showStatus={false}
-                  />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-ink">{googleAccount.name}</p>
-                    <p className="truncate text-xs text-sub">{googleAccount.email}</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOnboardingCtx(null);
-                    setStep("rooms");
-                    setLoginAlert(null);
-                  }}
-                  className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-sub hover:text-ink cursor-pointer"
-                >
-                  <ArrowLeft size={13} />
-                  <span>{t("auth_back_btn", "Kembali")}</span>
-                </button>
-              </div>
-
-              <div>
-                <h1 className="text-2xl font-extrabold tracking-tight text-ink">{t("auth_onboarding_title", "Lengkapi Data Profil")}</h1>
-                <p className="mt-1 text-xs text-sub leading-relaxed">
-                  {onboardingCtx.autoApproveEligible ? (
-                    <>{t("auth_onboarding_desc_auto", "Isi data diri Anda untuk langsung masuk ke")} <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
-                  ) : onboardingCtx.slug === "asli-workspace" ? (
-                    <>{t("auth_onboarding_desc_domain_prefix", "Akun di luar")} <span className="font-semibold text-ink">@asliri.id</span> {t("auth_onboarding_desc_domain_mid", "wajib mengisi data diri dan menunggu approval Super Admin sebelum masuk ke")} <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
-                  ) : (
-                    <>{t("auth_onboarding_desc_approval", "Lengkapi data diri Anda dan tunggu approval Super Admin sebelum masuk ke")} <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
-                  )}
-                </p>
-              </div>
-
-              {loginAlert && (
-                <div
-                  className={`flex items-start gap-2.5 rounded-2xl border p-3 text-xs font-medium ${
-                    loginAlert.type === "quota"
-                      ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
-                      : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200"
-                  }`}
-                >
-                  <ShieldAlert size={15} className="shrink-0 mt-0.5" />
-                  <p className="leading-relaxed">{loginAlert.message}</p>
-                </div>
-              )}
-
-              <form onSubmit={handleOnboardingSubmit} className="space-y-3 rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-surface p-4 sm:p-5 shadow-xs">
-                <label className="block text-xs font-semibold text-sub">
-                  {t("auth_onboarding_name_label", "Nama Lengkap *")}
-                  <input
-                    type="text"
-                    required
-                    value={obName}
-                    onChange={(e) => setObName(e.target.value)}
-                    placeholder={t("auth_onboarding_name_placeholder", "Nama lengkap sesuai identitas tim")}
-                    className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
-                    data-testid="onboarding-name-input"
-                  />
-                </label>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="text-xs font-semibold text-sub">
-                    <span>
-                      {(onboardingCtx.divisions || []).length > 0
-                        ? t("auth_onboarding_dept_req_label", "Divisi *")
-                        : t("auth_onboarding_dept_opt_label", "Divisi / Tim (Opsional)")}
-                    </span>
-                    <div className="mt-1.5">
-                      {(onboardingCtx.divisions || []).length > 0 ? (
-                        <AppSelect
-                          value={obDept}
-                          onValueChange={setObDept}
-                          options={(onboardingCtx.divisions || []).map((d) => ({ value: d, label: d }))}
-                          placeholder={t("auth_onboarding_dept_select_ph", "Pilih divisi")}
-                          data-testid="onboarding-dept-select"
-                        />
-                      ) : (
-                        <input
-                          type="text"
-                          value={obDept}
-                          onChange={(e) => setObDept(e.target.value)}
-                          placeholder={t("auth_onboarding_dept_input_ph", "Opsional (belum ada divisi)")}
-                          className="h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
-                          data-testid="onboarding-dept-input"
-                        />
-                      )}
-                    </div>
-                  </div>
-                  <div className="text-xs font-semibold text-sub">
-                    <span>{t("auth_onboarding_workmode_label", "Mode Kerja *")}</span>
-                    <div className="mt-1.5">
-                      <AppSelect
-                        value={obWorkMode}
-                        onValueChange={setObWorkMode}
-                        options={[
-                          { value: "On-site", label: t("auth_workmode_onsite", "On-site") },
-                          { value: "Hybrid", label: t("auth_workmode_hybrid", "Hybrid") },
-                          { value: "Remote", label: t("auth_workmode_remote", "Remote") },
-                        ]}
-                        placeholder={t("auth_onboarding_workmode_ph", "Pilih mode kerja")}
-                        data-testid="onboarding-workmode-select"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <label className="block text-xs font-semibold text-sub">
-                  {t("auth_onboarding_title_label", "Jabatan / Posisi *")}
-                  <input
-                    type="text"
-                    required
-                    value={obTitle}
-                    onChange={(e) => setObTitle(e.target.value)}
-                    placeholder={t("auth_onboarding_title_ph", "Contoh: Product Manager, Backend Engineer")}
-                    className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
-                    data-testid="onboarding-title-input"
-                  />
-                </label>
-
-                <label className="block text-xs font-semibold text-sub">
-                  {t("auth_onboarding_phone_label", "Nomor WhatsApp / Telepon *")}
-                  <input
-                    type="tel"
-                    required
-                    value={obPhone}
-                    onChange={(e) => setObPhone(e.target.value)}
-                    placeholder={t("auth_onboarding_phone_ph", "Contoh: 081234567890")}
-                    className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand tabular-nums"
-                    data-testid="onboarding-phone-input"
-                  />
-                </label>
-
-                <label className="block text-xs font-semibold text-sub">
-                  {t("auth_onboarding_note_label", "Catatan Singkat (Opsional)")}
-                  <input
-                    type="text"
-                    value={obNote}
-                    onChange={(e) => setObNote(e.target.value)}
-                    placeholder={t("auth_onboarding_note_ph", "Peran atau tim yang dituju")}
-                    className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
-                    data-testid="onboarding-note-input"
-                  />
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={busyOnboarding}
-                  data-testid="onboarding-submit-btn"
-                  className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-brand px-5 text-sm font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-60 cursor-pointer"
-                >
-                  <span>
-                    {busyOnboarding
-                      ? t("auth_onboarding_saving_btn", "Menyimpan Profil...")
-                      : onboardingCtx.autoApproveEligible
-                      ? t("auth_onboarding_enter_btn", "Simpan Data & Masuk Workspace")
-                      : t("auth_onboarding_submit_btn", "Kirim Data & Ajukan Persetujuan")}
-                  </span>
-                  <ArrowRight size={15} />
-                </button>
-              </form>
             </div>
           )}
         </div>

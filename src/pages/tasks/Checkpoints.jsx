@@ -2149,8 +2149,13 @@ export default function Checkpoints({ t, ro, patch, reload, members, emptyMessag
   const doneCount = cps.filter((c) => c.done).length;
   const activeIdx = cps.findIndex((c) => !c.done);
   const approvalCount = (t.approvals?.approved_by || t.approval?.approved_by || []).length;
-  const approvalPct = t.status === "done" || approvalCount >= 2 ? 100 : approvalCount === 1 ? 50 : 0;
-  const computedProgress = approvalCount >= 2
+  const isLegalCard =
+    ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(String(t?.sales_task_kind || "").toLowerCase()) ||
+    t?.board_id === "brd_div_legal" ||
+    String(t?.department || "").trim().toLowerCase() === "legal";
+  const isFullyDone = t.status === "done" || (approvalCount >= 2 && !isLegalCard);
+  const approvalPct = isFullyDone ? 100 : approvalCount >= 2 ? 85 : approvalCount === 1 ? 50 : 0;
+  const computedProgress = isFullyDone
     ? 100
     : cps.length > 0
       ? Math.round((doneCount / cps.length) * 100)

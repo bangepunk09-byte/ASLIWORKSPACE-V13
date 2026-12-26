@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Smile, Sticker, Paperclip, Image as ImageIcon, BarChart3, ClipboardCheck, SendHorizonal, X, Search, Upload, FileText, Plus, Sparkles, Trash2, Palette, Users } from "lucide-react";
+import { Smile, Paperclip, Image as ImageIcon, BarChart3, ClipboardCheck, SendHorizonal, X, FileText, Plus, Sparkles, Users } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl, uploadFile, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_MB } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
@@ -10,386 +10,12 @@ import { fetchCircleCatalog } from "./CircleFeatureHub";
 import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../../components/SmartLinkPrompt";
 import { useDraftPersistence } from "../../hooks/useDraft";
 import { requestImageCrop } from "../../components/GlobalImageCropper";
+import UnifiedMediaPicker, { StickerTile, StickerMaker } from "./UnifiedMediaPicker";
 
+export { StickerTile, StickerMaker };
 export const EMOJIS = "😀 😄 😂 🥹 😊 😍 🤩 😎 🤔 😅 😴 😭 😡 👍 👎 👏 🙌 🙏 💪 👀 🔥 ✨ 🎉 💯 ✅ ❌ ❤️ 💙 💜 💚 💛 🧡 ☕ 🍜 🚀 💡 📌 📎 📅 ⏰ 🎨 🎬 📸 📣 🤝 🌿 ⭕".split(" ");
 
-export function StickerTile({ s, size = 96 }) {
-  if (s?.file_id) return <img src={fileUrl(s.file_id)} alt={s.name} style={{ width: size, height: size }} className="rounded-2xl object-cover shadow-sm" />;
-  return (
-    <span className="flex flex-col items-center justify-center rounded-3xl shadow-sm border border-black/5" style={{ width: size, height: size, background: s?.bg || "#FFF0F2" }}>
-      <span style={{ fontSize: size * 0.42, lineHeight: 1 }}>{s?.emoji || "✨"}</span>
-      <span className="mt-1 max-w-full truncate px-1 text-[10px] font-extrabold uppercase tracking-wide text-[#20283B]" style={{ fontSize: Math.max(9, size * 0.1) }}>{s?.name || "STICKER"}</span>
-    </span>
-  );
-}
 
-const STICKER_DRAFT_KEY = "circle_sticker_draft_v1";
-
-function readStickerDraft() {
-  try {
-    const raw = localStorage.getItem(STICKER_DRAFT_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return null;
-}
-
-export function StickerMaker({ onCreated, onClose }) {
-  const { t: tr } = useApp();
-  const initialDraft = readStickerDraft();
-  const [tab, setTab] = useState(initialDraft?.tab || "custom"); // "custom" | "image"
-  const [name, setName] = useState(initialDraft?.name ?? "SIAP MANDAN");
-  const [emoji, setEmoji] = useState(initialDraft?.emoji || "🫡");
-  const [bg, setBg] = useState(initialDraft?.bg || "#E0F2FE");
-  const [busy, setBusy] = useState(false);
-  const fileRef = useRef(null);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STICKER_DRAFT_KEY, JSON.stringify({ tab, name, emoji, bg }));
-    } catch {}
-  }, [tab, name, emoji, bg]);
-
-  const STICKER_COLORS = [
-    "#E0F2FE", "#FEF3C7", "#DCFCE7", "#F3E8FF",
-    "#FFEDD5", "#FEE2E2", "#E0E7FF", "#101522"
-  ];
-
-  const EMOJI_LIST = ["🫡", "🔥", "👀", "✅", "✏️", "🚀", "🏎️", "👍", "🚨", "☕", "💯", "⏰", "🤝", "😭", "🎉", "💡", "⭐", "💪", "🎨", "🚢", "🐛"];
-
-  const handleCreateCustom = async () => {
-    if (!name.trim()) return toast.error(tr("chat_sticker_err_text", "Ketik teks untuk stiker"));
-    setBusy(true);
-    try {
-      const { data } = await api.post("/stickers", {
-        name: name.trim().toUpperCase(),
-        emoji,
-        bg,
-        category: "Custom",
-        pack_id: "pk_custom"
-      });
-      try { localStorage.removeItem(STICKER_DRAFT_KEY); } catch {}
-      toast.success(tr("chat_sticker_created_ok", "Stiker kustom berhasil dibuat & tersimpan!"));
-      onCreated(data);
-      onClose();
-    } catch (e) {
-      toast.error(errMsg(e, tr("chat_sticker_create_err", "Gagal membuat stiker")));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleImageUpload = async (e) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    if (!f.type.startsWith("image/")) return toast.error(tr("chat_sticker_err_img", "Pilih file gambar"));
-    setBusy(true);
-    try {
-      const up = await uploadFile(f);
-      const { data } = await api.post("/stickers", {
-        file_id: up.id,
-        name: f.name.split(".")[0],
-        category: "Custom",
-        pack_id: "pk_custom"
-      });
-      try { localStorage.removeItem(STICKER_DRAFT_KEY); } catch {}
-      toast.success(tr("chat_sticker_img_ok", "Stiker gambar berhasil ditambahkan!"));
-      onCreated(data);
-      onClose();
-    } catch (er) {
-      toast.error(errMsg(er, tr("chat_sticker_img_err", "Gagal mengunggah stiker")));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="w-[320px] sm:w-[360px] p-1 space-y-3" data-testid="sticker-maker-modal">
-      <div className="flex items-center justify-between border-b pb-2">
-        <h4 className="flex items-center gap-1.5 text-sm font-bold text-ink">
-          <Sparkles size={16} className="text-brand" /> {tr("chat_sticker_maker_title", "Pembuat Stiker Kustom")}
-        </h4>
-        <button type="button" onClick={onClose} className="text-sub hover:text-ink"><X size={16} /></button>
-      </div>
-
-      <div className="flex rounded-xl bg-surface2 p-1 text-xs font-bold">
-        <button
-          type="button"
-          onClick={() => setTab("custom")}
-          className={`flex-1 rounded-lg py-1.5 transition-colors ${tab === "custom" ? "bg-surface text-brand shadow-xs" : "text-sub"}`}
-        >
-          {tr("chat_sticker_tab_text", "Desain Teks & Emoji")}
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("image")}
-          className={`flex-1 rounded-lg py-1.5 transition-colors ${tab === "image" ? "bg-surface text-brand shadow-xs" : "text-sub"}`}
-        >
-          {tr("chat_sticker_tab_img", "Unggah Gambar")}
-        </button>
-      </div>
-
-      {tab === "custom" ? (
-        <div className="space-y-3">
-          {/* Live Preview */}
-          <div className="flex flex-col items-center justify-center p-3 rounded-2xl border bg-surface2/40">
-            <span className="text-[11px] font-bold text-sub mb-2">{tr("chat_sticker_preview_label", "Live Preview:")}</span>
-            <StickerTile s={{ name: name || "TEKS STIKER", emoji, bg }} size={96} />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_sticker_text_label", "Teks / Pesan Stiker:")}</label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={tr("chat_sticker_text_ph", "mis. SIAP MANDAN, REVISI, APPROVED")}
-              maxLength={20}
-              className="h-9 w-full rounded-xl border bg-surface px-3 text-xs outline-none focus:border-brand font-semibold"
-              data-testid="sticker-name-input"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_sticker_emoji_label", "Pilih Ikon Emoji:")}</label>
-            <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto p-1 border rounded-xl bg-surface">
-              {EMOJI_LIST.map((em) => (
-                <button
-                  type="button"
-                  key={em}
-                  onClick={() => setEmoji(em)}
-                  className={`h-8 w-8 rounded-lg text-base transition-transform hover:scale-110 ${emoji === em ? "bg-brand/10 border border-brand" : "hover:bg-surface2"}`}
-                >
-                  {em}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_sticker_bg_label", "Warna Background:")}</label>
-            <div className="flex items-center gap-1.5">
-              {STICKER_COLORS.map((c) => (
-                <button
-                  type="button"
-                  key={c}
-                  onClick={() => setBg(c)}
-                  className={`h-6 w-6 rounded-full border transition-transform ${bg === c ? "ring-2 ring-brand ring-offset-2 scale-110" : ""}`}
-                  style={{ background: c }}
-                  aria-label={`${tr("chat_sticker_color_aria", "Warna")} ${c}`}
-                />
-              ))}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={busy || !name.trim()}
-            onClick={handleCreateCustom}
-            className="btn-accent w-full h-9 rounded-xl text-xs font-bold shadow-xs disabled:opacity-50"
-            data-testid="save-custom-sticker-btn"
-          >
-            {busy ? tr("chat_sticker_saving", "Menyimpan...") : tr("chat_sticker_save_btn", "Simpan & Gunakan Stiker")}
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-3 text-center py-4">
-          <input ref={fileRef} type="file" accept="image/*" hidden onChange={handleImageUpload} />
-          <div className="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-6 bg-surface2/30">
-            <Upload size={28} className="mx-auto text-brand mb-2" />
-            <p className="text-xs font-bold text-ink">{tr("chat_sticker_upload_title", "Unggah Gambar dari Perangkat")}</p>
-            <p className="text-[11px] text-sub mt-1">{tr("chat_sticker_upload_desc", "Format PNG, JPG, GIF, atau WebP")}</p>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => fileRef.current?.click()}
-              className="btn-accent mt-3 h-9 px-4 text-xs font-bold"
-              data-testid="upload-image-sticker-btn"
-            >
-              {busy ? tr("chat_sticker_uploading", "Mengunggah...") : tr("chat_sticker_pick_img", "Pilih File Gambar")}
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-let STICKERS_CACHE = null;
-try {
-  const saved = localStorage.getItem("circle_stickers_cache");
-  if (saved) STICKERS_CACHE = JSON.parse(saved);
-} catch {}
-
-function normalizeStickerCategory(cat) {
-  const raw = String(cat || "").trim();
-  return raw.toLowerCase() === "kustom" || raw.toLowerCase() === "custom" ? "Custom" : raw;
-}
-
-function StickerPicker({ onPick }) {
-  const { subscribe, t: tr } = useApp();
-  const [data, setData] = useState(STICKERS_CACHE);
-  const [cat, setCat] = useState(() => STICKERS_CACHE?.packs?.[0]?.category || "Kerja & Memes");
-  const [q, setQ] = useState("");
-  const [makerOpen, setMakerOpen] = useState(false);
-
-  const load = () =>
-    api.get("/stickers").then((r) => {
-      setData(r.data);
-      STICKERS_CACHE = r.data;
-      try { localStorage.setItem("circle_stickers_cache", JSON.stringify(r.data)); } catch {}
-      if (r.data?.packs?.length) {
-        setCat((prev) => {
-          const validCats = new Set(r.data.packs.map((p) => p.category || p.name));
-          return prev && validCats.has(prev) ? prev : (r.data.packs[0]?.category || "Kerja & Memes");
-        });
-      }
-    }).catch(() => {});
-
-  useEffect(() => {
-    load();
-    return subscribe?.((e) => {
-      if (e?.type === "stickers:changed") load();
-    });
-  }, [subscribe]);
-
-  if (makerOpen) {
-    return (
-      <StickerMaker
-        onCreated={(stk) => {
-          setMakerOpen(false);
-          if (stk) {
-            setData((prev) => {
-              const base = prev || { packs: [], stickers: [] };
-              const next = {
-                ...base,
-                stickers: [stk, ...(base.stickers || []).filter((x) => x.id !== stk.id)]
-              };
-              STICKERS_CACHE = next;
-              try { localStorage.setItem("circle_stickers_cache", JSON.stringify(next)); } catch {}
-              return next;
-            });
-            setCat("Custom");
-            load();
-            onPick(stk);
-          }
-        }}
-        onClose={() => setMakerOpen(false)}
-      />
-    );
-  }
-
-  if (!data) return <div className="h-64 w-[320px] rounded-2xl bg-surface2" />;
-
-  const byId = Object.fromEntries((data.stickers || []).map((s) => [s.id, s]));
-  const cats = [...new Set((data.packs || []).map((p) => p.category || p.name))];
-  const normCat = normalizeStickerCategory(cat);
-  const list = q
-    ? (data.stickers || []).filter(
-        (s) => s.name?.toLowerCase().includes(q.toLowerCase()) || s.category?.toLowerCase().includes(q.toLowerCase())
-      )
-    : (data.stickers || []).filter((s) => {
-        const sCat = normalizeStickerCategory(s.category);
-        return sCat === normCat || (normCat === "Custom" && s.pack_id === "pk_custom") || (!s.category && cat === "Kerja & Memes");
-      });
-
-  const handleDeleteSticker = async (e, stkId) => {
-    e.stopPropagation();
-    try {
-      await api.delete(`/stickers/${stkId}`);
-      setData((prev) => {
-        if (!prev) return prev;
-        const next = { ...prev, stickers: (prev.stickers || []).filter((s) => s.id !== stkId) };
-        STICKERS_CACHE = next;
-        try { localStorage.setItem("circle_stickers_cache", JSON.stringify(next)); } catch {}
-        return next;
-      });
-      toast.success(tr("chat_sticker_deleted_ok", "Stiker dihapus"));
-      load();
-    } catch (err) {
-      toast.error(errMsg(err));
-    }
-  };
-
-  return (
-    <div className="w-[310px] sm:w-[350px]" data-testid="sticker-picker">
-      <div className="flex items-center gap-2 rounded-xl border bg-surface2 px-2.5">
-        <Search size={14} className="text-sub" />
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder={tr("chat_sticker_search_ph", "Cari stiker...")}
-          className="h-9 flex-1 bg-transparent text-xs outline-none font-medium"
-          data-testid="sticker-search-input"
-        />
-        <button
-          type="button"
-          onClick={() => setMakerOpen(true)}
-          className="flex items-center gap-1 rounded-lg bg-brand/10 px-2 py-1 text-[11px] font-bold text-brand hover:bg-brand/20 transition-colors"
-          title={tr("chat_sticker_create_title", "Bikin stiker kustom baru")}
-          data-testid="sticker-create-btn"
-        >
-          <Plus size={13} />
-          <span>{tr("chat_sticker_create_btn", "Bikin")}</span>
-        </button>
-      </div>
-
-      {!q && (
-        <div className="mt-2.5 flex gap-1 overflow-x-auto no-scrollbar pb-1">
-          {cats.map((c) => (
-            <button
-              type="button"
-              key={c}
-              onClick={() => setCat(c)}
-              className={`whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-bold transition-all ${
-                cat === c ? "bg-brand text-white shadow-xs" : "bg-surface2 text-sub hover:text-ink"
-              }`}
-              data-testid={`sticker-cat-${c.replace(/\s/g, "-")}`}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="mt-2.5 grid max-h-64 grid-cols-4 gap-2 overflow-y-auto scroll-thin p-0.5">
-        {list.map((s) => (
-          <div key={s.id} className="group relative">
-            <button
-              type="button"
-              onClick={() => onPick(s)}
-              className="flex w-full items-center justify-center transition-transform hover:scale-105"
-              data-testid={`sticker-${s.id}`}
-              title={s.name}
-            >
-              <StickerTile s={s} size={68} />
-            </button>
-            {(s.category === "Custom" || s.category === "Kustom") && (
-              <button
-                type="button"
-                onClick={(e) => handleDeleteSticker(e, s.id)}
-                className="absolute -right-1 -top-1 hidden h-5 w-5 items-center justify-center rounded-full bg-rose-500 text-white shadow-md group-hover:flex"
-                title={tr("chat_sticker_delete_custom_title", "Hapus stiker kustom")}
-              >
-                <X size={11} />
-              </button>
-            )}
-          </div>
-        ))}
-        {!list.length && (
-          <div className="col-span-4 py-8 text-center">
-            <p className="text-xs font-semibold text-sub">{tr("chat_sticker_empty", "Belum ada stiker di kategori ini.")}</p>
-            <button
-              type="button"
-              onClick={() => setMakerOpen(true)}
-              className="mt-2 inline-flex items-center gap-1 rounded-xl bg-brand/10 px-3 py-1.5 text-xs font-bold text-brand hover:bg-brand/20"
-            >
-              <Plus size={13} /> {tr("chat_sticker_create_now", "Buat Stiker Sekarang")}
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 function isImageFile(file) {
   if (!file) return false;
@@ -410,6 +36,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState("actions");
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const ta = useRef(null);
@@ -1083,26 +710,27 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
             </button>
           )}
 
-          {/* Mobile consolidated '+' tools menu so textarea gets generous width */}
+          {/* Mobile consolidated '+' tools menu + unified Emoji/GIF/Sticker button */}
           <Popover open={mobileToolsOpen} onOpenChange={(o) => { if (o) playSound("pop"); setMobileToolsOpen(o); if (o) setMobileTab("actions"); }}>
             <PopoverTrigger asChild>
               <button
                 type="button"
                 className="btn-ghost flex h-9 w-9 items-center justify-center text-sub hover:text-ink sm:hidden"
-                aria-label={tr("chat_composer_mobile_tools_aria", "Lampiran, emoji, & stiker")}
+                aria-label={tr("chat_composer_mobile_tools_aria", "Lampiran, emoji, GIF, & stiker")}
                 data-testid="mobile-composer-tools-btn"
               >
                 <Plus size={19} />
               </button>
             </PopoverTrigger>
-            <PopoverContent className="w-[min(20rem,calc(100vw-1.5rem))] bg-surface p-2.5 sm:hidden" align="start" sideOffset={8}>
-              <div className="mb-2 flex gap-1 rounded-xl bg-surface2 p-1 text-xs font-semibold">
-                <button type="button" onClick={() => setMobileTab("actions")} className={`flex-1 rounded-lg py-1.5 transition-colors ${mobileTab === "actions" ? "bg-surface text-ink shadow-xs font-bold" : "text-sub"}`}>{tr("chat_composer_mobile_menu", "Menu")}</button>
-                <button type="button" onClick={() => setMobileTab("emoji")} className={`flex-1 rounded-lg py-1.5 transition-colors ${mobileTab === "emoji" ? "bg-surface text-ink shadow-xs font-bold" : "text-sub"}`}>{tr("chat_composer_mobile_emoji", "Emoji")}</button>
-                <button type="button" onClick={() => setMobileTab("sticker")} className={`flex-1 rounded-lg py-1.5 transition-colors ${mobileTab === "sticker" ? "bg-surface text-ink shadow-xs font-bold" : "text-sub"}`}>{tr("chat_composer_mobile_sticker", "Stiker")}</button>
+            <PopoverContent className="w-[min(25rem,calc(100vw-1rem))] bg-surface p-0 overflow-hidden sm:hidden" align="start" sideOffset={8}>
+              <div className="p-2 pb-1.5 border-b border-border/70">
+                <div className="flex gap-1 rounded-xl bg-surface2 p-1 text-xs font-semibold">
+                  <button type="button" onClick={() => setMobileTab("actions")} className={`flex-1 rounded-lg py-1.5 transition-colors cursor-pointer ${mobileTab === "actions" ? "bg-surface text-ink shadow-xs font-bold" : "text-sub"}`}>{tr("chat_composer_mobile_menu", "Menu")}</button>
+                  <button type="button" onClick={() => setMobileTab("media")} className={`flex-1 rounded-lg py-1.5 transition-colors cursor-pointer ${mobileTab === "media" ? "bg-surface text-ink shadow-xs font-bold" : "text-sub"}`}>Emoji · GIF · Stiker</button>
+                </div>
               </div>
               {mobileTab === "actions" && (
-                <div className={`grid gap-2 ${conv.type === "group" ? "grid-cols-2" : "grid-cols-3"}`}>
+                <div className={`grid gap-2 p-2.5 ${conv.type === "group" ? "grid-cols-2" : "grid-cols-3"}`}>
                   <button
                     type="button"
                     onClick={() => { setMobileToolsOpen(false); imgRef.current?.click(); }}
@@ -1143,32 +771,48 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
                   </button>
                 </div>
               )}
-              {mobileTab === "emoji" && (
-                <div className="grid max-h-52 grid-cols-8 gap-1 overflow-y-auto" data-testid="mobile-emoji-picker">
-                  {EMOJIS.map((e) => (
-                    <button
-                      key={e}
-                      type="button"
-                      onClick={() => { playSound("pop"); setText((t) => t + e); }}
-                      className="flex h-8 w-full items-center justify-center rounded-lg text-lg hover:bg-surface2"
-                    >
-                      {e}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {mobileTab === "sticker" && (
-                <StickerPicker onPick={(s) => { setMobileToolsOpen(false); post({ type: "sticker", sticker_id: s.id, sticker: s, reply_to: reply?.id }).then((ok) => ok && onCancelReply?.()); }} />
+              {mobileTab === "media" && (
+                <UnifiedMediaPicker
+                  initialMode="sticker"
+                  onPickEmoji={(ch) => setText((t) => t + ch)}
+                  onPickSticker={(s) => {
+                    setMobileToolsOpen(false);
+                    post({ type: "sticker", sticker_id: s.id, sticker: s, reply_to: reply?.id }).then((ok) => ok && onCancelReply?.());
+                  }}
+                  onClose={() => setMobileToolsOpen(false)}
+                />
               )}
             </PopoverContent>
           </Popover>
 
-          {/* Desktop inline toolbar */}
+          {/* Desktop inline toolbar — unified WhatsApp-style Emoji + GIF + Sticker popup */}
           <div className="hidden sm:flex items-center">
-            <Popover><PopoverTrigger asChild><button className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label={tr("chat_composer_mobile_emoji", "Emoji")} data-testid="emoji-picker-btn"><Smile size={19} /></button></PopoverTrigger>
-              <PopoverContent className="w-72 max-w-[calc(100vw-2rem)] bg-surface p-2" align="start"><div className="grid grid-cols-8 gap-1" data-testid="emoji-picker">{EMOJIS.map((e) => <button key={e} onClick={() => { playSound("pop"); setText((t) => t + e); }} className="h-8 rounded-lg text-lg hover:bg-surface2">{e}</button>)}</div></PopoverContent></Popover>
-            <Popover><PopoverTrigger asChild><button className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label={tr("chat_composer_mobile_sticker", "Stiker")} data-testid="sticker-picker-btn"><Sticker size={19} /></button></PopoverTrigger>
-              <PopoverContent className="w-auto max-w-[calc(100vw-2rem)] bg-surface p-3" align="start"><StickerPicker onPick={(s) => post({ type: "sticker", sticker_id: s.id, sticker: s, reply_to: reply?.id }).then((ok) => ok && onCancelReply?.())} /></PopoverContent></Popover>
+            <Popover open={mediaPickerOpen} onOpenChange={(o) => { if (o) playSound("pop"); setMediaPickerOpen(o); }}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className={`btn-ghost flex h-10 w-10 items-center justify-center transition-colors cursor-pointer ${
+                    mediaPickerOpen ? "text-brand bg-brand/10" : "text-sub hover:text-ink"
+                  }`}
+                  title="Emoji, GIF & Stiker"
+                  aria-label="Emoji, GIF & Stiker"
+                  data-testid="emoji-picker-btn"
+                >
+                  <Smile size={19} />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto max-w-[calc(100vw-1.5rem)] bg-surface p-0 overflow-hidden rounded-2xl" align="start" sideOffset={8}>
+                <UnifiedMediaPicker
+                  initialMode="emoji"
+                  onPickEmoji={(ch) => setText((t) => t + ch)}
+                  onPickSticker={(s) => {
+                    setMediaPickerOpen(false);
+                    post({ type: "sticker", sticker_id: s.id, sticker: s, reply_to: reply?.id }).then((ok) => ok && onCancelReply?.());
+                  }}
+                  onClose={() => setMediaPickerOpen(false)}
+                />
+              </PopoverContent>
+            </Popover>
             <button type="button" onClick={() => imgRef.current.click()} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label={tr("chat_composer_attach_img_aria", "Lampirkan gambar")} data-testid="attach-image-btn"><ImageIcon size={19} /></button>
             <button type="button" onClick={() => fileRef.current.click()} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label={tr("chat_composer_attach_file_aria", "Lampirkan file")} data-testid="attach-file-btn"><Paperclip size={19} /></button>
             {conv.type === "group" && <button type="button" onClick={onPoll} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub hover:text-brand" title={tr("chat_composer_poll_title", "Buat Polling")} aria-label={tr("chat_composer_poll_aria", "Buat polling")} data-testid="composer-poll-btn"><BarChart3 size={19} /></button>}

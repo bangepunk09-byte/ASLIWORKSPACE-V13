@@ -20,6 +20,53 @@ export const INITIAL_PLATFORM_OWNER_EMAILS = [
   { email: "bangepunk09@gmail.com", name: "Bang Epunk" },
 ];
 
+export const VALID_THEME_TRANSITION_MODES = [
+  "circular",
+  "curtain_down",
+  "curtain_right",
+  "diagonal",
+  "crossfade",
+  "blur_bloom",
+] as const;
+
+export type ThemeTransitionMode = (typeof VALID_THEME_TRANSITION_MODES)[number];
+
+export function sanitizeThemeTransitionMode(raw: unknown): ThemeTransitionMode {
+  const val = String(raw ?? "").trim().toLowerCase();
+  if ((VALID_THEME_TRANSITION_MODES as readonly string[]).includes(val)) {
+    return val as ThemeTransitionMode;
+  }
+  return "circular";
+}
+
+export const VALID_THEME_TRANSITION_DURATIONS = ["fast", "medium", "slow", "custom"] as const;
+export type ThemeTransitionDuration = (typeof VALID_THEME_TRANSITION_DURATIONS)[number];
+
+const THEME_TRANSITION_PRESET_MS: Record<ThemeTransitionDuration, number> = {
+  fast: 260,
+  medium: 520,
+  slow: 920,
+  custom: 520,
+};
+
+export function sanitizeThemeTransitionDuration(raw: unknown): ThemeTransitionDuration {
+  const val = String(raw ?? "").trim().toLowerCase();
+  if ((VALID_THEME_TRANSITION_DURATIONS as readonly string[]).includes(val)) {
+    return val as ThemeTransitionDuration;
+  }
+  return "medium";
+}
+
+export function sanitizeThemeTransitionDurationMs(
+  raw: unknown,
+  preset: ThemeTransitionDuration = "medium"
+): number {
+  const fallback = THEME_TRANSITION_PRESET_MS[preset] ?? 520;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  return Math.max(150, Math.min(2000, Math.round(num)));
+}
+
 export interface PlatformLoginBranding {
   logo_url: string;
   logo_file_id?: string | null;
@@ -27,9 +74,29 @@ export interface PlatformLoginBranding {
   favicon_file_id?: string | null;
   hero_image_url: string;
   hero_image_file_id?: string | null;
+  wrapped_banner_url: string;
+  wrapped_banner_file_id?: string | null;
+  game_hub_title: string;
+  game_name: string;
+  game_brand_prefix: string;
+  game_brand_accent: string;
+  game_description: string;
+  game_cover_url: string;
+  game_cover_file_id?: string | null;
+  game_logo_url: string;
+  game_logo_file_id?: string | null;
+  game_mascot_url: string;
+  game_mascot_file_id?: string | null;
+  game_planet_url: string;
+  game_planet_file_id?: string | null;
+  game_join_base_url: string;
+  game_join_path: GameJoinPath;
   heading: string;
   subtitle: string;
   footer_note: string;
+  theme_transition_mode: ThemeTransitionMode;
+  theme_transition_duration: ThemeTransitionDuration;
+  theme_transition_duration_ms: number;
   updated_at?: string;
   updated_by?: string;
 }
@@ -41,9 +108,30 @@ export const DEFAULT_PLATFORM_LOGIN_BRANDING: PlatformLoginBranding = {
   favicon_file_id: null,
   hero_image_url: DEFAULT_PLATFORM_LOGIN_HERO_IMAGE,
   hero_image_file_id: null,
+  wrapped_banner_url: "",
+  wrapped_banner_file_id: null,
+  game_hub_title: "Game",
+  game_name: "ASLISPACE LIVE QUIZ",
+  game_brand_prefix: "ASLISPACE",
+  game_brand_accent: "LIVE QUIZ",
+  game_description:
+    "Pilih kuis siap pakai atau buat baru, buka radar lobi QR Code (peserta HP langsung masuk tanpa login & pilih avatar), lalu bagikan gambar podium pemenang ke Beranda.",
+  game_cover_url: "",
+  game_cover_file_id: null,
+  game_logo_url: "",
+  game_logo_file_id: null,
+  game_mascot_url: "",
+  game_mascot_file_id: null,
+  game_planet_url: "",
+  game_planet_file_id: null,
+  game_join_base_url: "",
+  game_join_path: "/play",
   heading: "Selamat Datang Kembali",
   subtitle: "",
   footer_note: "Autentikasi Google terisolasi aman per workspace room.",
+  theme_transition_mode: "circular",
+  theme_transition_duration: "medium",
+  theme_transition_duration_ms: 520,
 };
 
 export function sanitizePlatformLoginBrandingUrl(
@@ -57,7 +145,11 @@ export function sanitizePlatformLoginBrandingUrl(
     if (str.includes("..") || str.includes("\\")) return null;
     return str;
   }
-  if (/^\/api\/platform-branding\/file\/(loginlogo|favicon|loginhero)_[a-zA-Z0-9_-]{6,80}$/.test(str)) {
+  if (
+    /^\/api\/platform-branding\/file\/(loginlogo|favicon|loginhero|wrappedbanner|gamecover|gamelogo|gamemascot|gameplanet)_[a-zA-Z0-9_-]{6,80}$/.test(
+      str
+    )
+  ) {
     return str;
   }
   try {
@@ -71,6 +163,35 @@ export function sanitizePlatformLoginBrandingUrl(
   return null;
 }
 
+export type GameJoinPath = "/play" | "/j" | "/quiz/join";
+
+export function sanitizeGameJoinPath(raw: unknown): GameJoinPath {
+  const s = String(raw ?? "").trim();
+  if (s === "/play" || s === "/j" || s === "/quiz/join") return s;
+  return "/play";
+}
+
+export function sanitizeGameJoinBaseUrl(raw: unknown): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  if (trimmed.length > 260 || /[\r\n\0\s]/.test(trimmed)) return null;
+  const hasScheme = trimmed.includes("://");
+  if (!hasScheme && trimmed.includes(":") && !/^[a-zA-Z0-9.-]+:\d{1,5}(\/.*)?$/.test(trimmed)) {
+    return null;
+  }
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || (!host.includes(".") && host !== "localhost")) return null;
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return null;
+  }
+}
+
 export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding {
   const safeLogo =
     sanitizePlatformLoginBrandingUrl(raw?.logo_url, DEFAULT_PLATFORM_LOGIN_LOGO) || DEFAULT_PLATFORM_LOGIN_LOGO;
@@ -79,12 +200,53 @@ export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding 
   const safeHeroImage =
     sanitizePlatformLoginBrandingUrl(raw?.hero_image_url, DEFAULT_PLATFORM_LOGIN_HERO_IMAGE) ||
     DEFAULT_PLATFORM_LOGIN_HERO_IMAGE;
+  const cleanOptionalUrl = (v: unknown) => {
+    const trimmed = String(v ?? "").trim();
+    return trimmed ? sanitizePlatformLoginBrandingUrl(trimmed, "") || "" : "";
+  };
+  const safeWrappedBanner = cleanOptionalUrl(raw?.wrapped_banner_url);
+  const safeGameCover = cleanOptionalUrl(raw?.game_cover_url);
+  const safeGameLogo = cleanOptionalUrl(raw?.game_logo_url);
+  const safeGameMascot = cleanOptionalUrl(raw?.game_mascot_url);
+  const safeGamePlanet = cleanOptionalUrl(raw?.game_planet_url);
+
   const rawHeading = typeof raw?.heading === "string" ? raw.heading.trim().slice(0, 80) : "";
   const rawSubtitle = typeof raw?.subtitle === "string" ? raw.subtitle.trim().slice(0, 160) : "";
   const rawFooter = typeof raw?.footer_note === "string" ? raw.footer_note.trim().slice(0, 180) : "";
+  const rawGameHubTitle =
+    typeof raw?.game_hub_title === "string" ? raw.game_hub_title.trim().slice(0, 60) : "";
+  const rawGameName =
+    typeof raw?.game_name === "string" ? raw.game_name.trim().slice(0, 80) : "";
+  const rawGameBrandPrefix =
+    typeof raw?.game_brand_prefix === "string" ? raw.game_brand_prefix.trim().slice(0, 40) : "";
+  const rawGameBrandAccent =
+    typeof raw?.game_brand_accent === "string" ? raw.game_brand_accent.trim().slice(0, 40) : "";
+  const rawGameDesc =
+    typeof raw?.game_description === "string" ? raw.game_description.trim().slice(0, 280) : "";
+
   const logoFileMatch = safeLogo.match(/^\/api\/platform-branding\/file\/(loginlogo_[a-zA-Z0-9_-]{6,80})$/);
   const faviconFileMatch = safeFavicon.match(/^\/api\/platform-branding\/file\/(favicon_[a-zA-Z0-9_-]{6,80})$/);
   const heroFileMatch = safeHeroImage.match(/^\/api\/platform-branding\/file\/(loginhero_[a-zA-Z0-9_-]{6,80})$/);
+  const wrappedBannerFileMatch = safeWrappedBanner.match(
+    /^\/api\/platform-branding\/file\/(wrappedbanner_[a-zA-Z0-9_-]{6,80})$/
+  );
+  const gameCoverFileMatch = safeGameCover.match(
+    /^\/api\/platform-branding\/file\/(gamecover_[a-zA-Z0-9_-]{6,80})$/
+  );
+  const gameLogoFileMatch = safeGameLogo.match(
+    /^\/api\/platform-branding\/file\/(gamelogo_[a-zA-Z0-9_-]{6,80})$/
+  );
+  const gameMascotFileMatch = safeGameMascot.match(
+    /^\/api\/platform-branding\/file\/(gamemascot_[a-zA-Z0-9_-]{6,80})$/
+  );
+  const gamePlanetFileMatch = safeGamePlanet.match(
+    /^\/api\/platform-branding\/file\/(gameplanet_[a-zA-Z0-9_-]{6,80})$/
+  );
+  const safeTransitionDuration = sanitizeThemeTransitionDuration(raw?.theme_transition_duration);
+  const safeTransitionDurationMs = sanitizeThemeTransitionDurationMs(
+    raw?.theme_transition_duration_ms,
+    safeTransitionDuration
+  );
   return {
     logo_url: safeLogo,
     logo_file_id: logoFileMatch ? logoFileMatch[1] : null,
@@ -92,9 +254,29 @@ export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding 
     favicon_file_id: faviconFileMatch ? faviconFileMatch[1] : null,
     hero_image_url: safeHeroImage,
     hero_image_file_id: heroFileMatch ? heroFileMatch[1] : null,
+    wrapped_banner_url: safeWrappedBanner,
+    wrapped_banner_file_id: wrappedBannerFileMatch ? wrappedBannerFileMatch[1] : null,
+    game_hub_title: rawGameHubTitle || DEFAULT_PLATFORM_LOGIN_BRANDING.game_hub_title,
+    game_name: rawGameName || DEFAULT_PLATFORM_LOGIN_BRANDING.game_name,
+    game_brand_prefix: rawGameBrandPrefix || DEFAULT_PLATFORM_LOGIN_BRANDING.game_brand_prefix,
+    game_brand_accent: rawGameBrandAccent || DEFAULT_PLATFORM_LOGIN_BRANDING.game_brand_accent,
+    game_description: rawGameDesc || DEFAULT_PLATFORM_LOGIN_BRANDING.game_description,
+    game_cover_url: safeGameCover,
+    game_cover_file_id: gameCoverFileMatch ? gameCoverFileMatch[1] : null,
+    game_logo_url: safeGameLogo,
+    game_logo_file_id: gameLogoFileMatch ? gameLogoFileMatch[1] : null,
+    game_mascot_url: safeGameMascot,
+    game_mascot_file_id: gameMascotFileMatch ? gameMascotFileMatch[1] : null,
+    game_planet_url: safeGamePlanet,
+    game_planet_file_id: gamePlanetFileMatch ? gamePlanetFileMatch[1] : null,
+    game_join_base_url: sanitizeGameJoinBaseUrl(raw?.game_join_base_url) || "",
+    game_join_path: sanitizeGameJoinPath(raw?.game_join_path),
     heading: rawHeading || DEFAULT_PLATFORM_LOGIN_BRANDING.heading,
     subtitle: rawSubtitle,
     footer_note: rawFooter || DEFAULT_PLATFORM_LOGIN_BRANDING.footer_note,
+    theme_transition_mode: sanitizeThemeTransitionMode(raw?.theme_transition_mode),
+    theme_transition_duration: safeTransitionDuration,
+    theme_transition_duration_ms: safeTransitionDurationMs,
     updated_at: typeof raw?.updated_at === "string" ? raw.updated_at : undefined,
     updated_by: typeof raw?.updated_by === "string" ? raw.updated_by : undefined,
   };
@@ -114,12 +296,19 @@ export interface SaaSPlan {
   features: string[];
 }
 
+export interface IssuedInviteCode {
+  code: string;
+  issued_at: string;
+  expires_at: string;
+}
+
 export interface RoomMeta {
   slug: string;
   name: string;
   brand_name: string;
   platform_handle?: string;
   invite_code: string;
+  issued_invite_codes?: IssuedInviteCode[];
   custom_domain: string;
   status: "active" | "suspended";
   plan_id: string;
@@ -581,6 +770,7 @@ export function createFreshRoomDb(params: {
       hr_enabled: true,
       sales_enabled: true,
       marketing_enabled: true,
+      studio_enabled: true,
       marketplace_enabled: true,
       asli_assistant_enabled: true,
       onboarding_setup_completed: false,
@@ -969,9 +1159,25 @@ export class SaaSPlatformManager {
     return {
       logo_url: clean.logo_url,
       favicon_url: clean.favicon_url,
+      hero_image_url: clean.hero_image_url,
+      wrapped_banner_url: clean.wrapped_banner_url,
+      game_hub_title: clean.game_hub_title,
+      game_name: clean.game_name,
+      game_brand_prefix: clean.game_brand_prefix,
+      game_brand_accent: clean.game_brand_accent,
+      game_description: clean.game_description,
+      game_cover_url: clean.game_cover_url,
+      game_logo_url: clean.game_logo_url,
+      game_mascot_url: clean.game_mascot_url,
+      game_planet_url: clean.game_planet_url,
+      game_join_base_url: clean.game_join_base_url,
+      game_join_path: clean.game_join_path,
       heading: clean.heading,
       subtitle: clean.subtitle,
       footer_note: clean.footer_note,
+      theme_transition_mode: clean.theme_transition_mode,
+      theme_transition_duration: clean.theme_transition_duration,
+      theme_transition_duration_ms: clean.theme_transition_duration_ms,
     };
   }
 
@@ -1417,6 +1623,18 @@ export class SaaSPlatformManager {
     return DEFAULT_ROOM_SLUG;
   }
 
+  private pruneIssuedInviteCodes(meta: RoomMeta): IssuedInviteCode[] {
+    const nowMs = Date.now();
+    const raw = Array.isArray(meta.issued_invite_codes) ? meta.issued_invite_codes : [];
+    const valid = raw.filter((entry) => {
+      if (!entry || typeof entry.code !== "string" || !entry.code.trim()) return false;
+      const exp = new Date(entry.expires_at || 0).getTime();
+      return !Number.isFinite(exp) || exp > nowMs;
+    });
+    meta.issued_invite_codes = valid.slice(-100);
+    return meta.issued_invite_codes;
+  }
+
   getAllInviteCodes(excludeSlug?: string): Set<string> {
     const codes = new Set<string>();
     const cleanExcl = excludeSlug ? slugifyRoom(excludeSlug) : "";
@@ -1424,6 +1642,11 @@ export class SaaSPlatformManager {
       if (cleanExcl && slug === cleanExcl) continue;
       const c = String(meta?.invite_code || "").trim().toUpperCase();
       if (c) codes.add(c);
+      const issued = this.pruneIssuedInviteCodes(meta);
+      for (const entry of issued) {
+        const ic = String(entry.code || "").trim().toUpperCase();
+        if (ic) codes.add(ic);
+      }
     }
     return codes;
   }
@@ -1439,6 +1662,68 @@ export class SaaSPlatformManager {
     meta.invite_code = nextCode;
     this.savePlatformState();
     return nextCode;
+  }
+
+  rotateRoomInviteCodeOnCopy(
+    slug: string,
+    copiedCodeRaw?: string
+  ): { copied_code: string; invite_code: string } | null {
+    const clean = slugifyRoom(slug);
+    const meta = this.roomsMeta[clean];
+    if (!meta) return null;
+    const issued = this.pruneIssuedInviteCodes(meta);
+    const currentCode = String(meta.invite_code || "").trim().toUpperCase();
+    const requestedCopied = String(copiedCodeRaw || "").trim().toUpperCase();
+    const effectiveCopied = requestedCopied && requestedCopied === currentCode ? requestedCopied : currentCode;
+
+    if (effectiveCopied) {
+      const alreadyIssued = issued.some((e) => String(e.code || "").trim().toUpperCase() === effectiveCopied);
+      if (!alreadyIssued) {
+        const nowMs = Date.now();
+        issued.push({
+          code: effectiveCopied,
+          issued_at: new Date(nowMs).toISOString(),
+          expires_at: new Date(nowMs + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+        meta.issued_invite_codes = issued.slice(-100);
+      }
+    }
+
+    const existingCodes = this.getAllInviteCodes();
+    if (currentCode) existingCodes.add(currentCode);
+    if (effectiveCopied) existingCodes.add(effectiveCopied);
+    const nextCode = generateInviteCode(clean, existingCodes);
+    meta.invite_code = nextCode;
+    this.savePlatformState();
+    return { copied_code: effectiveCopied, invite_code: nextCode };
+  }
+
+  consumeRoomInviteCode(slug: string, codeRaw: string): string | null {
+    const clean = slugifyRoom(slug);
+    const meta = this.roomsMeta[clean];
+    if (!meta) return null;
+    const targetCode = String(codeRaw || "").trim().toUpperCase();
+    if (!targetCode) return meta.invite_code || null;
+
+    const issued = this.pruneIssuedInviteCodes(meta);
+    const beforeLen = issued.length;
+    meta.issued_invite_codes = issued.filter(
+      (entry) => String(entry.code || "").trim().toUpperCase() !== targetCode
+    );
+    let changed = meta.issued_invite_codes.length !== beforeLen;
+
+    const currentCode = String(meta.invite_code || "").trim().toUpperCase();
+    if (currentCode === targetCode) {
+      const existingCodes = this.getAllInviteCodes();
+      existingCodes.add(currentCode);
+      meta.invite_code = generateInviteCode(clean, existingCodes);
+      changed = true;
+    }
+
+    if (changed) {
+      this.savePlatformState();
+    }
+    return meta.invite_code;
   }
 
   setCustomRoomInviteCode(slug: string, rawCode: string): { ok: boolean; invite_code?: string; error?: string } {
@@ -1525,12 +1810,18 @@ export class SaaSPlatformManager {
     return null;
   }
 
-  findRoomByInviteCode(code?: string | null): { slug: string; meta: RoomMeta; db: Record<string, any> } | null {
+  findRoomByInviteCode(
+    code?: string | null
+  ): { slug: string; meta: RoomMeta; db: Record<string, any>; matched_via: "active" | "issued" } | null {
     const clean = String(code || "").trim().toUpperCase();
     if (!clean) return null;
     for (const [slug, meta] of Object.entries(this.roomsMeta)) {
       if (String(meta.invite_code || "").trim().toUpperCase() === clean) {
-        return { slug, meta, db: this.getRoomDb(slug) };
+        return { slug, meta, db: this.getRoomDb(slug), matched_via: "active" };
+      }
+      const issued = this.pruneIssuedInviteCodes(meta);
+      if (issued.some((entry) => String(entry.code || "").trim().toUpperCase() === clean)) {
+        return { slug, meta, db: this.getRoomDb(slug), matched_via: "issued" };
       }
     }
     return null;
@@ -1956,25 +2247,18 @@ export class SaaSPlatformManager {
       if (matchedUser && (matchedUser.status === "inactive" || matchedUser.status === "rejected")) continue;
 
       const invited = (Array.isArray(rdb.invitations) ? rdb.invitations : []).find(
-        (inv: any) => !inv?.used && String(inv?.email || "").toLowerCase().trim() === cleanEmail
+        (inv: any) =>
+          !inv?.used &&
+          String(inv?.source || "").toLowerCase() === "hr" &&
+          String(inv?.email || "").toLowerCase().trim() === cleanEmail
       );
-      const allowedDomains = Array.isArray(rdb.workspace?.allowed_domains) ? rdb.workspace.allowed_domains : [];
-      const autoJoinDomain =
-        rdb.workspace?.auto_join_domain !== false &&
-        Boolean(domain) &&
-        allowedDomains.some((d: string) => String(d || "").toLowerCase().replace(/^@+/, "").trim() === domain);
 
-      if (!invited && !autoJoinDomain) continue;
-      if (!invited && deletedEmails.has(cleanEmail) && !autoJoinDomain) continue;
+      // Strict HR-only invite gate: uninvited domain emails are NOT auto-discovered
+      if (!invited) continue;
 
       candidates.push({
-        ...buildRoomCard(
-          slug,
-          meta,
-          invited ? "invited" : "domain_eligible",
-          invited?.role || "employee"
-        ),
-        _priority: invited ? 2 : 1,
+        ...buildRoomCard(slug, meta, "invited", invited?.role || "employee"),
+        _priority: 2,
       });
     }
 
@@ -2283,6 +2567,7 @@ export class SaaSPlatformManager {
         sales_enabled: rdb.workspace?.sales_enabled !== false,
         hr_enabled: rdb.workspace?.hr_enabled !== false,
         marketing_enabled: rdb.workspace?.marketing_enabled !== false,
+        studio_enabled: rdb.workspace?.studio_enabled !== false,
         marketplace_enabled: rdb.workspace?.marketplace_enabled !== false,
         asli_assistant_enabled: rdb.workspace?.asli_assistant_enabled !== false,
       },
@@ -2437,6 +2722,7 @@ export class SaaSPlatformManager {
           sales_enabled: rdb.workspace?.sales_enabled !== false,
           hr_enabled: rdb.workspace?.hr_enabled !== false,
           marketing_enabled: rdb.workspace?.marketing_enabled !== false,
+          studio_enabled: rdb.workspace?.studio_enabled !== false,
           marketplace_enabled: rdb.workspace?.marketplace_enabled !== false,
           asli_assistant_enabled: rdb.workspace?.asli_assistant_enabled !== false,
         },

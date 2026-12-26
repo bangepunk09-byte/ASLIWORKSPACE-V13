@@ -449,3 +449,252 @@ export async function downloadTaskDetailPDF({ task, userMap = {}, labelMap = {},
   const numSlug = String(task.number_str || task.id || "task").toLowerCase().replace(/[^a-z0-9]+/g, "-");
   doc.save(`asli-${numSlug}.pdf`);
 }
+
+export async function downloadSalesDailyTaskReportPDF(
+  summary,
+  { workspaceName = "aslispace" } = {}
+) {
+  if (!summary) return;
+  const { jsPDF, autoTable } = await loadPdfDeps();
+  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 14;
+  const contentWidth = pageWidth - marginX * 2;
+
+  const items = Array.isArray(summary.items) ? summary.items : [];
+  const total = summary.stats?.total ?? items.length;
+  const contacted = summary.stats?.contacted ?? items.filter((i) => i.contacted).length;
+  const respondedYes =
+    summary.stats?.responded_yes ?? items.filter((i) => i.responded === "yes").length;
+  const respondedNo =
+    summary.stats?.responded_no ?? items.filter((i) => i.responded === "no").length;
+  const uncontacted = summary.stats?.uncontacted ?? Math.max(0, total - contacted);
+  const progressPercent =
+    summary.stats?.progress_percent ?? (total > 0 ? Math.round((contacted / total) * 100) : 0);
+
+  const brandLabel = String(workspaceName || "aslispace").trim() || "aslispace";
+  const dispatchLabel =
+    summary.dispatch_mode === "auto_1700" ? "Otomatis 17:00 WIB" : "Laporan Langsung";
+  const salesName = String(summary.sales_name || "Sales").trim();
+  const salesRole = String(summary.sales_role || "").trim();
+  const dateLabel = String(summary.date_label || summary.task_date || "").trim();
+  const sentTime = String(summary.sent_time_wib || "").trim();
+  const nowStr = fmtDate(new Date().toISOString(), "d MMM yyyy HH:mm");
+
+  // Header eyebrow
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  doc.setTextColor(255, 83, 100);
+  doc.text(`${brandLabel.toUpperCase()} · RINGKASAN DAILY TASK · ${dispatchLabel.toUpperCase()}`, marginX, 14);
+
+  // Main title
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(15);
+  doc.setTextColor(15, 23, 42);
+  doc.text(salesRole ? `${salesName} — ${salesRole}` : salesName, marginX, 21);
+
+  // Subtitle metadata
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  const metaParts = [dateLabel, sentTime ? `Dikirim ${sentTime}` : ""].filter(Boolean);
+  if (Array.isArray(summary.recipient_names) && summary.recipient_names.length > 0) {
+    metaParts.push(`Penerima: ${summary.recipient_names.join(", ")}`);
+  }
+  doc.text(metaParts.join(" · "), marginX, 26.5);
+
+  // Divider
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.4);
+  doc.line(marginX, 29.5, pageWidth - marginX, 29.5);
+
+  let y = 34.5;
+
+  // Executive narrative
+  if (summary.narrative) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.2);
+    doc.setTextColor(30, 41, 59);
+    const narrativeLines = doc.splitTextToSize(String(summary.narrative), contentWidth);
+    doc.text(narrativeLines, marginX, y);
+    y += narrativeLines.length * 4.5 + 2;
+  }
+
+  if (summary.priority_highlight) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    const hlText = `Sorotan Respon: ${String(summary.priority_highlight)}`;
+    const hlLines = doc.splitTextToSize(hlText, contentWidth);
+    doc.text(hlLines, marginX, y);
+    y += hlLines.length * 4.2 + 2;
+  }
+
+  // 5-Card KPI Strip
+  const kpiCards = [
+    { label: "TOTAL KLIEN", value: String(total), color: [15, 23, 42] },
+    {
+      label: "SUDAH DIKONTAK",
+      value: `${contacted} (${progressPercent}%)`,
+      color: [255, 83, 100],
+    },
+    { label: "MERESPON", value: String(respondedYes), color: [5, 150, 105] },
+    { label: "TIDAK MERESPON", value: String(respondedNo), color: [225, 29, 72] },
+    { label: "BELUM DIKONTAK", value: String(uncontacted), color: [71, 85, 105] },
+  ];
+
+  const cardGap = 3;
+  const cardWidth = (contentWidth - cardGap * (kpiCards.length - 1)) / kpiCards.length;
+  const cardHeight = 14.5;
+
+  kpiCards.forEach((card, idx) => {
+    const cx = marginX + idx * (cardWidth + cardGap);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(cx, y, cardWidth, cardHeight, 2, 2, "FD");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(card.label, cx + 3, y + 5);
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11.5);
+    doc.setTextColor(card.color[0], card.color[1], card.color[2]);
+    doc.text(card.value, cx + 3, y + 11.5);
+  });
+
+  y += cardHeight + 5;
+
+  const getStatusLabel = (it) => {
+    if (!it.contacted) return "Belum Dikontak";
+    if (it.responded === "yes") return "Merespon";
+    if (it.responded === "no") return "Tidak Merespon";
+    return "Menunggu Respon";
+  };
+
+  const getChannelLabel = (it) => {
+    const ch =
+      it.contact_channel === "whatsapp"
+        ? "WhatsApp"
+        : it.contact_channel === "email"
+        ? "Email"
+        : it.contact_channel === "pipeline_followup"
+        ? "Sales Pipeline"
+        : "";
+    if (!ch && !it.contacted_time_wib) return "—";
+    return [ch, it.contacted_time_wib].filter(Boolean).join(" · ");
+  };
+
+  const tableRows = items.map((it, idx) => {
+    const taskLabel = it.linked_task_number
+      ? `${it.linked_task_number}${
+          typeof it.linked_task_progress === "number" ? ` (${it.linked_task_progress}%)` : ""
+        }`
+      : "—";
+    return [
+      String(idx + 1),
+      String(it.company_name || "—"),
+      String(it.client_pic_name || "PIC belum diisi"),
+      String(it.stage_label || it.stage || "—"),
+      getStatusLabel(it),
+      getChannelLabel(it),
+      taskLabel,
+      String(it.notes || "—"),
+    ];
+  });
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: marginX, right: marginX, bottom: 14 },
+    head: [
+      [
+        "#",
+        "Perusahaan / Klien",
+        "PIC",
+        "Stage",
+        "Status",
+        "Channel & Waktu",
+        "Task",
+        "Catatan",
+      ],
+    ],
+    body:
+      tableRows.length > 0
+        ? tableRows
+        : [["—", "Belum ada data klien dalam laporan ini.", "", "", "", "", "", ""]],
+    theme: "grid",
+    styles: {
+      font: "helvetica",
+      fontSize: 8,
+      cellPadding: 2.3,
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      valign: "middle",
+    },
+    headStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [15, 23, 42],
+      fontStyle: "bold",
+      fontSize: 8,
+    },
+    alternateRowStyles: {
+      fillColor: [250, 251, 253],
+    },
+    columnStyles: {
+      0: { cellWidth: 9, halign: "center", textColor: [100, 116, 139] },
+      1: { cellWidth: 44, fontStyle: "bold" },
+      2: { cellWidth: 30 },
+      3: { cellWidth: 32 },
+      4: { cellWidth: 28, halign: "center", fontStyle: "bold" },
+      5: { cellWidth: 32 },
+      6: { cellWidth: 26 },
+      7: { cellWidth: "auto" },
+    },
+    didParseCell(data) {
+      if (data.section === "body" && data.column.index === 4) {
+        const val = String(data.cell.raw || "");
+        if (val === "Merespon") {
+          data.cell.styles.fillColor = [209, 250, 229];
+          data.cell.styles.textColor = [6, 95, 70];
+        } else if (val === "Tidak Merespon") {
+          data.cell.styles.fillColor = [255, 228, 230];
+          data.cell.styles.textColor = [159, 18, 57];
+        } else if (val === "Menunggu Respon") {
+          data.cell.styles.fillColor = [254, 243, 199];
+          data.cell.styles.textColor = [146, 64, 14];
+        } else {
+          data.cell.styles.fillColor = [241, 245, 249];
+          data.cell.styles.textColor = [71, 85, 105];
+        }
+      }
+    },
+    didDrawPage(data) {
+      const pageCount = doc.internal.getNumberOfPages();
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.5);
+      doc.setTextColor(148, 163, 184);
+      doc.text(`Dicetak ${nowStr}`, marginX, pageHeight - 7);
+      doc.text(
+        `Halaman ${data.pageNumber} dari ${pageCount}`,
+        pageWidth - marginX,
+        pageHeight - 7,
+        { align: "right" }
+      );
+    },
+  });
+
+  const salesSlug =
+    salesName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "sales";
+  const datePart =
+    String(summary.task_date || "").replace(/[^0-9-]/g, "") ||
+    new Date().toISOString().slice(0, 10);
+  doc.save(`daily-report-${salesSlug}-${datePart}.pdf`);
+}
+

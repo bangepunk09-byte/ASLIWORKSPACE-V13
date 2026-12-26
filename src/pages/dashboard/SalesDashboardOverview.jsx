@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   TrendingUp,
@@ -25,6 +25,7 @@ import { Avatar } from "../../components/common";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import { lazyWithRetry } from "../../lib/lazyWithRetry";
 const SalesDealDrawer = lazyWithRetry(() => import("../sales/SalesDealDrawer"), "sales_deal_drawer");
+const BookingDashboardSection = lazyWithRetry(() => import("./BookingDashboardSection"), "booking_dashboard_section");
 import {
   getLocalizedSalesStages,
   getLocalizedLegalStatusOptions,
@@ -44,6 +45,10 @@ import {
   clearCachedSalesOverview,
   getInitialSalesOverview,
 } from "../../lib/salesCache";
+import {
+  readCachedBookingOverview,
+  writeCachedBookingOverview,
+} from "../../lib/bookingCache";
 import { getRecentBootstrapDashboard, isBootstrapInFlight } from "../../lib/bootstrapCaches";
 
 import {
@@ -71,25 +76,44 @@ export default function SalesDashboardOverview({
   createOpen = false,
   onCreateOpenChange,
   onResetLayout,
+  activePipelineId: propActivePipelineId,
+  onSelectPipeline: propOnSelectPipeline,
 }) {
   const { me, users, userMap: appUserMap, accessibleSalesPipelines = [], subscribe, reloadTasks, t } = useApp();
   const navigate = useNavigate();
 
   const currentUserId = me?.user_id || null;
-  const [selectedPipelineId, setSelectedPipelineId] = useState(
+  const [internalPipelineId, setInternalPipelineId] = useState(
     () => (Array.isArray(accessibleSalesPipelines) && accessibleSalesPipelines[0]?.id) || "default"
   );
   const pipelineList = useMemo(() => {
     if (Array.isArray(accessibleSalesPipelines) && accessibleSalesPipelines.length > 0) {
       return accessibleSalesPipelines;
     }
-    return [{ id: "default", name: t("sales_page_title", "Sales Pipeline"), is_default: true }];
+    return [{ id: "default", name: t("sales_page_title", "Sales Pipeline"), is_default: true, pipeline_mode: "b2b" }];
   }, [accessibleSalesPipelines, t]);
 
-  const activePipelineId = useMemo(() => {
-    if (pipelineList.some((p) => p.id === selectedPipelineId)) return selectedPipelineId;
-    return pipelineList[0]?.id || "default";
-  }, [pipelineList, selectedPipelineId]);
+  const requestedPipelineId = propActivePipelineId || internalPipelineId;
+  const activePipelineMeta = useMemo(
+    () => pipelineList.find((p) => p.id === requestedPipelineId) || pipelineList[0] || { id: "default", pipeline_mode: "b2b" },
+    [pipelineList, requestedPipelineId]
+  );
+  const activePipelineId = activePipelineMeta?.id || "default";
+  const isB2cMode = activePipelineMeta?.pipeline_mode === "b2c";
+
+  const handleSwitchPipeline = useCallback(
+    (nextId) => {
+      if (!nextId || nextId === activePipelineId) return;
+      startTransition(() => {
+        if (typeof propOnSelectPipeline === "function") {
+          propOnSelectPipeline(nextId);
+        } else {
+          setInternalPipelineId(nextId);
+        }
+      });
+    },
+    [activePipelineId, propOnSelectPipeline]
+  );
 
   const buildSalesUrl = useCallback(
     (extraParams = {}) => {
@@ -107,6 +131,7 @@ export default function SalesDashboardOverview({
   );
 
   const [overview, setOverview] = useState(() => {
+    if (isB2cMode) return null;
     const recentBoot = getRecentBootstrapDashboard(currentUserId);
     if (
       recentBoot?.sales_overview &&
@@ -118,6 +143,7 @@ export default function SalesDashboardOverview({
     return getInitialSalesOverview(currentUserId, activePipelineId);
   });
   const [loading, setLoading] = useState(() => {
+    if (isB2cMode) return false;
     const recentBoot = getRecentBootstrapDashboard(currentUserId);
     if (
       recentBoot?.sales_overview &&
@@ -132,6 +158,7 @@ export default function SalesDashboardOverview({
   const [openMoreStageKey, setOpenMoreStageKey] = useState(null);
   const moreHoverTimerRef = useRef(null);
   const funnelContainerRef = useRef(null);
+  const prefetchedSiblingsRef = useRef(new Set());
   const lastBootstrapSalesAtRef = useRef(
     getRecentBootstrapDashboard(currentUserId)?.sales_overview ? getRecentBootstrapDashboard(currentUserId).at : 0
   );
@@ -184,6 +211,7 @@ export default function SalesDashboardOverview({
   const overviewSeqRef = useRef(0);
 
   const loadOverview = useCallback(async ({ silent = false, bypassCache = true } = {}) => {
+    if (isB2cMode) return;
     const targetPipeId = activePipelineId || "default";
     const seq = ++overviewSeqRef.current;
     const cached = readCachedOverview(currentUserId, targetPipeId);
@@ -201,16 +229,78 @@ export default function SalesDashboardOverview({
       }
     } catch (err) {
       if (seq !== overviewSeqRef.current || latestPipeIdRef.current !== targetPipeId) return;
-      setOverview((prev) => prev || { deals: [], metrics: {} });
+      setOverview((prev) =>
+        prev && (prev.active_pipeline_id || "default") === targetPipeId
+          ? prev
+          : { active_pipeline_id: targetPipeId, deals: [], metrics: {} }
+      );
       if (!silent) {
         toast.error(err?.response?.data?.detail || "Gagal memuat ringkasan Sales Pipeline");
       }
     } finally {
       if (seq === overviewSeqRef.current) setLoading(false);
     }
-  }, [currentUserId, activePipelineId]);
+  }, [currentUserId, activePipelineId, isB2cMode]);
+
+  const prefetchPipelineSibling = useCallback(
+    (targetPipeline) => {
+      if (!targetPipeline?.id || targetPipeline.id === activePipelineId) return;
+      if (targetPipeline.pipeline_mode === "b2c") {
+        if (prefetchedSiblingsRef.current.has("__b2c__") || readCachedBookingOverview(currentUserId)) {
+          return;
+        }
+        prefetchedSiblingsRef.current.add("__b2c__");
+        api
+          .get("/bookings/overview")
+          .then(({ data }) => {
+            if (data) writeCachedBookingOverview(data, currentUserId);
+          })
+          .catch(() => {
+            prefetchedSiblingsRef.current.delete("__b2c__");
+          });
+        return;
+      }
+      if (
+        prefetchedSiblingsRef.current.has(targetPipeline.id) ||
+        readCachedOverview(currentUserId, targetPipeline.id)
+      ) {
+        return;
+      }
+      prefetchedSiblingsRef.current.add(targetPipeline.id);
+      api
+        .get("/sales/overview", { params: { pipeline_id: targetPipeline.id } })
+        .then(({ data }) => {
+          if (data) {
+            writeCachedOverview(data, currentUserId, data.active_pipeline_id || targetPipeline.id);
+          }
+        })
+        .catch(() => {
+          prefetchedSiblingsRef.current.delete(targetPipeline.id);
+        });
+    },
+    [activePipelineId, currentUserId]
+  );
+
+  // Warm sibling pipeline caches shortly after mount so switching sub-menus is instantaneous
+  useEffect(() => {
+    if (!Array.isArray(pipelineList) || pipelineList.length < 2) return undefined;
+    const timer = setTimeout(() => {
+      pipelineList.forEach((p) => {
+        if (p?.id && p.id !== activePipelineId) {
+          prefetchPipelineSibling(p);
+        }
+      });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [pipelineList, activePipelineId, prefetchPipelineSibling]);
 
   useEffect(() => {
+    setSelectedDealId(null);
+    setOpenMoreStageKey(null);
+    if (isB2cMode) {
+      setLoading(false);
+      return undefined;
+    }
     const recentBoot = getRecentBootstrapDashboard(currentUserId);
     if (
       recentBoot?.sales_overview &&
@@ -227,20 +317,22 @@ export default function SalesDashboardOverview({
     if (cached) {
       setOverview((prev) => (prev === cached ? prev : cached));
       setLoading(false);
-    } else if (!overview) {
+    } else {
+      setOverview((prev) =>
+        prev && (prev.active_pipeline_id || "default") === activePipelineId ? prev : null
+      );
       setLoading(true);
     }
     if (Date.now() - lastBootstrapSalesAtRef.current < 4000 && cached) {
       return undefined;
     }
-    // If uncached and bootstrap is NOT already fetching, start /sales/overview immediately (0ms delay!)
     if (!cached && !isBootstrapInFlight()) {
       loadOverview({ silent: false, bypassCache: false });
       return undefined;
     }
-    const delayMs = cached ? 1200 : 450;
+    const delayMs = cached ? 1200 : 350;
     const timer = setTimeout(() => {
-      if (Date.now() - lastBootstrapSalesAtRef.current < 4000) return;
+      if (Date.now() - lastBootstrapSalesAtRef.current < 4000 && cached) return;
       const latestBoot = getRecentBootstrapDashboard(currentUserId);
       if (
         latestBoot?.sales_overview &&
@@ -255,15 +347,15 @@ export default function SalesDashboardOverview({
       loadOverview({ silent: Boolean(cached), bypassCache: true });
     }, delayMs);
     return () => clearTimeout(timer);
-  }, [currentUserId, activePipelineId, loadOverview]);
+  }, [currentUserId, activePipelineId, isB2cMode, loadOverview]);
 
   useEffect(() => {
-    if (!subscribe) return;
+    if (!subscribe) return undefined;
     return subscribe((msg) => {
       if (msg?.type === "bootstrap:dashboard" && msg.sales_overview && Array.isArray(msg.sales_overview.deals)) {
         const bootPipeId = msg.sales_overview.active_pipeline_id || "default";
         writeCachedOverview(msg.sales_overview, currentUserId, bootPipeId);
-        if (bootPipeId === activePipelineId) {
+        if (!isB2cMode && bootPipeId === activePipelineId) {
           lastBootstrapSalesAtRef.current = Date.now();
           setOverview(msg.sales_overview);
           setLoading(false);
@@ -276,28 +368,36 @@ export default function SalesDashboardOverview({
         msg?.type === "users:changed" ||
         msg?.type === "workspace:changed"
       ) {
-        clearCachedSalesOverview(currentUserId, activePipelineId);
-        loadOverview({ silent: true, bypassCache: true });
+        clearCachedSalesOverview(currentUserId, isB2cMode ? null : activePipelineId);
+        if (!isB2cMode) {
+          loadOverview({ silent: true, bypassCache: true });
+        }
       }
     });
-  }, [subscribe, loadOverview, currentUserId, activePipelineId]);
+  }, [subscribe, loadOverview, currentUserId, activePipelineId, isB2cMode]);
+
+  const effectiveOverview = useMemo(() => {
+    if (!overview) return null;
+    const ovPipeId = overview.active_pipeline_id || "default";
+    return ovPipeId === activePipelineId ? overview : null;
+  }, [overview, activePipelineId]);
 
   const deals = useMemo(
-    () => (Array.isArray(overview?.deals) ? overview.deals : []),
-    [overview]
+    () => (Array.isArray(effectiveOverview?.deals) ? effectiveOverview.deals : []),
+    [effectiveOverview]
   );
 
   const directory = useMemo(() => {
-    if (Array.isArray(overview?.directory) && overview.directory.length > 0) {
-      return overview.directory;
+    if (Array.isArray(effectiveOverview?.directory) && effectiveOverview.directory.length > 0) {
+      return effectiveOverview.directory;
     }
-    if (Array.isArray(overview?.team_members) && overview.team_members.length > 0) {
-      return overview.team_members;
+    if (Array.isArray(effectiveOverview?.team_members) && effectiveOverview.team_members.length > 0) {
+      return effectiveOverview.team_members;
     }
     return (Array.isArray(users) ? users : []).filter(
       (u) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted"
     );
-  }, [overview, users]);
+  }, [effectiveOverview, users]);
 
   const userMap = useMemo(() => {
     const map = new Map();
@@ -537,28 +637,26 @@ export default function SalesDashboardOverview({
     reloadTasks?.();
   };
 
-  if (!overview || (loading && deals.length === 0)) {
-    return (
-      <div className="space-y-5 animate-skeleton-fade" data-testid="sales-dashboard-loading">
-        <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 p-3.5 sm:p-5 space-y-3"
-            >
-              <div className="h-3 w-24 rounded-full bg-surface2 animate-pulse" />
-              <div className="h-6 w-28 rounded-lg bg-surface2 animate-pulse" />
-              <div className="h-2.5 w-32 rounded-full bg-surface2/80 animate-pulse" />
-            </div>
-          ))}
-        </div>
-        <div className="h-72 rounded-2xl border border-border bg-surface/85 p-5 space-y-4">
-          <div className="h-4 w-48 rounded-full bg-surface2 animate-pulse" />
-          <div className="h-48 w-full rounded-xl bg-surface2/70 animate-pulse" />
-        </div>
+  const b2bSkeleton = (
+    <div className="space-y-5 animate-skeleton-fade" data-testid="sales-dashboard-loading">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 p-3.5 sm:p-5 space-y-3"
+          >
+            <div className="h-3 w-24 rounded-full bg-surface2 animate-pulse" />
+            <div className="h-6 w-28 rounded-lg bg-surface2 animate-pulse" />
+            <div className="h-2.5 w-32 rounded-full bg-surface2/80 animate-pulse" />
+          </div>
+        ))}
       </div>
-    );
-  }
+      <div className="h-72 rounded-2xl border border-border bg-surface/85 p-5 space-y-4">
+        <div className="h-4 w-48 rounded-full bg-surface2 animate-pulse" />
+        <div className="h-48 w-full rounded-xl bg-surface2/70 animate-pulse" />
+      </div>
+    </div>
+  );
 
   const renderKpiWidget = () => {
     const coverageHealthy = computed.coveragePct >= 95;
@@ -683,9 +781,16 @@ export default function SalesDashboardOverview({
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-3">
           <div className="min-w-0">
-            <h3 className="text-sm sm:text-base font-bold text-ink">
-              {t("sales_dash_funnel_title", "Funnel 10 Proses Pipeline")}
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm sm:text-base font-bold text-ink">
+                {t("sales_dash_funnel_title", "Funnel 10 Proses Pipeline")}
+              </h3>
+              {activePipelineMeta?.name && (
+                <span className="inline-flex items-center rounded-md bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                  B2B · {activePipelineMeta.name}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-sub mt-0.5">
               {t("sales_dash_funnel_subtitle", "Klik baris proses untuk buka papan, atau klik nama klien untuk detail deal")}
             </p>
@@ -1405,21 +1510,47 @@ export default function SalesDashboardOverview({
             </span>
             {pipelineList.map((p) => {
               const active = p.id === activePipelineId;
+              const pIsB2c = p.pipeline_mode === "b2c";
               return (
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => setSelectedPipelineId(p.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  onClick={() => handleSwitchPipeline(p.id)}
+                  onMouseEnter={() => prefetchPipelineSibling(p)}
+                  onFocus={() => prefetchPipelineSibling(p)}
+                  data-testid={`dashboard-pipeline-tab-${p.id}`}
+                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-all duration-200 ease-out cursor-pointer ${
                     active
                       ? "bg-brand text-white shadow-2xs"
                       : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
                   }`}
                 >
                   <span className="truncate max-w-[190px]">{p.name}</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
+                      active
+                        ? "bg-white/20 text-white"
+                        : pIsB2c
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                    }`}
+                  >
+                    {pIsB2c ? "B2C" : "B2B"}
+                  </span>
                   {p.company_label && (
                     <span className={`hidden sm:inline text-[10.5px] font-semibold truncate max-w-[130px] ${active ? "text-white/80" : "text-sub"}`}>
                       · {p.company_label}
+                    </span>
+                  )}
+                  {typeof p.active_deals_count === "number" && (
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                        active
+                          ? "bg-white/20 text-white"
+                          : "bg-surface text-sub border border-border/70"
+                      }`}
+                    >
+                      {p.active_deals_count}
                     </span>
                   )}
                 </button>
@@ -1430,75 +1561,98 @@ export default function SalesDashboardOverview({
             to={buildSalesUrl()}
             className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline whitespace-nowrap"
           >
-            {t("sales_dash_open_board", "Buka Papan")} <ChevronRight size={14} />
+            {isB2cMode ? "Buka Booking" : t("sales_dash_open_board", "Buka Papan")} <ChevronRight size={14} />
           </Link>
         </div>
       )}
 
-      {visibleOrder.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center bg-white/70 dark:bg-slate-900/60">
-          <LayoutGrid size={28} className="mx-auto text-sub mb-2.5" />
-          <h3 className="font-bold text-ink text-base">
-            {t("sales_dash_hidden_all_title", "Semua widget Sales Pipeline disembunyikan")}
-          </h3>
-          <p className="text-sub text-xs mt-1 max-w-md mx-auto">
-            {t("sales_dash_hidden_all_desc", "Aktifkan kembali widget yang ingin Anda pantau melalui tombol Atur Tata Letak di pojok kanan atas.")}
-          </p>
-          {onResetLayout && (
-            <button
-              type="button"
-              onClick={onResetLayout}
-              className="btn-accent mt-4 px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <RotateCcw size={14} /> {t("sales_dash_reset_layout", "Reset ke Tampilan Standar")}
-            </button>
-          )}
-        </div>
-      ) : (
-        visibleOrder.map((key) => widgetRenderers[key]?.())
-      )}
+      <div
+        key={`dash-pipe-view-${activePipelineId}-${isB2cMode ? "b2c" : "b2b"}`}
+        className={`${sectionGap} animate-pipeline-enter`}
+      >
+        {isB2cMode ? (
+          <Suspense fallback={b2bSkeleton}>
+            <BookingDashboardSection
+              activePipelineId={activePipelineId}
+              activePipelineMeta={activePipelineMeta}
+              layout={layout}
+              createOpen={createOpen}
+              onCreateOpenChange={onCreateOpenChange}
+              onResetLayout={onResetLayout}
+              buildSalesUrl={buildSalesUrl}
+            />
+          </Suspense>
+        ) : !effectiveOverview || (loading && deals.length === 0) ? (
+          b2bSkeleton
+        ) : (
+          <>
+            {visibleOrder.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center bg-white/70 dark:bg-slate-900/60">
+                <LayoutGrid size={28} className="mx-auto text-sub mb-2.5" />
+                <h3 className="font-bold text-ink text-base">
+                  {t("sales_dash_hidden_all_title", "Semua widget Sales Pipeline disembunyikan")}
+                </h3>
+                <p className="text-sub text-xs mt-1 max-w-md mx-auto">
+                  {t("sales_dash_hidden_all_desc", "Aktifkan kembali widget yang ingin Anda pantau melalui tombol Atur Tata Letak di pojok kanan atas.")}
+                </p>
+                {onResetLayout && (
+                  <button
+                    type="button"
+                    onClick={onResetLayout}
+                    className="btn-accent mt-4 px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw size={14} /> {t("sales_dash_reset_layout", "Reset ke Tampilan Standar")}
+                  </button>
+                )}
+              </div>
+            ) : (
+              visibleOrder.map((key) => widgetRenderers[key]?.())
+            )}
 
-      {/* Direct Deal Detail / Create Drawer on Dashboard */}
-      {(Boolean(selectedDealId) || Boolean(createOpen)) && (
-        <Suspense fallback={null}>
-          <SalesDealDrawer
-            open={Boolean(selectedDealId) || Boolean(createOpen)}
-            deal={selectedDealId ? selectedDeal : null}
-            directory={directory}
-            pipelineId={activePipelineId}
-            accessiblePipelines={pipelineList}
-            canManageSettings={Boolean(overview?.can_manage_settings || me?.role === "super_admin")}
-            customBottlenecks={overview?.settings?.custom_bottlenecks || []}
-            onCustomBottlenecksChanged={(nextCustom) => {
-              setOverview((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      settings: {
-                        ...(prev.settings || {}),
-                        custom_bottlenecks: nextCustom,
-                      },
-                    }
-                  : prev
-              );
-            }}
-            me={me}
-            canDelete={me?.role === "super_admin" || me?.role === "workspace_admin"}
-            onClose={() => {
-              setSelectedDealId(null);
-              onCreateOpenChange?.(false);
-            }}
-            onSaved={() => {
-              handleDealSaved();
-            }}
-            onDeleted={() => {
-              setSelectedDealId(null);
-              handleDealSaved();
-            }}
-            onTaskCreated={handleDealSaved}
-          />
-        </Suspense>
-      )}
+            {/* Direct Deal Detail / Create Drawer on Dashboard */}
+            {(Boolean(selectedDealId) || Boolean(createOpen)) && (
+              <Suspense fallback={null}>
+                <SalesDealDrawer
+                  open={Boolean(selectedDealId) || Boolean(createOpen)}
+                  deal={selectedDealId ? selectedDeal : null}
+                  directory={directory}
+                  pipelineId={activePipelineId}
+                  accessiblePipelines={pipelineList}
+                  canManageSettings={Boolean(effectiveOverview?.can_manage_settings || me?.role === "super_admin")}
+                  customBottlenecks={effectiveOverview?.settings?.custom_bottlenecks || []}
+                  onCustomBottlenecksChanged={(nextCustom) => {
+                    setOverview((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            settings: {
+                              ...(prev.settings || {}),
+                              custom_bottlenecks: nextCustom,
+                            },
+                          }
+                        : prev
+                    );
+                  }}
+                  me={me}
+                  canDelete={me?.role === "super_admin" || me?.role === "workspace_admin"}
+                  onClose={() => {
+                    setSelectedDealId(null);
+                    onCreateOpenChange?.(false);
+                  }}
+                  onSaved={() => {
+                    handleDealSaved();
+                  }}
+                  onDeleted={() => {
+                    setSelectedDealId(null);
+                    handleDealSaved();
+                  }}
+                  onTaskCreated={handleDealSaved}
+                />
+              </Suspense>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -24,7 +24,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
-import { api, errMsg, downloadFrom } from "../lib/api";
+import { api, errMsg } from "../lib/api";
+import { EXCEL_COLORS, exportStyledExcelWorkbook } from "../lib/styledExcelExport";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { Avatar, PageHeader, GhostButton, ExpandWidthButton, SearchBar } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
@@ -1109,6 +1110,78 @@ export default function Org() {
     }
   };
 
+  const handleExportExcel = async () => {
+    const list = Array.isArray(units) ? units : [];
+    if (!list.length) {
+      toast.info("Belum ada unit organisasi untuk diekspor.");
+      return;
+    }
+    const userById = new Map(humanUsers.map((u) => [u.user_id, u]));
+    const rows = list.map((u) => ({
+      id: u.id || "",
+      name: u.name || "",
+      division: u.division || u.name || "",
+      level: u.level || "Division",
+      parent_id: u.parent_id || "",
+      head_name: userById.get(u.head_id)?.name || "",
+      members_count: (members[u.id] || []).length,
+    }));
+    const totalMembers = rows.reduce((acc, r) => acc + Number(r.members_count || 0), 0);
+    try {
+      await exportStyledExcelWorkbook({
+        fileName: `struktur-organisasi-${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheets: [
+          {
+            name: "Struktur Organisasi",
+            title: "Laporan Struktur Organisasi",
+            metaParts: ["Sumber: Struktur Organisasi (ASLISPACE)"],
+            showIndex: true,
+            totalLabel: `Total (${rows.length} unit)`,
+            kpis: [
+              {
+                label: "Total Unit",
+                value: rows.length,
+                fmt: "#,##0",
+                bg: EXCEL_COLORS.kpiSlateBg,
+                accent: EXCEL_COLORS.navy,
+                fg: EXCEL_COLORS.navy,
+              },
+              {
+                label: "Total Anggota Terpetakan",
+                value: totalMembers,
+                fmt: "#,##0",
+                bg: EXCEL_COLORS.kpiEmeraldBg,
+                accent: EXCEL_COLORS.emerald,
+                fg: EXCEL_COLORS.emerald,
+              },
+              {
+                label: "Unit Tanpa Induk (Root)",
+                value: roots.length,
+                fmt: "#,##0",
+                bg: EXCEL_COLORS.kpiIndigoBg,
+                accent: EXCEL_COLORS.indigo,
+                fg: EXCEL_COLORS.indigo,
+              },
+            ],
+            columns: [
+              { header: "Unit ID", key: "id", width: 20 },
+              { header: "Nama Unit", key: "name", width: 26, bold: true },
+              { header: "Divisi", key: "division", width: 22 },
+              { header: "Level", key: "level", width: 15, align: "center" },
+              { header: "Parent Unit ID", key: "parent_id", width: 20 },
+              { header: "Kepala Unit", key: "head_name", width: 24 },
+              { header: "Jumlah Anggota", key: "members_count", width: 15, type: "number", align: "center", sum: true },
+            ],
+            rows,
+          },
+        ],
+      });
+      toast.success("File Excel struktur organisasi berhasil diunduh");
+    } catch {
+      toast.error("Gagal mengekspor struktur organisasi ke Excel");
+    }
+  };
+
   const levels = ws?.org_levels?.length
     ? ws.org_levels
     : ["Executive", "Division", "Department", "Team"];
@@ -1155,14 +1228,10 @@ export default function Org() {
                 <DropdownMenuContent className="bg-surface min-w-[200px]" align="end">
                   {isManager && (
                     <DropdownMenuItem
-                      onClick={() =>
-                        downloadFrom("/org/export", {}, "organization.csv").then(() =>
-                          toast.success("File CSV struktur organisasi berhasil diunduh")
-                        )
-                      }
+                      onClick={handleExportExcel}
                       data-testid="org-export-btn"
                     >
-                      <Download size={13} className="mr-2" /> {t("org_export_btn", "Ekspor CSV")}
+                      <FileSpreadsheet size={13} className="mr-2 text-emerald-600 dark:text-emerald-400" /> {t("org_export_btn", "Ekspor Excel")}
                     </DropdownMenuItem>
                   )}
                   {isManager && isAdmin && <div className="my-1 border-t opacity-50" />}
@@ -1291,6 +1360,7 @@ export default function Org() {
         )}
       </div>
 
+      <div key={view} data-tab-panel className="animate-tab-in">
       {view === "chart" && (
         <>
           {roots.length === 0 && (
@@ -1496,6 +1566,7 @@ export default function Org() {
       )}
 
       {view === "employee" && <EmployeesPanel embedded />}
+      </div>
 
       <UnitDialog
         state={dlg}

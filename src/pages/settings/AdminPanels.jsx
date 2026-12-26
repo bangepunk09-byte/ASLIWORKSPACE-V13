@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Trash2, Plus, ArrowUp, ArrowDown, Upload, KeyRound, Eye, EyeOff, RefreshCw, Copy, Check, Pencil, ShieldCheck, Zap, Webhook, CheckCircle2, RotateCcw, Building2, Lock } from "lucide-react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { Trash2, Plus, ArrowUp, ArrowDown, Upload, KeyRound, Eye, EyeOff, RefreshCw, Copy, Check, Pencil, ShieldCheck, Zap, Webhook, CheckCircle2, RotateCcw, Building2, Lock, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, invalidateApiGetCache, uploadFile, fileUrl } from "../../lib/api";
@@ -8,7 +9,7 @@ import { humanizeLogAction, resolveActorName } from "../../lib/logHumanizer";
 import { Switch } from "../../components/ui/switch";
 import { AppSelect, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "../../components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
-import { ItemChip, DEFAULT_ITEM_TYPES, isDarkHex } from "../tasks/fields";
+import { ItemChip, DEFAULT_ITEM_TYPES, getItemTypesForDivision, getDefaultItemTypesForDivision, isDarkHex } from "../tasks/fields";
 import { PasswordStrengthMeter } from "../../components/PasswordStrengthMeter";
 import { DivisionDeleteDialog } from "../../components/DivisionDeleteDialog";
 import SalesPipelineManagerModal from "../sales/SalesPipelineManagerModal";
@@ -32,6 +33,7 @@ import {
   canAccessHrHub,
   canAccessSalesPipeline,
   canAccessMarketingHub,
+  canAccessMiniStudio,
   getUserSalesPersona,
   getUserSalesTeamBucket,
   getWorkspaceSalesPipelines,
@@ -52,6 +54,11 @@ import {
 
 const inp = "h-10 rounded-xl border border-border bg-surface2/75 px-3.5 text-sm outline-none";
 const run = async (fn, msg) => { try { await fn(); if (msg) toast.success(msg); return true; } catch (e) { toast.error(errMsg(e)); return false; } };
+const sameJson = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+};
 export const Card = ({ title, children, testid }) => <section className="card p-4 sm:p-5" data-testid={testid}><h3 className="mb-3.5 sm:mb-4 font-bold">{title}</h3>{children}</section>;
 
 const EMPTY_ADMIN_STATS = {
@@ -141,6 +148,7 @@ let USERS_CACHE = null;
 let INVITES_CACHE = null;
 let ACCESS_REQ_CACHE = null;
 let DIVISIONS_CACHE = null;
+let BOARDS_ADMIN_CACHE = null;
 let STICKERS_CACHE = DEFAULT_STICKERS_DATA;
 let RECOVERY_KEY_CACHE = "";
 let ROOM_INVITE_CODE_CACHE = "";
@@ -160,6 +168,7 @@ function ensureAdminCacheRoom() {
   INVITES_CACHE = ADMIN_PANELS_CACHE_BOX.invites;
   ACCESS_REQ_CACHE = ADMIN_PANELS_CACHE_BOX.accessReqs;
   DIVISIONS_CACHE = ADMIN_PANELS_CACHE_BOX.divisions;
+  BOARDS_ADMIN_CACHE = null;
   STICKERS_CACHE = ADMIN_PANELS_CACHE_BOX.stickers || DEFAULT_STICKERS_DATA;
   RECOVERY_KEY_CACHE = ADMIN_PANELS_CACHE_BOX.recoveryKey || "";
   ROOM_INVITE_CODE_CACHE = "";
@@ -303,21 +312,24 @@ export function AdminOverview() {
     if (Array.isArray(AUDIT_LOGS_CACHE)) return AUDIT_LOGS_CACHE;
     return isDefaultRoom ? INITIAL_AUDIT_LOGS : [];
   });
+  const [logsLimit, setLogsLimit] = useState(40);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     const activeSlug = ensureAdminCacheRoom();
     api.get("/admin/stats").then((r) => { 
       if (r.data && getActiveRoomSlug() === activeSlug) { 
+        const changed = !sameJson(ADMIN_STATS_CACHE, r.data);
         ADMIN_STATS_CACHE = r.data; 
-        setS(r.data); 
+        if (changed) setS(r.data); 
         try { localStorage.setItem(roomStorageKey("circle_admin_stats", activeSlug), JSON.stringify(r.data)); } catch {}
       } 
     }).catch(() => {});
     api.get("/admin/audit").then((r) => { 
       if (Array.isArray(r.data) && getActiveRoomSlug() === activeSlug) { 
+        const changed = !sameJson(AUDIT_LOGS_CACHE, r.data);
         AUDIT_LOGS_CACHE = r.data; 
-        setLogs(r.data); 
+        if (changed) setLogs(r.data); 
         try { localStorage.setItem(roomStorageKey("circle_admin_audit", activeSlug), JSON.stringify(r.data)); } catch {}
       } 
     }).catch(() => {}).finally(() => setLoading(false));
@@ -335,12 +347,12 @@ export function AdminOverview() {
   ] : [];
 
   return (
-    <div className="space-y-5 animate-crossfade">
+    <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="admin-stats">
         {stats.map(([l, v], i) => (
           <div
             key={l}
-            className={`rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 transition-all duration-200 hover:shadow-sm ${
+            className={`rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 transition-shadow duration-200 hover:shadow-sm ${
               ["bg-soft-red", "bg-soft-blue", "bg-soft-yellow", "bg-soft-purple", "bg-soft-green"][i % 5]
             }`}
           >
@@ -352,11 +364,11 @@ export function AdminOverview() {
 
       <Card title={tr("admin_audit_title", "Aktivitas Workspace Terbaru")} testid="audit-log">
         <ul className="max-h-96 space-y-2 overflow-y-auto px-2 py-1 -mx-1">
-          {logs.map((l) => {
+          {logs.slice(0, logsLimit).map((l) => {
             const displayActor = resolveActorName(l.actor_id, l.actor_name, userMap);
             const displayAction = humanizeLogAction(l.action, userMap);
             return (
-              <li key={l.id} className="flex items-start gap-3 text-sm py-2.5 border-b border-slate-100 dark:border-slate-800/60 last:border-0">
+              <li key={l.id} className="flex items-start gap-3 text-sm px-1.5 py-2.5 border-b border-slate-100 dark:border-slate-800/60 last:border-0">
                 <div className="mt-0.5 shrink-0 pl-0.5">
                   <Avatar user={userMap[l.actor_id] || { name: displayActor }} size={24} showStatus={false} />
                 </div>
@@ -370,6 +382,18 @@ export function AdminOverview() {
           })}
           {!logs.length && <li className="text-sm text-sub">{tr("admin_audit_empty", "Belum ada aktivitas workspace.")}</li>}
         </ul>
+        {logs.length > logsLimit && (
+          <div className="mt-2 pt-2 border-t border-border/60 text-center">
+            <button
+              type="button"
+              onClick={() => setLogsLimit((n) => n + 40)}
+              className="rounded-full border border-border bg-surface2/70 px-3.5 py-1 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+              data-testid="audit-log-load-more"
+            >
+              Tampilkan +{Math.min(40, logs.length - logsLimit)} aktivitas lainnya ({logs.length - logsLimit} tersisa)
+            </button>
+          </div>
+        )}
       </Card>
     </div>
   );
@@ -383,6 +407,10 @@ export function PeopleAccess() {
   const [accessRequests, setAccessRequests] = useState(() => ACCESS_REQ_CACHE || []);
   const [loading, setLoading] = useState(false);
   const [reqFilter, setReqFilter] = useState("pending");
+  const [userSearch, setUserSearch] = useState("");
+  const deferredUserSearch = useDeferredValue(userSearch);
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersPageSize, setUsersPageSize] = useState(25);
   const [inv, setInv] = useState({ email: "", role: "employee" });
   const formatDomains = (raw) => {
     if (Array.isArray(raw) && raw.length > 0) return raw.join(", ");
@@ -409,6 +437,7 @@ export function PeopleAccess() {
 
   const [roomInviteCode, setRoomInviteCode] = useState(() => ROOM_INVITE_CODE_CACHE || "");
   const [copiedInviteCode, setCopiedInviteCode] = useState(false);
+  const [busyCopyRotateInviteCode, setBusyCopyRotateInviteCode] = useState(false);
   const [busyRegenInviteCode, setBusyRegenInviteCode] = useState(false);
   const [editingInviteCode, setEditingInviteCode] = useState(false);
   const [customInviteInput, setCustomInviteInput] = useState("");
@@ -472,35 +501,40 @@ export function PeopleAccess() {
     api.get("/admin/users").then((r) => { 
       if (getActiveRoomSlug() !== activeSlug) return;
       const sorted = sortUsersAlpha(r.data);
+      const changed = !sameJson(USERS_CACHE, sorted);
       USERS_CACHE = sorted; 
-      setUsers(sorted); 
+      if (changed) setUsers(sorted); 
       try { localStorage.setItem(roomStorageKey("circle_admin_users", activeSlug), JSON.stringify(sorted)); } catch {}
     }).catch(() => {});
     api.get("/admin/invitations").then((r) => { 
       if (getActiveRoomSlug() !== activeSlug) return;
+      const changed = !sameJson(INVITES_CACHE, r.data);
       INVITES_CACHE = r.data; 
-      setInvites(r.data); 
+      if (changed) setInvites(r.data); 
       try { localStorage.setItem(roomStorageKey("circle_admin_invites", activeSlug), JSON.stringify(r.data)); } catch {}
     }).catch(() => {});
     api.get("/admin/access-requests").then((r) => { 
       if (getActiveRoomSlug() !== activeSlug) return;
+      const changed = !sameJson(ACCESS_REQ_CACHE, r.data);
       ACCESS_REQ_CACHE = r.data; 
-      setAccessRequests(r.data); 
+      if (changed) setAccessRequests(r.data); 
       try { localStorage.setItem(roomStorageKey("circle_admin_access_reqs", activeSlug), JSON.stringify(r.data)); } catch {}
     }).catch(() => {}).finally(() => setLoading(false));
     api.get("/admin/room-invite-code").then((r) => {
       if (r.data?.invite_code && getActiveRoomSlug() === activeSlug) {
+        const changed = ROOM_INVITE_CODE_CACHE !== r.data.invite_code;
         ROOM_INVITE_CODE_CACHE = r.data.invite_code;
         try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code", activeSlug), r.data.invite_code); } catch {}
-        setRoomInviteCode(r.data.invite_code);
+        if (changed) setRoomInviteCode(r.data.invite_code);
       }
     }).catch(() => {});
     if (isTopAdmin) {
       api.get("/admin/recovery-key").then((r) => {
         if (r.data?.recovery_key && getActiveRoomSlug() === activeSlug) {
+          const changed = RECOVERY_KEY_CACHE !== r.data.recovery_key;
           RECOVERY_KEY_CACHE = r.data.recovery_key;
           try { localStorage.setItem(roomStorageKey("circle_admin_recovery_key", activeSlug), r.data.recovery_key); } catch {}
-          setRecoveryKey(r.data.recovery_key);
+          if (changed) setRecoveryKey(r.data.recovery_key);
         }
       }).catch(() => {});
     }
@@ -514,6 +548,13 @@ export function PeopleAccess() {
     return subscribe((e) => {
       if (e.type === "access_requests:changed" || e.type === "users:changed") {
         load();
+      } else if (e.type === "room_invite_code:changed" && e.invite_code) {
+        const activeSlug = getActiveRoomSlug();
+        if (!e.slug || e.slug === activeSlug) {
+          ROOM_INVITE_CODE_CACHE = e.invite_code;
+          try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code", activeSlug), e.invite_code); } catch {}
+          setRoomInviteCode(e.invite_code);
+        }
       }
     });
   }, [subscribe]);
@@ -638,8 +679,35 @@ export function PeopleAccess() {
     return true;
   });
 
+  useEffect(() => {
+    setUsersPage(1);
+  }, [deferredUserSearch, usersPageSize]);
+
+  const sortedAdminUsers = useMemo(
+    () =>
+      sortUsersAlpha(
+        users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
+      ),
+    [users]
+  );
+
+  const filteredAdminUsers = useMemo(() => {
+    const qNorm = deferredUserSearch.trim().toLowerCase();
+    if (!qNorm) return sortedAdminUsers;
+    return sortedAdminUsers.filter((u) =>
+      `${u.name || ""} ${u.email || ""} ${u.department || ""} ${u.job_title || ""}`.toLowerCase().includes(qNorm)
+    );
+  }, [sortedAdminUsers, deferredUserSearch]);
+
+  const usersTotalPages = Math.max(1, Math.ceil(filteredAdminUsers.length / usersPageSize));
+  const safeUsersPage = Math.min(usersPage, usersTotalPages);
+  const pagedAdminUsers = useMemo(() => {
+    const start = (safeUsersPage - 1) * usersPageSize;
+    return filteredAdminUsers.slice(start, start + usersPageSize);
+  }, [filteredAdminUsers, safeUsersPage, usersPageSize]);
+
   return (
-    <div className="space-y-5 animate-crossfade">
+    <div className="space-y-5">
       {/* 1. Access Requests & Password Resets from "Circle" Assistant */}
       <Card title={tr("admin_req_title", "Permintaan Akses & Reset Password")} testid="access-requests-card">
         <div className="flex flex-col gap-3">
@@ -804,9 +872,9 @@ export function PeopleAccess() {
         <div className="mb-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-surface2/50 p-3.5 sm:p-4 space-y-2.5" data-testid="room-unique-invite-box">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-bold text-ink">{tr("admin_invite_code_title", "Kode Undangan Unik Room")}</p>
+                <p className="text-xs font-bold text-ink">{tr("admin_invite_code_title", "Kode Room Sekali Pakai (Auto-Rotate)")}</p>
                 <p className="text-[11px] text-sub">
-                  {tr("admin_invite_code_desc", "Bagikan kode ini ke rekan tim yang belum memiliki workspace (1 akun Google hanya untuk 1 workspace).")}
+                  Hanya email yang telah diundang di fitur HR yang dapat masuk. Setiap kali disalin, kode room otomatis berubah (kode yang disalin berlaku 1x pakai).
                 </p>
               </div>
               <div className="font-sans text-base font-extrabold tracking-wide text-brand tabular-nums sm:text-right" data-testid="room-invite-code-value">
@@ -816,21 +884,54 @@ export function PeopleAccess() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={!roomInviteCode}
+                disabled={!roomInviteCode || busyCopyRotateInviteCode}
                 onClick={async () => {
-                  if (!roomInviteCode) return;
+                  if (!roomInviteCode || busyCopyRotateInviteCode) return;
+                  const codeToCopy = roomInviteCode;
+                  setBusyCopyRotateInviteCode(true);
                   try {
-                    await navigator.clipboard.writeText(roomInviteCode);
+                    try {
+                      await navigator.clipboard.writeText(codeToCopy);
+                    } catch {
+                      const ta = document.createElement("textarea");
+                      ta.value = codeToCopy;
+                      ta.style.position = "fixed";
+                      ta.style.opacity = "0";
+                      document.body.appendChild(ta);
+                      ta.select();
+                      document.execCommand("copy");
+                      document.body.removeChild(ta);
+                    }
                     setCopiedInviteCode(true);
                     setTimeout(() => setCopiedInviteCode(false), 1800);
-                    toast.success(tr("admin_msg_invite_code_copied", "Kode undangan room berhasil disalin!"));
-                  } catch {}
+                    const r = await api.post("/admin/room-invite-code/copy-rotate", { copied_code: codeToCopy });
+                    if (r.data?.invite_code) {
+                      const activeSlug = getActiveRoomSlug();
+                      ROOM_INVITE_CODE_CACHE = r.data.invite_code;
+                      try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code", activeSlug), r.data.invite_code); } catch {}
+                      setRoomInviteCode(r.data.invite_code);
+                      invalidateApiGetCache("/billing/overview");
+                      toast.success(`Kode ${codeToCopy} disalin! Kode room langsung berubah ke ${r.data.invite_code}.`);
+                    } else {
+                      toast.success(`Kode ${codeToCopy} berhasil disalin!`);
+                    }
+                  } catch (err) {
+                    toast.error(errMsg(err, "Kode disalin, namun gagal memperbarui kode otomatis."));
+                  } finally {
+                    setBusyCopyRotateInviteCode(false);
+                  }
                 }}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
                 data-testid="copy-room-invite-code-btn"
               >
                 {copiedInviteCode ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                <span>{copiedInviteCode ? tr("admin_btn_code_copied", "Kode Disalin") : tr("admin_btn_copy_code", "Salin Kode")}</span>
+                <span>
+                  {busyCopyRotateInviteCode
+                    ? "Memperbarui..."
+                    : copiedInviteCode
+                    ? tr("admin_btn_code_copied", "Kode Disalin")
+                    : tr("admin_btn_copy_code", "Salin Kode")}
+                </span>
               </button>
               {isTopAdmin && (
                 <>
@@ -947,26 +1048,56 @@ export function PeopleAccess() {
               );
             })()}
           </div>
-        <p className="mb-2 text-xs font-semibold text-sub">{tr("admin_invite_google_label", "Undang langsung via Email Google")}</p>
-        <div className="flex flex-wrap gap-2"><input value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} placeholder={tr("admin_invite_email_ph", "nama@perusahaan.com")} className={`${inp} min-w-[200px] flex-1`} data-testid="invite-email-input" />
-          <AppSelect value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })} className={`${inp} font-medium`} data-testid="invite-role-select">{ROLE_OPTIONS.filter(([k]) => k !== "super_admin" || me?.role === "super_admin").map(([k, l]) => <option key={k} value={k}>{l}</option>)}</AppSelect>
-          <button onClick={() => run(() => api.post("/admin/invitations", inv), tr("admin_msg_invite_sent", "Undangan tersimpan — rekan tim dapat langsung masuk dengan Google")).then((ok) => { if (ok) { setInv({ email: "", role: "employee" }); load(); } })} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="invite-submit-btn">{tr("admin_btn_invite", "Undang")}</button></div>
-        <ul className="mt-3 space-y-1">{invites.map((i) => <li key={i.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{i.email}</span><span className="text-xs text-sub">{i.used ? tr("admin_invite_used", "bergabung") : tr("admin_invite_waiting", "menunggu")}</span><button onClick={() => run(() => api.delete(`/admin/invitations/${i.id}`)).then(load)} className="text-sub" aria-label={tr("admin_aria_delete_invite", "Hapus undangan")}><Trash2 size={14} /></button></li>)}</ul>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-ink">Undangan Karyawan Hanya Melalui HR Hub</p>
+            <p className="text-[11px] text-sub mt-0.5">
+              Tambahkan email karyawan baru di menu <span className="font-semibold text-ink">HR &amp; List Karyawan</span> lalu berikan Kode Room sekali pakai di atas.
+            </p>
+          </div>
+          <Link
+            to={`/w/${rid}/hr`}
+            className="btn-accent inline-flex h-9 shrink-0 items-center gap-1.5 px-3.5 text-xs font-bold"
+            data-testid="admin-open-hr-invite-link"
+          >
+            <UserPlus size={14} />
+            <span>Buka HR Hub</span>
+          </Link>
+        </div>
+        {invites.length > 0 && (
+          <ul className="mt-3 space-y-1">{invites.map((i) => <li key={i.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{i.email}</span><span className="text-xs text-sub">{i.used ? tr("admin_invite_used", "bergabung") : tr("admin_invite_waiting", "menunggu")}</span><button onClick={() => run(() => api.delete(`/admin/invitations/${i.id}`)).then(load)} className="text-sub" aria-label={tr("admin_aria_delete_invite", "Hapus undangan")}><Trash2 size={14} /></button></li>)}</ul>
+        )}
       </Card>
 
       <Card title={tr("admin_users_title", "Tim, Divisi & Akses")} testid="users-admin">
-        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <SearchBar
+            value={userSearch}
+            onChange={setUserSearch}
+            placeholder="Cari nama, email, divisi, atau jabatan..."
+            className="flex-1 min-w-[200px]"
+            data-testid="admin-users-search"
+          />
+          <span className="text-xs text-sub tabular-nums">
+            {filteredAdminUsers.length} dari {sortedAdminUsers.length} anggota
+          </span>
+        </div>
+        <div className="divide-y divide-slate-100 dark:divide-slate-800/80 -mx-2">
           {(() => {
-            const sortedAdminUsers = sortUsersAlpha(
-              users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
-            );
             const wsDivs = Array.isArray(ws?.divisions)
               ? ws.divisions.map((d) => String(d || "").trim()).filter(Boolean)
               : [];
             const fallbackDivs = wsDivs.length > 0
               ? wsDivs
               : Array.from(new Set(sortedAdminUsers.map((x) => String(x.department || "").trim()).filter(Boolean)));
-            return sortedAdminUsers.map((u) => {
+            if (pagedAdminUsers.length === 0) {
+              return (
+                <div className="py-6 text-center text-xs text-sub">
+                  Tidak ada anggota yang cocok dengan pencarian.
+                </div>
+              );
+            }
+            return pagedAdminUsers.map((u) => {
               const allDivs = Array.from(
                 new Set([
                   ...fallbackDivs,
@@ -979,7 +1110,7 @@ export function PeopleAccess() {
               return (
                 <div
                   key={u.user_id}
-                  className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 py-3"
+                  className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-2.5 py-3"
                   data-testid={`admin-user-${u.user_id}`}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1047,7 +1178,7 @@ export function PeopleAccess() {
                       type="button"
                       disabled={u.user_id === me?.user_id || !canManageTarget}
                       onClick={() => canManageTarget && handleDeleteClick(u)}
-                      className={`h-9 w-9 shrink-0 rounded-xl flex items-center justify-center transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`h-9 w-9 shrink-0 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                         u.user_id === me?.user_id || !canManageTarget
                           ? "text-slate-300 dark:text-slate-600 hover:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                           : "text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 dark:hover:border-rose-900/50"
@@ -1069,6 +1200,48 @@ export function PeopleAccess() {
             });
           })()}
         </div>
+        {filteredAdminUsers.length > 0 && (
+          <div className="mt-3 pt-3 border-t border-border/60 flex flex-wrap items-center justify-between gap-2 text-xs text-sub" data-testid="admin-users-pagination">
+            <span className="tabular-nums">
+              Menampilkan {(safeUsersPage - 1) * usersPageSize + 1}–{Math.min(safeUsersPage * usersPageSize, filteredAdminUsers.length)} dari {filteredAdminUsers.length} anggota
+            </span>
+            <div className="flex items-center gap-2">
+              <AppSelect
+                value={String(usersPageSize)}
+                onChange={(e) => setUsersPageSize(Number(e.target.value))}
+                aria-label="Anggota per halaman"
+                className="h-8 w-28 text-xs"
+              >
+                {[25, 50, 100].map((n) => (
+                  <option key={n} value={String(n)}>{n} / hal</option>
+                ))}
+              </AppSelect>
+              {usersTotalPages > 1 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safeUsersPage <= 1}
+                    onClick={() => setUsersPage((p) => Math.max(1, p - 1))}
+                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                  >
+                    Sebelumnya
+                  </button>
+                  <span className="px-2 font-semibold text-ink tabular-nums">
+                    {safeUsersPage} / {usersTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeUsersPage >= usersTotalPages}
+                    onClick={() => setUsersPage((p) => Math.min(usersTotalPages, p + 1))}
+                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Dialog Konfirmasi Penghapusan Employee */}
@@ -1275,6 +1448,9 @@ export function FeatureAccessAdmin() {
   const [users, setUsers] = useState(() => (Array.isArray(appUsers) && appUsers.length > 0 ? appUsers : USERS_CACHE || []));
   const [featureAccessFilter, setFeatureAccessFilter] = useState("all");
   const [featureAccessSearch, setFeatureAccessSearch] = useState("");
+  const deferredFeatureSearch = useDeferredValue(featureAccessSearch);
+  const [featPage, setFeatPage] = useState(1);
+  const [featPageSize, setFeatPageSize] = useState(25);
   const [pipelineManagerOpen, setPipelineManagerOpen] = useState(false);
   const [busyPipelineMemberKey, setBusyPipelineMemberKey] = useState(null);
 
@@ -1304,8 +1480,9 @@ export function FeatureAccessAdmin() {
       .then((r) => {
         if (getActiveRoomSlug() !== activeSlug) return;
         const sorted = sortUsersAlpha(r.data);
+        const changed = !sameJson(USERS_CACHE, sorted);
         USERS_CACHE = sorted;
-        setUsers(sorted);
+        if (changed) setUsers(sorted);
         try {
           localStorage.setItem(roomStorageKey("circle_admin_users", activeSlug), JSON.stringify(sorted));
         } catch {}
@@ -1336,6 +1513,51 @@ export function FeatureAccessAdmin() {
     return ok;
   };
 
+  useEffect(() => {
+    setFeatPage(1);
+  }, [featureAccessFilter, deferredFeatureSearch, featPageSize]);
+
+  const humanUsers = useMemo(
+    () =>
+      sortUsersAlpha(
+        users.filter(
+          (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
+        )
+      ),
+    [users]
+  );
+  const wsPipelines = getWorkspaceSalesPipelines(ws);
+  const hrUsersCount = useMemo(() => humanUsers.filter((u) => canAccessHrHub(u)).length, [humanUsers]);
+  const salesUsersCount = useMemo(() => humanUsers.filter((u) => canAccessSalesPipeline(u, ws)).length, [humanUsers, ws]);
+  const marketingUsersCount = useMemo(() => humanUsers.filter((u) => canAccessMarketingHub(u)).length, [humanUsers]);
+  const miniStudioUsersCount = useMemo(() => humanUsers.filter((u) => canAccessMiniStudio(u)).length, [humanUsers]);
+
+  const qNorm = deferredFeatureSearch.trim().toLowerCase();
+  const filteredFeatureUsers = useMemo(
+    () =>
+      humanUsers.filter((u) => {
+        if (featureAccessFilter === "hr" && !canAccessHrHub(u)) return false;
+        if (featureAccessFilter === "sales" && !canAccessSalesPipeline(u, ws)) return false;
+        if (featureAccessFilter === "marketing" && !canAccessMarketingHub(u)) return false;
+        if (featureAccessFilter === "mini_studio" && !canAccessMiniStudio(u)) return false;
+        if (!qNorm) return true;
+        return (
+          String(u.name || "").toLowerCase().includes(qNorm) ||
+          String(u.department || "").toLowerCase().includes(qNorm) ||
+          String(u.job_title || "").toLowerCase().includes(qNorm) ||
+          String(u.email || "").toLowerCase().includes(qNorm)
+        );
+      }),
+    [humanUsers, featureAccessFilter, ws, qNorm]
+  );
+
+  const featTotalPages = Math.max(1, Math.ceil(filteredFeatureUsers.length / featPageSize));
+  const safeFeatPage = Math.min(featPage, featTotalPages);
+  const pagedFeatureUsers = useMemo(() => {
+    const start = (safeFeatPage - 1) * featPageSize;
+    return filteredFeatureUsers.slice(start, start + featPageSize);
+  }, [filteredFeatureUsers, safeFeatPage, featPageSize]);
+
   if (!isTopAdmin) {
     return (
       <Card title={tr("admin_feat_page_title", "Akses Fitur Khusus")} testid="feature-access-admin">
@@ -1352,36 +1574,8 @@ export function FeatureAccessAdmin() {
     );
   }
 
-  const humanUsers = sortUsersAlpha(
-    users.filter(
-      (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
-    )
-  );
-  const wsPipelines = getWorkspaceSalesPipelines(ws);
-  const hrUsersCount = humanUsers.filter((u) => canAccessHrHub(u)).length;
-  const salesUsersCount = humanUsers.filter((u) => canAccessSalesPipeline(u, ws)).length;
-  const marketingUsersCount = humanUsers.filter((u) => canAccessMarketingHub(u)).length;
-
-  const qNorm = featureAccessSearch.trim().toLowerCase();
-  const filteredFeatureUsers = humanUsers.filter((u) => {
-    if (featureAccessFilter === "hr" && !canAccessHrHub(u)) return false;
-    if (featureAccessFilter === "sales" && !canAccessSalesPipeline(u, ws)) return false;
-    if (featureAccessFilter === "marketing" && !canAccessMarketingHub(u)) return false;
-    if (!qNorm) return true;
-    return (
-      String(u.name || "").toLowerCase().includes(qNorm) ||
-      String(u.department || "").toLowerCase().includes(qNorm) ||
-      String(u.job_title || "").toLowerCase().includes(qNorm) ||
-      String(u.email || "").toLowerCase().includes(qNorm)
-    );
-  });
-
   const toggleUserInPipeline = async (pipeline, targetUser) => {
     if (!pipeline?.id || !targetUser?.user_id || busyPipelineMemberKey) return;
-    if (pipeline.restrict_members === false) {
-      setPipelineManagerOpen(true);
-      return;
-    }
     const key = `${pipeline.id}:${targetUser.user_id}`;
     setBusyPipelineMemberKey(key);
     try {
@@ -1391,12 +1585,18 @@ export function FeatureAccessAdmin() {
         ? currentIds.filter((id) => id !== targetUser.user_id)
         : [...currentIds, targetUser.user_id];
       const { data } = await api.patch(`/sales/pipelines/${pipeline.id}`, {
+        restrict_members: true,
         member_ids: nextIds,
       });
-      if (Array.isArray(data?.pipelines)) {
+      const updatedPipelines = Array.isArray(data?.all_pipelines)
+        ? data.all_pipelines
+        : Array.isArray(data?.pipelines)
+        ? data.pipelines
+        : null;
+      if (updatedPipelines) {
         setSession((s) =>
           s?.workspace
-            ? { ...s, workspace: { ...s.workspace, sales_pipelines: data.pipelines } }
+            ? { ...s, workspace: { ...s.workspace, sales_pipelines: updatedPipelines } }
             : s
         );
       }
@@ -1428,6 +1628,7 @@ export function FeatureAccessAdmin() {
   const hrModuleOn = ws?.hr_enabled !== false;
   const salesModuleOn = ws?.sales_enabled !== false;
   const marketingModuleOn = ws?.marketing_enabled !== false;
+  const studioModuleOn = ws?.studio_enabled !== false;
 
   const toggleWorkspaceModule = async (field, nextVal, label) => {
     if (me?.role !== "super_admin") {
@@ -1453,7 +1654,7 @@ export function FeatureAccessAdmin() {
   };
 
   return (
-    <div className="space-y-5 animate-crossfade" data-testid="feature-access-admin">
+    <div className="space-y-5" data-testid="feature-access-admin">
       {me?.role === "super_admin" && (
         <section className="card p-4 sm:p-5 space-y-3.5" data-testid="workspace-hr-sales-module-toggles">
           <div>
@@ -1467,7 +1668,7 @@ export function FeatureAccessAdmin() {
               )}
             </p>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <label className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface2/40 px-4 py-3 cursor-pointer">
               <div className="min-w-0">
                 <p className="text-sm font-bold text-ink">{tr("admin_feat_mod_hr", "HR Hub & Karyawan")}</p>
@@ -1507,6 +1708,19 @@ export function FeatureAccessAdmin() {
                 data-testid="toggle-workspace-marketing-module"
               />
             </label>
+            <label className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface2/40 px-4 py-3 cursor-pointer">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-ink">{tr("admin_feat_mod_mini_studio", "Mini Studio")}</p>
+                <p className="text-[11px] text-sub">
+                  {studioModuleOn ? tr("common_active", "Aktif") : tr("common_disabled", "Nonaktif")}
+                </p>
+              </div>
+              <Switch
+                checked={studioModuleOn}
+                onCheckedChange={(v) => toggleWorkspaceModule("studio_enabled", v, "Mini Studio")}
+                data-testid="toggle-workspace-studio-module"
+              />
+            </label>
           </div>
         </section>
       )}
@@ -1530,11 +1744,7 @@ export function FeatureAccessAdmin() {
                   <span className="font-bold">{p.name}</span>
                   {p.company_label && <span className="text-sub">· {p.company_label}</span>}
                   <span className="text-sub tabular-nums">
-                    (
-                    {p.restrict_members === false
-                      ? tr("sales_mgr_all_short", "Semua tim Sales")
-                      : `${Array.isArray(p.member_ids) ? p.member_ids.length : 0} anggota`}
-                    )
+                    ({Array.isArray(p.member_ids) ? p.member_ids.length : 0} anggota terpilih)
                   </span>
                 </span>
               ))}
@@ -1544,7 +1754,7 @@ export function FeatureAccessAdmin() {
             type="button"
             onClick={() => setPipelineManagerOpen(true)}
             data-testid="admin-open-sales-pipeline-manager"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface2/60 px-3.5 text-xs font-bold text-ink transition hover:border-brand/40 hover:bg-surface2 cursor-pointer"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface2/60 px-3.5 text-xs font-bold text-ink transition-colors hover:border-brand/40 hover:bg-surface2 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5 text-brand" />
             <span>{tr("admin_feat_sales_submenus_btn", "Kelola Sub-Menu Pipeline")}</span>
@@ -1572,6 +1782,7 @@ export function FeatureAccessAdmin() {
               { key: "hr", label: "HR & Karyawan", count: hrUsersCount },
               { key: "sales", label: "Sales Pipeline", count: salesUsersCount },
               { key: "marketing", label: "Marketing Hub", count: marketingUsersCount },
+              { key: "mini_studio", label: "Mini Studio", count: miniStudioUsersCount },
             ].map((f) => {
               const active = featureAccessFilter === f.key;
               return (
@@ -1619,12 +1830,13 @@ export function FeatureAccessAdmin() {
           </div>
         ) : (
           <div className="divide-y divide-border rounded-2xl border border-border bg-surface overflow-hidden">
-            {filteredFeatureUsers.map((u) => {
+            {pagedFeatureUsers.map((u) => {
               const isSuper = u.role === "super_admin";
               const canManageTarget = me?.role === "super_admin" || !isSuper;
               const hasHr = canAccessHrHub(u);
               const hasSales = canAccessSalesPipeline(u, ws);
               const hasMarketing = canAccessMarketingHub(u);
+              const hasMiniStudio = canAccessMiniStudio(u);
               const salesPersona = getUserSalesPersona(u);
               const salesTeamBucket = getUserSalesTeamBucket(u);
               const lvl = inferUserOrgLevel(u, DEFAULT_ORG_LEVELS);
@@ -1650,16 +1862,14 @@ export function FeatureAccessAdmin() {
                         {u.department || tr("common_general", "General")} · {lvl}
                         {u.job_title ? ` · ${u.job_title}` : u.email ? ` · ${u.email}` : ""}
                       </p>
-                      {wsPipelines.length >= 2 && hasSales && !isSuper && canManageTarget && (
+                      {wsPipelines.length >= 1 && (u.can_access_sales === true || hasSales) && !isSuper && canManageTarget && (
                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
                           <span className="text-[10.5px] font-semibold text-sub mr-0.5">
                             Pipeline:
                           </span>
                           {wsPipelines.map((p) => {
-                            const isOpenAll = p.restrict_members === false;
                             const assigned =
-                              isOpenAll ||
-                              (Array.isArray(p.member_ids) && p.member_ids.includes(u.user_id));
+                              Array.isArray(p.member_ids) && p.member_ids.includes(u.user_id);
                             const busyKey = `${p.id}:${u.user_id}`;
                             return (
                               <button
@@ -1668,13 +1878,11 @@ export function FeatureAccessAdmin() {
                                 disabled={busyPipelineMemberKey === busyKey}
                                 onClick={() => toggleUserInPipeline(p, u)}
                                 title={
-                                  isOpenAll
-                                    ? "Sub-menu ini terbuka untuk seluruh tim Sales (klik untuk atur)"
-                                    : assigned
+                                  assigned
                                     ? `Klik untuk melepas akses ke ${p.name}`
                                     : `Klik untuk memberi akses ke ${p.name}`
                                 }
-                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                                   assigned
                                     ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/45 dark:text-emerald-300"
                                     : "border-border bg-surface2/60 text-sub hover:border-brand/40 hover:text-ink"
@@ -1819,10 +2027,82 @@ export function FeatureAccessAdmin() {
                         data-testid={`toggle-marketing-access-${u.user_id}`}
                       />
                     </div>
+
+                    {/* Akses Mini Studio */}
+                    <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface2/40 px-3 py-2 min-w-[148px] justify-between">
+                      <div className="min-w-0">
+                        <span className="block text-[11px] font-bold text-ink leading-tight whitespace-nowrap">
+                          {tr("admin_feat_studio_label", "Mini Studio")}
+                        </span>
+                        <span className="block text-[10px] text-sub leading-tight mt-0.5 whitespace-nowrap">
+                          {isSuper
+                            ? tr("admin_role_super_admin", "Super Admin")
+                            : hasMiniStudio
+                            ? tr("admin_feat_assigned", "Aktif")
+                            : tr("admin_feat_unassigned", "Nonaktif")}
+                        </span>
+                      </div>
+                      <Switch
+                        checked={hasMiniStudio}
+                        disabled={!canManageTarget || isSuper}
+                        onCheckedChange={(checked) =>
+                          upd(
+                            u.user_id,
+                            { can_access_mini_studio: checked },
+                            checked
+                              ? `Akses Mini Studio untuk ${u.name} diaktifkan`
+                              : `Akses Mini Studio untuk ${u.name} dinonaktifkan`
+                          )
+                        }
+                        data-testid={`toggle-mini-studio-access-${u.user_id}`}
+                      />
+                    </div>
                   </div>
                 </div>
               );
             })}
+          </div>
+        )}
+        {filteredFeatureUsers.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-sub" data-testid="feature-access-pagination">
+            <span className="tabular-nums">
+              Menampilkan {(safeFeatPage - 1) * featPageSize + 1}–{Math.min(safeFeatPage * featPageSize, filteredFeatureUsers.length)} dari {filteredFeatureUsers.length} anggota
+            </span>
+            <div className="flex items-center gap-2">
+              <AppSelect
+                value={String(featPageSize)}
+                onChange={(e) => setFeatPageSize(Number(e.target.value))}
+                aria-label="Anggota per halaman"
+                className="h-8 w-28 text-xs"
+              >
+                {[25, 50, 100].map((n) => (
+                  <option key={n} value={String(n)}>{n} / hal</option>
+                ))}
+              </AppSelect>
+              {featTotalPages > 1 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safeFeatPage <= 1}
+                    onClick={() => setFeatPage((p) => Math.max(1, p - 1))}
+                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                  >
+                    Sebelumnya
+                  </button>
+                  <span className="px-2 font-semibold text-ink tabular-nums">
+                    {safeFeatPage} / {featTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeFeatPage >= featTotalPages}
+                    onClick={() => setFeatPage((p) => Math.min(featTotalPages, p + 1))}
+                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </section>
@@ -2008,7 +2288,7 @@ export function WeeklyReportCard() {
                 key={roleKey}
                 type="button"
                 onClick={() => toggleRole(roleKey)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   active
                     ? "bg-brand text-white border-brand shadow-xs"
                     : "bg-surface2 text-sub border-transparent hover:text-ink"
@@ -2422,9 +2702,21 @@ export function DivisionsAdmin() {
 
 export function BoardsNameAdmin() {
   const { boards: ctxBoards, reloadAll, reloadTasks, t: tr } = useApp();
-  const [boards, setBoards] = useState(() => (Array.isArray(ctxBoards) ? ctxBoards : []));
-  const [drafts, setDrafts] = useState({});
-  const [loading, setLoading] = useState(() => !Array.isArray(ctxBoards) || ctxBoards.length === 0);
+  const initialBoards =
+    Array.isArray(BOARDS_ADMIN_CACHE) && BOARDS_ADMIN_CACHE.length > 0
+      ? BOARDS_ADMIN_CACHE
+      : Array.isArray(ctxBoards)
+      ? ctxBoards.filter((b) => b && b.id !== "brd_1")
+      : [];
+  const [boards, setBoards] = useState(initialBoards);
+  const [drafts, setDrafts] = useState(() => {
+    const next = {};
+    initialBoards.forEach((b) => {
+      if (b?.id) next[b.id] = b.name || "";
+    });
+    return next;
+  });
+  const [loading, setLoading] = useState(() => initialBoards.length === 0);
   const [savingId, setSavingId] = useState(null);
 
   const syncDraftsFromList = (list) => {
@@ -2439,13 +2731,21 @@ export function BoardsNameAdmin() {
 
   useEffect(() => {
     if (Array.isArray(ctxBoards) && ctxBoards.length > 0) {
-      setBoards(ctxBoards);
+      const clean = ctxBoards.filter((b) => b && b.id !== "brd_1");
+      if (!sameJson(BOARDS_ADMIN_CACHE, clean)) {
+        BOARDS_ADMIN_CACHE = clean;
+        setBoards(clean);
+      }
       setDrafts((prev) => {
         const next = { ...prev };
-        ctxBoards.forEach((b) => {
-          if (b?.id && next[b.id] === undefined) next[b.id] = b.name || "";
+        let dirty = false;
+        clean.forEach((b) => {
+          if (b?.id && next[b.id] === undefined) {
+            next[b.id] = b.name || "";
+            dirty = true;
+          }
         });
-        return next;
+        return dirty ? next : prev;
       });
       setLoading(false);
     }
@@ -2455,8 +2755,11 @@ export function BoardsNameAdmin() {
     try {
       const { data } = await api.get("/boards?all=1");
       const list = Array.isArray(data) ? data.filter((b) => b && b.id !== "brd_1") : [];
-      setBoards(list);
-      syncDraftsFromList(list);
+      if (!sameJson(BOARDS_ADMIN_CACHE, list)) {
+        BOARDS_ADMIN_CACHE = list;
+        setBoards(list);
+        syncDraftsFromList(list);
+      }
     } catch (e) {
       toast.error(errMsg(e, tr("admin_boards_load_err", "Gagal memuat daftar board.")));
     } finally {
@@ -2675,15 +2978,52 @@ function ColorSwatch({ value, onSave, testid }) {
 }
 
 export function ItemTypesAdmin() {
-  const { ws, reloadWs, t: tr } = useApp();
+  const { ws, users, boards, reloadWs, t: tr } = useApp();
   const [n, setN] = useState("");
   const [color, setColor] = useState("#2563EB");
-  const rawList = Array.isArray(ws?.item_types) && (ws.item_types.length > 0 || ws?.item_types_configured) ? ws.item_types : DEFAULT_ITEM_TYPES;
+  const [selectedDivision, setSelectedDivision] = useState("");
+
+  const divisionOptions = useMemo(() => {
+    const collected = collectWorkspaceDivisions(ws, users, boards);
+    const seen = new Set(collected.map((d) => String(d || "").trim().toLowerCase()));
+    const merged = [...collected];
+    ["Marketing", "Legal", "Finance", "Sales"].forEach((presetDiv) => {
+      if (!seen.has(presetDiv.toLowerCase())) {
+        seen.add(presetDiv.toLowerCase());
+        merged.push(presetDiv);
+      }
+    });
+    return merged;
+  }, [ws, users, boards]);
+
+  const deptKey = String(selectedDivision || "").trim().toLowerCase();
+  const defaultPresetForActive = useMemo(
+    () => (deptKey ? getDefaultItemTypesForDivision(selectedDivision) : DEFAULT_ITEM_TYPES),
+    [deptKey, selectedDivision]
+  );
+
+  const rawList = deptKey
+    ? getItemTypesForDivision(ws, selectedDivision)
+    : (Array.isArray(ws?.item_types) && (ws.item_types.length > 0 || ws?.item_types_configured)
+        ? ws.item_types
+        : DEFAULT_ITEM_TYPES);
   const combinedMap = new Map();
   rawList.forEach((i) => i?.name && combinedMap.set(i.name.toLowerCase(), i));
   const list = Array.from(combinedMap.values());
 
-  const save = (l, msg) => run(() => api.patch("/workspace", { item_types: l, item_types_configured: true }), msg).then(reloadWs);
+  const save = (l, msg) => {
+    if (deptKey) {
+      const nextByDiv = {
+        ...(ws?.item_types_by_division && typeof ws.item_types_by_division === "object"
+          ? ws.item_types_by_division
+          : {}),
+        [deptKey]: l,
+      };
+      return run(() => api.patch("/workspace", { item_types_by_division: nextByDiv }), msg).then(reloadWs);
+    }
+    return run(() => api.patch("/workspace", { item_types: l, item_types_configured: true }), msg).then(reloadWs);
+  };
+
   const add = () => {
     const trimmed = n.trim();
     if (!trimmed) return;
@@ -2693,26 +3033,76 @@ export function ItemTypesAdmin() {
         name: trimmed,
         color,
         text_color: isDark ? "#FFFFFF" : "#1E293B",
-        border_color: color
+        border_color: color,
+        ...(selectedDivision ? { department: selectedDivision } : {}),
       }),
-      tr("admin_item_added", "Item ditambahkan")
+      `${tr("admin_item_added", "Item ditambahkan")}${selectedDivision ? ` (${selectedDivision})` : ""}`
     ).then(() => { setN(""); reloadWs(); });
   };
+
   return (
     <Card title={tr("admin_item_types_title", "Jenis Item Tugas")} testid="item-types-admin">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-sub">{tr("admin_item_types_desc", "Daftar jenis item resmi dan kustom untuk tugas. Anda dapat menambah jenis item baru, mengatur warna, atau menghapusnya.")}</p>
+        <p className="text-xs text-sub">
+          {tr(
+            "admin_item_types_desc",
+            "Daftar jenis tugas dapat berbeda di tiap divisi (Marketing, Legal, Finance, Sales, dll). Pilih divisi di bawah untuk menyesuaikan atau mereset daftar default-nya."
+          )}
+        </p>
         <button
           type="button"
-          onClick={() => save(DEFAULT_ITEM_TYPES, tr("admin_item_types_reset_msg", "Daftar jenis item direset ke 13 standar"))}
+          onClick={() =>
+            save(
+              defaultPresetForActive,
+              selectedDivision
+                ? `Daftar jenis item divisi ${selectedDivision} direset ke ${defaultPresetForActive.length} default`
+                : tr("admin_item_types_reset_msg", "Daftar jenis item direset ke 13 standar")
+            )
+          }
           className="rounded-full border px-3 py-1 text-[11px] font-semibold text-sub hover:border-brand hover:text-brand transition-colors cursor-pointer"
           data-testid="item-type-reset-btn"
         >
-          {tr("admin_item_types_reset_btn", "Reset Default (13 Item)")}
+          {selectedDivision
+            ? `Reset Default ${selectedDivision} (${defaultPresetForActive.length} Item)`
+            : tr("admin_item_types_reset_btn", "Reset Default (13 Item)")}
         </button>
       </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-sub shrink-0">Divisi:</span>
+        <div className="min-w-[200px] flex-1 max-w-xs">
+          <AppSelect
+            value={selectedDivision}
+            onChange={(e) => setSelectedDivision(e.target.value)}
+            className={`${inp} w-full`}
+            data-testid="item-type-division-select"
+          >
+            <option value="">Default Global (Marketing)</option>
+            {divisionOptions.map((divName) => (
+              <option key={divName} value={divName}>
+                Divisi {divName}
+              </option>
+            ))}
+          </AppSelect>
+        </div>
+        <span className="text-[11px] text-sub">
+          {list.length} jenis tugas aktif
+        </span>
+      </div>
+
       <div className="flex items-center gap-2">
-        <input value={n} onChange={(e) => setN(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder={tr("admin_item_name_placeholder", "Nama item baru...")} className={`${inp} flex-1 min-w-0`} data-testid="item-type-name-input" />
+        <input
+          value={n}
+          onChange={(e) => setN(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && add()}
+          placeholder={
+            selectedDivision
+              ? `Tambah jenis item untuk ${selectedDivision}...`
+              : tr("admin_item_name_placeholder", "Nama item baru...")
+          }
+          className={`${inp} flex-1 min-w-0`}
+          data-testid="item-type-name-input"
+        />
         <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="h-10 w-10 shrink-0 cursor-pointer rounded-lg border p-1" title={tr("admin_item_color_pick", "Pilih warna item")} />
         <button type="button" onClick={add} className="btn-accent h-10 px-5 text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer" data-testid="item-type-add-btn"><Plus size={14} className="shrink-0" /><span>{tr("admin_add_btn", "Tambah")}</span></button>
       </div>
@@ -2726,7 +3116,7 @@ export function ItemTypesAdmin() {
             )}
             testid={`item-type-color-${it.name.replace(/\s/g, "-")}`}
           />
-          <span className="flex-1"><ItemChip name={it.name} /></span>
+          <span className="flex-1"><ItemChip name={it.name} department={selectedDivision} /></span>
           <button onClick={() => save(list.filter((_, j) => j !== i), tr("admin_item_deleted", "Item dihapus"))} className="text-sub hover:text-rose-500 cursor-pointer" aria-label={`${tr("admin_delete_prefix", "Hapus")} ${it.name}`} data-testid={`item-type-remove-${it.name.replace(/\s/g, "-")}`}><Trash2 size={14} /></button>
         </div>))}</div>
     </Card>
@@ -3090,8 +3480,9 @@ export function StickersAdmin() {
     const activeSlug = ensureAdminCacheRoom();
     api.get("/stickers").then((r) => { 
       if (getActiveRoomSlug() !== activeSlug) return;
-      setData(r.data); 
+      const changed = !sameJson(STICKERS_CACHE, r.data);
       STICKERS_CACHE = r.data;
+      if (changed) setData(r.data); 
       try { localStorage.setItem(roomStorageKey("circle_admin_stickers_data", activeSlug), JSON.stringify(r.data)); } catch {}
     }).catch(() => {});
   };

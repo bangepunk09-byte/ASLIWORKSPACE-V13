@@ -72,24 +72,34 @@ function createDraftFromBooking(booking, outlet, invoiceType = "dp", currentUser
     : "";
 
   let items = [];
-  if (invoiceType === "dp") {
+  if (!booking) {
     items = [
       {
         id: "item_1",
-        description: `Booking Fee (DP) · ${booking?.room_name || "Event Space"}`,
+        description: "",
+        details: "",
+        qty: 1,
+        unit_price: 0,
+      },
+    ];
+  } else if (invoiceType === "dp") {
+    items = [
+      {
+        id: "item_1",
+        description: `Booking Fee (DP) · ${booking.room_name || "Event Space"}`,
         details: scheduleDetail,
         qty: 1,
-        unit_price: dpAmt || 1000000,
+        unit_price: dpAmt,
       },
     ];
   } else {
     items = [
       {
         id: "item_1",
-        description: `Sewa & Paket Event Space · ${booking?.room_name || "Event Space"}`,
+        description: `Sewa & Paket Event Space · ${booking.room_name || "Event Space"}`,
         details: scheduleDetail,
         qty: 1,
-        unit_price: totalAmt || 2500000,
+        unit_price: totalAmt,
       },
     ];
   }
@@ -117,9 +127,9 @@ function createDraftFromBooking(booking, outlet, invoiceType = "dp", currentUser
       email: defaults.email || "",
       website: defaults.website || "aslispace.id",
       accent_color: defaults.accent_color || "#DC2626",
-      bank_name: outlet?.bank_info?.bank_name || "BCA",
+      bank_name: outlet?.bank_info?.bank_name || "",
       account_number: outlet?.bank_info?.account_number || "",
-      account_holder: outlet?.bank_info?.account_holder || outlet?.name || "",
+      account_holder: outlet?.bank_info?.account_holder || "",
       qris_note: outlet?.bank_info?.qris_note || "",
     },
     bill_to: {
@@ -138,8 +148,8 @@ function createDraftFromBooking(booking, outlet, invoiceType = "dp", currentUser
     tax_percent: Number(defaults.tax_percent || 0),
     dp_deduction: invoiceType === "settlement" ? dpAmt : 0,
     notes: defaults.payment_notes || "",
-    terms: defaults.terms || "Pembayaran DP minimal 50% untuk mengunci slot ruangan di kalender.",
-    thank_you_note: defaults.thank_you_note || "Thanks for your Business!",
+    terms: defaults.terms || "",
+    thank_you_note: defaults.thank_you_note ?? "Thanks for your Business!",
     signer_name: defaults.signer_name || currentUserName || "",
     signer_role: defaults.signer_role || "Event & Booking Coordinator",
     attachments: Array.isArray(booking?.attachments)
@@ -370,7 +380,11 @@ export default function BookingInvoiceStudio({
           });
           setDraft(data.invoice);
           onSaved?.(data.invoice, data.booking);
-          toast.success(`${uploaded.length} lampiran bukti diunggah & disinkronkan ke booking.`);
+          if (data?.auto_stage_transition?.changed) {
+            toast.success(`${uploaded.length} lampiran diunggah · tahap booking otomatis diperbarui.`);
+          } else {
+            toast.success(`${uploaded.length} lampiran bukti diunggah & disinkronkan ke booking.`);
+          }
         } else {
           toast.success(`${uploaded.length} lampiran bukti ditambahkan ke draf invoice.`);
         }
@@ -411,13 +425,21 @@ export default function BookingInvoiceStudio({
         const { data } = await api.patch(`/bookings/invoices/${selectedId}`, computed);
         setDraft(data.invoice);
         onSaved?.(data.invoice, data.booking);
-        toast.success(`Invoice ${data.invoice.invoice_number} diperbarui.`);
+        if (data?.auto_stage_transition?.changed) {
+          toast.success(`Invoice ${data.invoice.invoice_number} diperbarui · tahap booking otomatis disesuaikan.`);
+        } else {
+          toast.success(`Invoice ${data.invoice.invoice_number} diperbarui.`);
+        }
       } else {
         const { data } = await api.post("/bookings/invoices", computed);
         setSelectedId(data.invoice.id);
         setDraft(data.invoice);
         onSaved?.(data.invoice, data.booking);
-        toast.success(`Invoice ${data.invoice.invoice_number} berhasil dibuat.`);
+        if (data?.auto_stage_transition?.changed) {
+          toast.success(`Invoice ${data.invoice.invoice_number} dibuat · tahap booking otomatis disesuaikan.`);
+        } else {
+          toast.success(`Invoice ${data.invoice.invoice_number} berhasil dibuat.`);
+        }
       }
     } catch (err) {
       toast.error(errMsg(err, "Gagal menyimpan invoice."));
@@ -464,12 +486,23 @@ export default function BookingInvoiceStudio({
   const previewLogoUrl = resolveBookingMediaUrl(computed.branding?.logo_url, roomSlug);
   const taxAndServiceTotal = (computed.tax_amount || 0) + (computed.service_amount || 0);
   const bankTransferText = [
-    computed.branding?.bank_name || "BCA",
-    computed.branding?.account_number || "-",
-    computed.branding?.account_holder ? `a.n. ${computed.branding.account_holder}` : "",
+    String(computed.branding?.bank_name || "").trim(),
+    String(computed.branding?.account_number || "").trim(),
+    String(computed.branding?.account_holder || "").trim()
+      ? `a.n. ${String(computed.branding.account_holder).trim()}`
+      : "",
   ]
     .filter(Boolean)
     .join(" · ");
+  const previewInfoLabel = String(computed.branding?.qris_note || "").trim()
+    ? "QRIS / Info :"
+    : String(computed.branding?.email || "").trim()
+      ? "Email :"
+      : "";
+  const previewInfoValue =
+    String(computed.branding?.qris_note || "").trim() ||
+    String(computed.branding?.email || "").trim() ||
+    "";
 
   return (
     <div className="space-y-4">
@@ -712,8 +745,8 @@ export default function BookingInvoiceStudio({
           <div className="rounded-2xl border border-border bg-surface p-4 space-y-3">
             <h3 className="text-xs font-bold text-ink">2. Detail Invoice &amp; BILL TO Client</h3>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">Tipe Invoice</label>
                 <AppSelect
                   value={draft.invoice_type}
@@ -726,7 +759,7 @@ export default function BookingInvoiceStudio({
                   className="h-9 w-full rounded-full border border-border bg-surface px-3 text-xs"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">Status Pembayaran</label>
                 <AppSelect
                   value={draft.status}
@@ -742,8 +775,8 @@ export default function BookingInvoiceStudio({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">No. Invoice</label>
                 <input
                   type="text"
@@ -753,7 +786,7 @@ export default function BookingInvoiceStudio({
                   className="h-9 w-full rounded-xl border border-border bg-surface2 px-2.5 py-2 font-mono text-xs text-ink outline-none focus:border-brand"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">Invoice Date</label>
                 <DatePicker
                   value={draft.issue_date || ""}
@@ -762,7 +795,7 @@ export default function BookingInvoiceStudio({
                   className="h-9 w-full rounded-xl border-border bg-surface2 px-2 text-xs"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">Due Date</label>
                 <DatePicker
                   value={draft.due_date || ""}
@@ -1294,13 +1327,15 @@ export default function BookingInvoiceStudio({
               {/* Terms & Conditions (Left) + Totals & Solid Red TOTAL Bar (Right) */}
               <div className="mt-7 grid grid-cols-1 gap-6 sm:grid-cols-12">
                 <div className="sm:col-span-7 space-y-2.5 text-[11.5px] text-zinc-700">
-                  <div>
-                    <p className="text-base font-bold italic text-zinc-900">Terms &amp; Conditions</p>
-                    <p className="mt-1 whitespace-pre-line leading-relaxed text-zinc-600">
-                      {computed.terms || "Payment is due within 3 days before event date."}
-                    </p>
-                  </div>
-                  {computed.notes && (
+                  {String(computed.terms || "").trim() && (
+                    <div>
+                      <p className="text-base font-bold italic text-zinc-900">Terms &amp; Conditions</p>
+                      <p className="mt-1 whitespace-pre-line leading-relaxed text-zinc-600">
+                        {computed.terms}
+                      </p>
+                    </div>
+                  )}
+                  {String(computed.notes || "").trim() && (
                     <p className="whitespace-pre-line text-[11px] leading-relaxed text-zinc-500">
                       {computed.notes}
                     </p>
@@ -1364,25 +1399,31 @@ export default function BookingInvoiceStudio({
               </div>
 
               {/* Full-Width Light Gray Bank Transfer Bar */}
-              <div className="mt-7 flex flex-wrap items-center justify-between gap-3 bg-zinc-300/80 px-5 py-2.5 text-[11px] text-zinc-800">
-                <div>
-                  <span className="font-bold text-zinc-900">Bank Transfer : </span>
-                  <span>{bankTransferText}</span>
+              {(bankTransferText || previewInfoValue) && (
+                <div className="mt-7 grid grid-cols-1 gap-x-6 gap-y-2 bg-zinc-200/85 px-5 py-3 text-[11px] leading-relaxed text-zinc-800 sm:grid-cols-2">
+                  {bankTransferText && (
+                    <div className="min-w-0 break-words">
+                      <span className="font-bold text-zinc-900">Bank Transfer : </span>
+                      <span>{bankTransferText}</span>
+                    </div>
+                  )}
+                  {previewInfoValue && (
+                    <div className={`min-w-0 break-words ${bankTransferText ? "sm:text-right" : ""}`}>
+                      <span className="font-bold text-zinc-900">{previewInfoLabel} </span>
+                      <span>{previewInfoValue}</span>
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <span className="font-bold text-zinc-900">
-                    {computed.branding?.qris_note ? "QRIS / Info : " : "Email : "}
-                  </span>
-                  <span>{computed.branding?.qris_note || computed.branding?.email || "-"}</span>
-                </div>
-              </div>
+              )}
 
               {/* Centered Thank You Note Between Hairline Rules */}
-              <div className="mt-6 border-y border-zinc-300 py-3.5 text-center">
-                <p className="text-lg font-medium italic text-zinc-800">
-                  {computed.thank_you_note || "Thanks for your Business!"}
-                </p>
-              </div>
+              {String(computed.thank_you_note || "").trim() && (
+                <div className="mt-6 border-y border-zinc-300 py-3.5 text-center">
+                  <p className="text-lg font-medium italic text-zinc-800">
+                    {computed.thank_you_note}
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Full-Bleed Solid Accent Bottom Footer */}

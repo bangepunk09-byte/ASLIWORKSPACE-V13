@@ -338,7 +338,7 @@ export function StatusSelect({ value, onChange, testid, statuses: propStatuses }
   );
 }
 
-export function LabelPicker({ value = [], onChange, department = "", testid = "label-picker" }) {
+export function LabelPicker({ value = [], onChange, department = "", testid = "label-picker", error = false }) {
   const { labels, reloadLabels, t: tr } = useApp();
   const [name, setName] = useState("");
   const [color, setColor] = useState(CARD_COLORS[5]);
@@ -397,8 +397,19 @@ export function LabelPicker({ value = [], onChange, department = "", testid = "l
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className="flex min-h-[40px] w-full flex-wrap items-center gap-1 rounded-xl border bg-surface2 px-2 py-1.5 text-left text-sm" data-testid={testid}>
-          {value.length ? value.map((id) => <LabelChip key={id} label={labels.find((l) => l.id === id)} small />) : <span className="text-sub">{tr("task_field_add_brand_ph", "Tambah label IP / Brand")}</span>}
+        <button
+          type="button"
+          className={`flex min-h-[40px] w-full flex-wrap items-center justify-between gap-1.5 rounded-full border bg-surface px-3.5 py-1.5 text-left text-xs sm:text-sm shadow-xs transition-colors cursor-pointer ${
+            error
+              ? "border-[#FF5364] ring-2 ring-[#FF5364]/20"
+              : "border-border hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+          }`}
+          data-testid={testid}
+        >
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            {value.length ? value.map((id) => <LabelChip key={id} label={labels.find((l) => l.id === id)} small />) : <span className="text-sub font-medium">{tr("task_field_add_brand_ph", "Tambah label IP / Brand")}</span>}
+          </span>
+          <ChevronDown className="h-4 w-4 text-sub opacity-75 shrink-0" />
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-72 bg-surface p-2" align="start">
@@ -483,6 +494,65 @@ export const DEFAULT_ITEM_TYPES = [
   { name: "Printing", color: "#1E293B", text_color: "#FFFFFF", border_color: "#0F172A" }
 ];
 
+export const DEFAULT_ITEM_TYPES_BY_DIVISION = {
+  marketing: DEFAULT_ITEM_TYPES,
+  legal: [
+    { name: "NDA", color: "#EDE9FE", text_color: "#5B21B6", border_color: "#DDD6FE" },
+    { name: "PKS", color: "#DBEAFE", text_color: "#1D4ED8", border_color: "#BFDBFE" },
+    { name: "Review Kontrak", color: "#FEF3C7", text_color: "#B45309", border_color: "#FDE68A" },
+    { name: "Addendum", color: "#E0E7FF", text_color: "#4338CA", border_color: "#C7D2FE" },
+    { name: "Legalitas & Perizinan", color: "#DCFCE7", text_color: "#15803D", border_color: "#BBF7D0" },
+    { name: "Surat Kuasa / Somasi", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" },
+    { name: "Legal Opinion", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
+    { name: "Dokumen Compliance", color: "#F1F5F9", text_color: "#334155", border_color: "#CBD5E1" }
+  ],
+  finance: [
+    { name: "Invoice & Penagihan", color: "#DCFCE7", text_color: "#15803D", border_color: "#BBF7D0" },
+    { name: "Pembayaran Vendor", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
+    { name: "Reimbursement", color: "#FEF3C7", text_color: "#B45309", border_color: "#FDE68A" },
+    { name: "Pajak & Faktur", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" },
+    { name: "Laporan Keuangan", color: "#DBEAFE", text_color: "#1D4ED8", border_color: "#BFDBFE" },
+    { name: "Rekonsiliasi Bank", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
+    { name: "Budgeting & Cashflow", color: "#F3E8FF", text_color: "#7E22CE", border_color: "#E9D5FF" },
+    { name: "Audit & Verifikasi", color: "#F1F5F9", text_color: "#334155", border_color: "#CBD5E1" }
+  ],
+  sales: [
+    { name: "Prospek / Lead", color: "#DBEAFE", text_color: "#1D4ED8", border_color: "#BFDBFE" },
+    { name: "Follow-Up Klien", color: "#FEF3C7", text_color: "#B45309", border_color: "#FDE68A" },
+    { name: "Proposal & Penawaran", color: "#DDD6FE", text_color: "#4C1D95", border_color: "#C4B5FD" },
+    { name: "Presentasi / Demo", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
+    { name: "Negosiasi & Closing", color: "#DCFCE7", text_color: "#15803D", border_color: "#BBF7D0" },
+    { name: "Onboarding Klien", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
+    { name: "Account Management", color: "#E0F2FE", text_color: "#0369A1", border_color: "#BAE6FD" },
+    { name: "Renewal / Upsell", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" }
+  ]
+};
+
+export function resolveDivisionItemTypePresetKey(department = "") {
+  const key = String(department || "").trim().toLowerCase();
+  if (!key) return null;
+  if (/(legal|hukum|compliance)/.test(key)) return "legal";
+  if (/(finance|keuangan|accounting|akuntansi|tax|pajak)/.test(key)) return "finance";
+  if (/(sales|commercial|bizdev|business dev|penjualan|\bbd\b)/.test(key)) return "sales";
+  if (/(marketing|creative|brand|social|sosmed|content|konten|media)/.test(key)) return "marketing";
+  return null;
+}
+
+export function getDefaultItemTypesForDivision(department = "") {
+  const presetKey = resolveDivisionItemTypePresetKey(department);
+  if (presetKey && DEFAULT_ITEM_TYPES_BY_DIVISION[presetKey]) {
+    return DEFAULT_ITEM_TYPES_BY_DIVISION[presetKey];
+  }
+  return DEFAULT_ITEM_TYPES;
+}
+
+const ALL_DEFAULT_ITEM_TYPES = [
+  ...DEFAULT_ITEM_TYPES,
+  ...DEFAULT_ITEM_TYPES_BY_DIVISION.legal,
+  ...DEFAULT_ITEM_TYPES_BY_DIVISION.finance,
+  ...DEFAULT_ITEM_TYPES_BY_DIVISION.sales,
+];
+
 export const isDarkHex = (hex) => {
   if (!hex || typeof hex !== "string") return false;
   const c = hex.replace("#", "");
@@ -497,7 +567,7 @@ export const isDarkHex = (hex) => {
 export function getItemMeta(name, customList = []) {
   if (!name) return null;
   const nameNorm = String(name).trim().toLowerCase();
-  const fromWs = (customList || []).find((i) => i.name?.toLowerCase() === nameNorm);
+  const fromWs = (customList || []).find((i) => i?.name?.toLowerCase() === nameNorm);
   if (fromWs) {
     const bg = fromWs.color || "#E2E8F0";
     const isDark = isDarkHex(bg);
@@ -508,7 +578,7 @@ export function getItemMeta(name, customList = []) {
       border_color: fromWs.border_color || (isDark ? bg : `${bg}`)
     };
   }
-  const fromDefault = DEFAULT_ITEM_TYPES.find((i) => i.name.toLowerCase() === nameNorm);
+  const fromDefault = ALL_DEFAULT_ITEM_TYPES.find((i) => i.name.toLowerCase() === nameNorm);
   if (fromDefault) return fromDefault;
   return { name, color: "#E2E8F0", text_color: "#1E293B", border_color: "#CBD5E1" };
 }
@@ -535,6 +605,10 @@ export function getItemTypesForDivision(ws, department = "") {
   if (deptKey && ws?.item_types_by_division && Array.isArray(ws.item_types_by_division[deptKey])) {
     return ws.item_types_by_division[deptKey];
   }
+  const presetKey = resolveDivisionItemTypePresetKey(deptKey);
+  if (presetKey && presetKey !== "marketing" && DEFAULT_ITEM_TYPES_BY_DIVISION[presetKey]) {
+    return DEFAULT_ITEM_TYPES_BY_DIVISION[presetKey];
+  }
   const hasConfiguredGlobal =
     Array.isArray(ws?.item_types) && (ws.item_types.length > 0 || ws?.item_types_configured);
   return hasConfiguredGlobal ? ws.item_types : DEFAULT_ITEM_TYPES;
@@ -544,7 +618,10 @@ export function ItemChip({ name, department = "", small, className = "" }) {
   const { ws } = useApp();
   if (!name) return null;
   const divList = getItemTypesForDivision(ws, department);
-  const allFallback = [...divList, ...(Array.isArray(ws?.item_types) ? ws.item_types : [])];
+  const allDivCustom = ws?.item_types_by_division && typeof ws.item_types_by_division === "object"
+    ? Object.values(ws.item_types_by_division).flat().filter(Boolean)
+    : [];
+  const allFallback = [...divList, ...allDivCustom, ...(Array.isArray(ws?.item_types) ? ws.item_types : [])];
   const meta = getItemMeta(name, allFallback);
   const style = itemStyle(meta);
   return (
@@ -560,7 +637,7 @@ export function ItemChip({ name, department = "", small, className = "" }) {
   );
 }
 
-export function ItemPicker({ value, onChange, department = "", testid = "item-picker", trigger, defaultOpen = false }) {
+export function ItemPicker({ value, onChange, department = "", testid = "item-picker", trigger, defaultOpen = false, error = false }) {
   const { ws, reloadWs, setSession, t: tr } = useApp();
   const [open, setOpen] = useState(defaultOpen);
   const [q, setQ] = useState("");
@@ -716,15 +793,21 @@ export function ItemPicker({ value, onChange, department = "", testid = "item-pi
         {trigger || (
           <button
             type="button"
-            className={`${inp} flex items-center justify-between text-left cursor-pointer transition-colors hover:border-brand/40`}
+            className={`inline-flex h-10 w-full items-center justify-between gap-2 rounded-full border bg-surface px-3.5 text-left text-xs sm:text-sm font-semibold text-ink shadow-xs cursor-pointer transition-colors ${
+              error
+                ? "border-[#FF5364] ring-2 ring-[#FF5364]/20"
+                : "border-border hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+            }`}
             data-testid={testid}
           >
-            {value ? <ItemChip name={value} department={cleanDept} /> : <span className="text-sub text-xs">{tr("task_field_item_ph", "Pilih jenis item...")}</span>}
-            <ChevronDown size={14} className="text-sub shrink-0 ml-1.5" />
+            <span className="min-w-0 flex-1 truncate">
+              {value ? <ItemChip name={value} department={cleanDept} /> : <span className="text-sub text-xs font-medium">{tr("task_field_item_ph", "Pilih jenis item...")}</span>}
+            </span>
+            <ChevronDown className="h-4 w-4 text-sub opacity-75 shrink-0" />
           </button>
         )}
       </PopoverTrigger>
-      <PopoverContent className="w-80 bg-surface p-3 shadow-xl rounded-2xl border border-slate-200 dark:border-slate-800" align="start">
+      <PopoverContent className="w-80 p-3" align="start">
         {cleanDept && (
           <div className="mb-2 flex items-center justify-between px-0.5">
             <span className="text-[11px] font-bold text-sub">

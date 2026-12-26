@@ -9,6 +9,7 @@ import {
   Search,
   Plus,
   Download,
+  FileSpreadsheet,
   Paperclip,
   CheckCircle2,
   XCircle,
@@ -54,6 +55,7 @@ import {
   getOrgLevelMeta,
 } from "../lib/orgLevels";
 import { readArchivesCache, writeArchivesCache } from "../lib/archivesCache";
+import { EXCEL_COLORS, exportStyledExcelWorkbook } from "../lib/styledExcelExport";
 
 const ARCHIVE_CATEGORIES = [
   {
@@ -1485,55 +1487,99 @@ export default function EmployeeArchives() {
     };
   }, [divisionScopedItems]);
 
-  const handleExportCsv = () => {
+  const handleExportExcel = async () => {
     if (filteredItems.length === 0) {
       toast.info(t("doc_archive_info_export_empty", "Tidak ada data arsip untuk diekspor."));
       return;
     }
-    const headers = [
-      t("doc_archive_csv_ref", "No. Arsip"),
-      t("doc_archive_csv_cat", "Kategori"),
-      t("doc_archive_csv_subcat", "Sub-Kategori"),
-      t("doc_archive_csv_title", "Judul / Perihal"),
-      t("doc_archive_csv_employee", "Karyawan"),
-      t("doc_archive_csv_division", "Divisi"),
-      t("doc_archive_csv_status", "Status"),
-      t("doc_archive_csv_date", "Tanggal"),
-      t("doc_archive_csv_duration", "Durasi (Hari)"),
-      t("doc_archive_csv_amount", "Nominal"),
-      t("doc_archive_csv_source", "Sumber"),
-      t("doc_archive_csv_reason", "Keterangan"),
-    ];
-    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const rows = filteredItems.map((it) => [
-      it.ref_code,
-      CATEGORY_MAP[it.category] ? t(CATEGORY_MAP[it.category].labelKey, CATEGORY_MAP[it.category].label) : it.category,
-      it.sub_category || "",
-      it.title,
-      it.employee_name,
-      it.division,
-      STATUS_META[it.status] ? t(STATUS_META[it.status].labelKey, STATUS_META[it.status].label) : it.status,
-      it.date_start || String(it.created_at || "").slice(0, 10),
-      it.duration_days ?? "",
-      it.amount_numeric > 0 ? it.amount_numeric : it.amount_label || "",
-      it.source === "form_approval"
-        ? t("doc_archive_source_chat_short", "Chat Approval")
-        : t("doc_archive_source_manual", "Arsip Manual"),
-      it.reason || "",
-    ]);
-    const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
+    const statusPills = {
+      Disetujui: { bg: "FFD1FAE5", fg: "FF065F46" },
+      Approved: { bg: "FFD1FAE5", fg: "FF065F46" },
+      Selesai: { bg: "FFD1FAE5", fg: "FF065F46" },
+      Ditolak: { bg: "FFFFE4E6", fg: "FF9F1239" },
+      Rejected: { bg: "FFFFE4E6", fg: "FF9F1239" },
+      Menunggu: { bg: "FFFEF3C7", fg: "FF92400E" },
+      Pending: { bg: "FFFEF3C7", fg: "FF92400E" },
+    };
+    const totalAmount = filteredItems.reduce((acc, it) => acc + (Number(it.amount_numeric) > 0 ? Number(it.amount_numeric) : 0), 0);
+    const approvedCount = filteredItems.filter((it) => ["approved", "done", "completed"].includes(String(it.status || "").toLowerCase())).length;
+    const rows = filteredItems.map((it) => ({
+      ref_code: it.ref_code || "",
+      category: CATEGORY_MAP[it.category] ? t(CATEGORY_MAP[it.category].labelKey, CATEGORY_MAP[it.category].label) : it.category,
+      sub_category: it.sub_category || "",
+      title: it.title || "",
+      employee_name: it.employee_name || "",
+      division: it.division || "",
+      status: STATUS_META[it.status] ? t(STATUS_META[it.status].labelKey, STATUS_META[it.status].label) : it.status,
+      date_start: it.date_start || String(it.created_at || "").slice(0, 10),
+      duration_days: it.duration_days === null || it.duration_days === undefined || it.duration_days === "" ? "" : Number(it.duration_days),
+      amount_numeric: Number(it.amount_numeric) > 0 ? Number(it.amount_numeric) : 0,
+      source:
+        it.source === "form_approval"
+          ? t("doc_archive_source_chat_short", "Chat Approval")
+          : t("doc_archive_source_manual", "Arsip Manual"),
+      reason: it.reason || "",
+    }));
     const divSlug = activeDivision === "all" ? "semua-divisi" : activeDivision.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    a.download = `arsip-dokumen-${divSlug}-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-    playSound("pop");
-    toast.success(`${t("doc_archive_export_success_prefix", "Rekap")} ${filteredItems.length} ${t("doc_archive_export_success_suffix", "arsip dokumen berhasil diunduh.")}`);
+    try {
+      await exportStyledExcelWorkbook({
+        fileName: `arsip-dokumen-${divSlug}-${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheets: [
+          {
+            name: "Arsip Dokumen",
+            title: "Laporan Arsip Dokumen Karyawan",
+            metaParts: [`Divisi: ${activeDivision === "all" ? "Semua Divisi" : activeDivision}`],
+            showIndex: true,
+            totalLabel: `Total (${filteredItems.length} arsip)`,
+            kpis: [
+              {
+                label: "Total Arsip",
+                value: filteredItems.length,
+                fmt: "#,##0",
+                bg: EXCEL_COLORS.kpiSlateBg,
+                accent: EXCEL_COLORS.navy,
+                fg: EXCEL_COLORS.navy,
+              },
+              {
+                label: "Disetujui / Selesai",
+                value: approvedCount,
+                fmt: "#,##0",
+                bg: EXCEL_COLORS.kpiEmeraldBg,
+                accent: EXCEL_COLORS.emerald,
+                fg: EXCEL_COLORS.emerald,
+              },
+              {
+                label: "Total Nominal",
+                value: totalAmount,
+                fmt: '"Rp "#,##0',
+                bg: EXCEL_COLORS.kpiRoseBg,
+                accent: EXCEL_COLORS.brandRose,
+                fg: EXCEL_COLORS.brandRose,
+              },
+            ],
+            columns: [
+              { header: t("doc_archive_csv_ref", "No. Arsip"), key: "ref_code", width: 16, align: "center" },
+              { header: t("doc_archive_csv_cat", "Kategori"), key: "category", width: 18 },
+              { header: t("doc_archive_csv_subcat", "Sub-Kategori"), key: "sub_category", width: 18 },
+              { header: t("doc_archive_csv_title", "Judul / Perihal"), key: "title", width: 30, bold: true, wrap: true },
+              { header: t("doc_archive_csv_employee", "Karyawan"), key: "employee_name", width: 22 },
+              { header: t("doc_archive_csv_division", "Divisi"), key: "division", width: 18 },
+              { header: t("doc_archive_csv_status", "Status"), key: "status", width: 14, align: "center", pillMap: statusPills },
+              { header: t("doc_archive_csv_date", "Tanggal"), key: "date_start", width: 14, type: "date" },
+              { header: t("doc_archive_csv_duration", "Durasi (Hari)"), key: "duration_days", width: 13, type: "number", align: "center", sum: true },
+              { header: t("doc_archive_csv_amount", "Nominal"), key: "amount_numeric", width: 19, type: "currency", sum: true },
+              { header: t("doc_archive_csv_source", "Sumber"), key: "source", width: 15, align: "center" },
+              { header: t("doc_archive_csv_reason", "Keterangan"), key: "reason", width: 32, wrap: true },
+            ],
+            rows,
+          },
+        ],
+      });
+      playSound("pop");
+      toast.success(`${t("doc_archive_export_success_prefix", "Rekap")} ${filteredItems.length} ${t("doc_archive_export_success_suffix", "arsip dokumen Excel berhasil diunduh.")}`);
+    } catch {
+      toast.error("Gagal mengekspor arsip dokumen ke Excel.");
+    }
   };
 
   if (forbidden) {
@@ -1585,12 +1631,12 @@ export default function EmployeeArchives() {
           <div className="grid grid-cols-2 lg:flex w-full lg:w-auto items-center gap-2 shrink-0 whitespace-nowrap">
             <button
               type="button"
-              onClick={handleExportCsv}
+              onClick={handleExportExcel}
               className="inline-flex h-10 w-full lg:w-auto items-center justify-center gap-2 rounded-full border border-border bg-surface hover:bg-surface2 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors cursor-pointer"
               data-testid="archive-export-btn"
             >
-              <Download size={15} className="text-sub" />
-              <span>{t("doc_archive_btn_export", "Export CSV")}</span>
+              <FileSpreadsheet size={15} className="text-emerald-600" />
+              <span>{t("doc_archive_btn_export", "Export Excel")}</span>
             </button>
             <button
               type="button"

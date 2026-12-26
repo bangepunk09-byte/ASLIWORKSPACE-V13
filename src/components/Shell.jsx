@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Home,
@@ -23,6 +23,7 @@ import {
   ArrowLeftRight,
   ArrowUpDown,
   AlertTriangle,
+  ArrowUp,
   Megaphone,
   X,
 } from "lucide-react";
@@ -34,6 +35,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "./ui/sheet";
 import { isSoundEnabled, setSoundEnabled, playSound } from "../lib/sound";
 import TopNotificationPopup from "./TopNotificationPopup";
 import GpsAutoActivatePrompt from "./GpsAutoActivatePrompt";
+import ProfileCompletionReminderModal from "./ProfileCompletionReminderModal";
 import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
@@ -67,7 +69,7 @@ const MOBILE_TABS = [
   { to: "/tasks", icon: CheckSquare, label: "Tugas", id: "tasks" },
 ];
 
-const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, unread, onClick }) {
+const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, unread, unreadMessages = 0, onClick }) {
   const { t } = useApp();
   const Icon = item.icon;
   const label = labelOverride || t(`nav_${item.id}`, item.label);
@@ -97,7 +99,11 @@ const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, un
     <NavLink
       to={resolvedTo}
       end={item.to === "/"}
+      state={item.to === "/" ? { explicitDashboard: true } : undefined}
       onClick={(e) => {
+        if (item.to === "/") {
+          try { sessionStorage.setItem("asli_mobile_initial_landed_v1", "1"); } catch {}
+        }
         cancelHoverWarm();
         playSound("tab");
         onClick?.(e);
@@ -120,12 +126,24 @@ const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, un
     >
       {({ isActive }) => (
         <>
-          {isActive && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
-          <Icon size={18} className={isActive ? "text-brand" : ""} />
+          {isActive && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
+          <Icon size={18} className={`transition-colors duration-150 ${isActive ? "text-brand" : ""}`} />
           {!compact && <span className="flex-1 truncate">{label}</span>}
+          {item.id === "messages" && unreadMessages > 0 && (
+            <span
+              className={`inline-flex shrink-0 items-center justify-center rounded-full bg-brand font-bold leading-none text-white tabular-nums ${
+                compact
+                  ? "absolute right-1.5 top-1 min-w-[16px] h-4 px-1 text-[9.5px]"
+                  : "min-w-[20px] h-5 px-1.5 text-[10.5px]"
+              }`}
+              data-testid="messages-unread-count"
+            >
+              {unreadMessages > 99 ? "99+" : unreadMessages}
+            </span>
+          )}
           {item.id === "notifications" && unread > 0 && (
             <span
-              className={`rounded-full bg-brand px-1.5 text-[10px] font-bold text-white ${
+              className={`rounded-full bg-brand px-1.5 text-[10px] font-bold text-white tabular-nums ${
                 compact ? "absolute right-1 top-1" : ""
               }`}
               data-testid="unread-count"
@@ -141,7 +159,7 @@ const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, un
 
 
 const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
-  const { me, ws, savePrefs, logout, unread, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
+  const { me, ws, savePrefs, logout, unread, unreadMessages, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [orderDialogOpen, setOrderDialogOpen] = useState(false);
@@ -150,7 +168,21 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
   const loc = useLocation();
   const dark = document.documentElement.classList.contains("dark");
   const isSuperAdmin = me?.role === "super_admin";
-  const orderedNav = getOrderedSidebarNav(ws?.sidebar_order, NAV);
+  const orderedNav = useMemo(() => getOrderedSidebarNav(ws?.sidebar_order, NAV), [ws?.sidebar_order]);
+  const visibleNav = useMemo(
+    () =>
+      orderedNav.filter(
+        (n) =>
+          (!n.requiresMarketplace || ws?.marketplace_enabled !== false) &&
+          (!n.requiresArchiveAccess || canAccessArchives) &&
+          (!n.requiresHrAccess || canAccessHr) &&
+          (!n.requiresSalesAccess || canAccessSales) &&
+          (!n.requiresMarketingAccess || canAccessMarketing) &&
+          (!n.requiresMiniStudioAccess || canAccessMiniStudio) &&
+          (!n.requiresSuperAdmin || isSuperAdmin)
+      ),
+    [orderedNav, ws?.marketplace_enabled, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, isSuperAdmin]
+  );
   const currentStatusMeta = getAvailabilityStatusMeta(me?.availability_status);
   const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
   const withRoom = (p) => (p === "/" ? roomPrefix : `${roomPrefix}${p}`);
@@ -195,7 +227,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
   };
   return (
     <aside
-      className={`hidden md:flex fixed inset-y-0 left-0 z-40 h-screen shrink-0 flex-col border-r bg-sidebar transition-[width] duration-200 ${
+      className={`hidden md:flex fixed inset-y-0 left-0 z-40 h-screen shrink-0 flex-col border-r bg-sidebar transition-[width] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
         compact ? "w-[76px]" : "w-[248px]"
       }`}
       data-testid="sidebar"
@@ -252,7 +284,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         </button>
       </div>
       <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-3 scroll-thin">
-        {orderedNav.filter((n) => (!n.requiresMarketplace || ws?.marketplace_enabled !== false) && (!n.requiresArchiveAccess || canAccessArchives) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales) && (!n.requiresMarketingAccess || canAccessMarketing) && (!n.requiresSuperAdmin || isSuperAdmin)).map((n) => {
+        {visibleNav.map((n) => {
           if (n.id === "sales") {
             if (accessibleSalesPipelines.length <= 1) {
               const singlePipe = accessibleSalesPipelines[0];
@@ -309,70 +341,87 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
                       : "text-sub hover:bg-surface2 hover:text-ink"
                   }`}
                 >
-                  {onSalesRoute && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
-                  <SalesIcon size={18} className={onSalesRoute ? "text-brand" : ""} />
+                  {onSalesRoute && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
+                  <SalesIcon size={18} className={`transition-colors duration-150 ${onSalesRoute ? "text-brand" : ""}`} />
                   <span className="flex-1 truncate text-left">{t("nav_sales", n.label)}</span>
                   <ChevronDown
                     size={15}
-                    className={`shrink-0 transition-transform duration-150 ${
+                    className={`shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                       salesMenuOpen ? "rotate-180 text-ink" : "text-sub"
                     }`}
                   />
                 </button>
-                {salesMenuOpen && (
-                  <div className="ml-4 space-y-0.5 border-l border-border/80 pl-2.5 py-0.5">
-                    {accessibleSalesPipelines.map((pipe) => {
-                      const pipePath =
-                        pipe.id === "default"
-                          ? withRoom("/sales")
-                          : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
-                      const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
-                      return (
-                        <NavLink
-                          key={pipe.id}
-                          to={pipePath}
-                          end
-                          onClick={() => playSound("tab")}
-                          onMouseEnter={() => warmNavTarget(pipePath)}
-                          onFocus={() => warmNavTarget(pipePath)}
-                          onPointerDown={() => warmNavTarget(pipePath)}
-                          onTouchStart={() => warmNavTarget(pipePath)}
-                          data-testid={`sidebar-sales-sub-${pipe.id}`}
-                          title={pipe.company_label ? `${pipe.name} · ${pipe.company_label}` : pipe.name}
-                          className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs transition-colors ${
-                            isSubActive
-                              ? "bg-brand/12 text-brand font-bold"
-                              : "text-sub hover:bg-surface2 hover:text-ink font-medium"
-                          }`}
-                        >
-                          <span
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                              isSubActive ? "bg-brand" : "bg-slate-400 dark:bg-slate-600"
-                            }`}
-                          />
-                          <span className="truncate flex-1">{pipe.name}</span>
-                          <span
-                            className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${
-                              pipe.pipeline_mode === "b2c"
-                                ? isSubActive
-                                  ? "bg-brand/15 text-brand"
-                                  : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                                : isSubActive
-                                ? "bg-brand/15 text-brand"
-                                : "bg-surface2 text-sub"
+                <div
+                  aria-hidden={!salesMenuOpen}
+                  className={`grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    salesMenuOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                  }`}
+                >
+                  <div className="overflow-hidden">
+                    <div className="ml-4 space-y-0.5 border-l border-border/80 pl-2.5 py-0.5">
+                      {accessibleSalesPipelines.map((pipe) => {
+                        const pipePath =
+                          pipe.id === "default"
+                            ? withRoom("/sales")
+                            : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
+                        const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
+                        return (
+                          <NavLink
+                            key={pipe.id}
+                            to={pipePath}
+                            end
+                            tabIndex={salesMenuOpen ? 0 : -1}
+                            onClick={() => playSound("tab")}
+                            onMouseEnter={() => warmNavTarget(pipePath)}
+                            onFocus={() => warmNavTarget(pipePath)}
+                            onPointerDown={() => warmNavTarget(pipePath)}
+                            onTouchStart={() => warmNavTarget(pipePath)}
+                            data-testid={`sidebar-sales-sub-${pipe.id}`}
+                            title={pipe.company_label ? `${pipe.name} · ${pipe.company_label}` : pipe.name}
+                            className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs transition-colors duration-150 ${
+                              isSubActive
+                                ? "bg-brand/12 text-brand font-bold"
+                                : "text-sub hover:bg-surface2 hover:text-ink font-medium"
                             }`}
                           >
-                            {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
-                          </span>
-                        </NavLink>
-                      );
-                    })}
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-150 ${
+                                isSubActive ? "bg-brand" : "bg-slate-400 dark:bg-slate-600"
+                              }`}
+                            />
+                            <span className="truncate flex-1">{pipe.name}</span>
+                            <span
+                              className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${
+                                pipe.pipeline_mode === "b2c"
+                                  ? isSubActive
+                                    ? "bg-brand/15 text-brand"
+                                    : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                  : isSubActive
+                                  ? "bg-brand/15 text-brand"
+                                  : "bg-surface2 text-sub"
+                              }`}
+                            >
+                              {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
+                            </span>
+                          </NavLink>
+                        );
+                      })}
+                    </div>
                   </div>
-                )}
+                </div>
               </div>
             );
           }
-          return <NavItem key={n.id} item={n} toPath={withRoom(n.to)} compact={compact} unread={unread} />;
+          return (
+            <NavItem
+              key={n.id}
+              item={n}
+              toPath={withRoom(n.to)}
+              compact={compact}
+              unread={unread}
+              unreadMessages={unreadMessages}
+            />
+          );
         })}
       </nav>
       {isSuperAdmin && (
@@ -404,7 +453,8 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               onClick={() => setStatusMenuOpen(false)}
             />
             <div
-              className={`absolute bottom-full mb-1.5 z-50 rounded-2xl border border-slate-200/90 dark:border-slate-700/90 bg-surface p-2 shadow-xl animate-in fade-in zoom-in-95 duration-150 ${
+              data-side="top"
+              className={`animate-popover-enter absolute bottom-full mb-1.5 z-50 rounded-2xl border border-slate-200/90 dark:border-slate-700/90 bg-surface p-2 shadow-xl ${
                 compact ? "left-2.5 w-48" : "inset-x-2.5"
               }`}
               data-testid="sidebar-status-menu"
@@ -439,11 +489,16 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               <div className="mt-1.5 border-t border-slate-200/70 dark:border-slate-800 pt-1.5">
                 <button
                   type="button"
+                  onMouseEnter={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+                  onPointerDown={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
                   onClick={() => {
                     setStatusMenuOpen(false);
-                    if (me?.user_id) navigate(withRoom(`/people/${me.user_id}`));
+                    if (me?.user_id) {
+                      playSound("tab");
+                      navigate(withRoom(`/people/${me.user_id}`));
+                    }
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors"
                 >
                   <UserIcon size={13} />
                   <span>{t("nav_view_my_profile", "Lihat Profil Saya")}</span>
@@ -454,14 +509,31 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         )}
 
         <div
-          className={`flex w-full items-center rounded-xl bg-surface2/60 transition-colors hover:bg-surface2 ${
-            compact ? "flex-col justify-center p-1.5 gap-1.5" : "gap-2.5 px-2.5 py-2"
+          onMouseEnter={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+          onTouchStart={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+          onClick={() => {
+            if (!compact && me?.user_id) {
+              playSound("tab");
+              navigate(withRoom(`/people/${me.user_id}`));
+            }
+          }}
+          className={`flex w-full items-center rounded-xl transition-colors ${
+            compact ? "flex-col justify-center p-1.5 gap-1.5" : "cursor-pointer gap-2.5 px-2.5 py-2"
           }`}
         >
           <button
             type="button"
-            onClick={() => (compact ? setStatusMenuOpen((v) => !v) : me?.user_id && navigate(withRoom(`/people/${me.user_id}`)))}
-            className="shrink-0 rounded-full focus:outline-none"
+            onPointerDown={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (compact) {
+                setStatusMenuOpen((v) => !v);
+              } else if (me?.user_id) {
+                playSound("tab");
+                navigate(withRoom(`/people/${me.user_id}`));
+              }
+            }}
+            className="shrink-0 cursor-pointer rounded-full focus:outline-none"
             data-testid="sidebar-profile-btn"
             title={`${me?.name || "Akun"} (${t(`nav_status_${currentStatusMeta.value}`, currentStatusMeta.label)})`}
           >
@@ -472,17 +544,27 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               <div className="min-w-0 flex-1">
                 <button
                   type="button"
-                  onClick={() => me?.user_id && navigate(withRoom(`/people/${me.user_id}`))}
-                  className="flex w-full items-center gap-1 truncate text-left text-[13px] font-bold text-ink leading-tight hover:text-brand transition-colors"
+                  onPointerDown={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (me?.user_id) {
+                      playSound("tab");
+                      navigate(withRoom(`/people/${me.user_id}`));
+                    }
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-1 truncate text-left text-[13px] font-bold text-ink leading-tight hover:text-brand transition-colors"
                 >
                   <span className="truncate">{me?.name || me?.email || "Pengguna"}</span>
                   <VerifiedBadge user={me} size={13} />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStatusMenuOpen((v) => !v)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setStatusMenuOpen((v) => !v);
+                  }}
                   data-testid="sidebar-status-trigger"
-                  className={`mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold leading-none transition-opacity hover:opacity-90 ${currentStatusMeta.badgeClass}`}
+                  className={`mt-1 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold leading-none transition-opacity hover:opacity-90 ${currentStatusMeta.badgeClass}`}
                 >
                   <span className={`h-1.5 w-1.5 rounded-full ${currentStatusMeta.dotClass}`} />
                   <span>{t(`nav_status_${currentStatusMeta.value}`, currentStatusMeta.label)}</span>
@@ -491,8 +573,11 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               </div>
               <button
                 type="button"
-                onClick={logout}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 transition-colors"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  logout();
+                }}
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-sub hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 transition-colors"
                 aria-label="Log out"
                 title={t("nav_logout", "Keluar Akun")}
                 data-testid="logout-btn"
@@ -570,11 +655,11 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
   );
 });
 
-function MobileNav({ openSearch }) {
+function MobileNav({ openSearch, scrolled = false }) {
   const [more, setMore] = useState(false);
   const [mobileSalesOpen, setMobileSalesOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
-  const { unread, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
+  const { unread, unreadMessages, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
   const loc = useLocation();
   const navigate = useNavigate();
   const dark = document.documentElement.classList.contains("dark");
@@ -583,6 +668,9 @@ function MobileNav({ openSearch }) {
   const withRoom = (p) => (p === "/" ? roomPrefix : `${roomPrefix}${p}`);
   const strippedPath = loc.pathname.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
   const onSalesRoute = strippedPath === "/sales" || strippedPath.startsWith("/sales/");
+  useEffect(() => {
+    if (onSalesRoute) setMobileSalesOpen(true);
+  }, [onSalesRoute]);
   const activeSalesPipeId = useMemo(() => {
     const qPipe = new URLSearchParams(loc.search || "").get("pipeline");
     if (qPipe && accessibleSalesPipelines.some((p) => p.id === qPipe)) return qPipe;
@@ -603,7 +691,7 @@ function MobileNav({ openSearch }) {
     if (next) playSound("click");
   };
 
-  const orderedNav = getOrderedSidebarNav(ws?.sidebar_order, NAV);
+  const orderedNav = useMemo(() => getOrderedSidebarNav(ws?.sidebar_order, NAV), [ws?.sidebar_order]);
   const currentNav = orderedNav.find((n) => (n.to === "/" ? strippedPath === "/" : strippedPath.startsWith(n.to)));
   const activeTitle = onSalesRoute
     ? (accessibleSalesPipelines.length >= 2 ? accessibleSalesPipelines.find((p) => p.id === activeSalesPipeId)?.name : null) || t("nav_sales", "Sales Pipeline")
@@ -614,16 +702,17 @@ function MobileNav({ openSearch }) {
   const isSuperAdmin = me?.role === "super_admin";
   const marketplaceOn = ws?.marketplace_enabled !== false;
   const collabItems = orderedNav.filter(
-    (n) => ["schedule", "directory", "groups", "marketplace"].includes(n.id) && (!n.requiresMarketplace || marketplaceOn)
+    (n) => ["schedule", "directory", "groups", "marketplace", "games"].includes(n.id) && (!n.requiresMarketplace || marketplaceOn)
   );
   const hasMultiSalesDropdown = canAccessSales && accessibleSalesPipelines.length >= 2;
   const orgItems = orderedNav.filter(
     (n) =>
-      ["hr", "sales", "marketing", "org", "projects"].includes(n.id) &&
+      ["hr", "sales", "marketing", "mini_studio", "org", "projects"].includes(n.id) &&
       (!hasMultiSalesDropdown || n.id !== "sales") &&
       (!n.requiresHrAccess || canAccessHr) &&
       (!n.requiresSalesAccess || canAccessSales) &&
       (!n.requiresMarketingAccess || canAccessMarketing) &&
+      (!n.requiresMiniStudioAccess || canAccessMiniStudio) &&
       (!n.requiresSuperAdmin || isSuperAdmin)
   );
   const salesNavMeta = orderedNav.find((n) => n.id === "sales");
@@ -631,14 +720,21 @@ function MobileNav({ openSearch }) {
 
   return (
     <>
-      {/* Mobile Top App Bar (48px height, clean 3-zone structure, unified surface color with status bar) */}
+      {/* Mobile Top App Bar (48px height, clean 3-zone structure, unified solid surface color with status bar) */}
       <header
-        className="md:hidden shrink-0 z-30 flex min-h-12 w-full max-w-full items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-surface px-3 pt-safe select-none"
+        className={`md:hidden shrink-0 z-30 flex min-h-12 w-full max-w-full items-center justify-between gap-2 border-b bg-surface px-3 pt-safe select-none transition-[box-shadow,border-color] duration-200 ${
+          scrolled
+            ? "border-slate-200/95 dark:border-slate-700/90 shadow-[0_6px_20px_-10px_rgba(15,23,42,0.18)]"
+            : "border-transparent shadow-none"
+        }`}
         data-testid="mobile-header"
       >
         <button
           type="button"
-          onClick={() => navigate(withRoom("/"))}
+          onClick={() => {
+            try { sessionStorage.setItem("asli_mobile_initial_landed_v1", "1"); } catch {}
+            navigate(withRoom("/"), { state: { explicitDashboard: true } });
+          }}
           className="flex items-center gap-2 min-w-0 text-left py-1"
         >
           <Logo size={26} ws={ws} />
@@ -690,7 +786,13 @@ function MobileNav({ openSearch }) {
             key={n.id}
             to={withRoom(n.to)}
             end={n.to === "/"}
-            onClick={() => playSound("tab")}
+            state={n.to === "/" ? { explicitDashboard: true } : undefined}
+            onClick={() => {
+              if (n.to === "/") {
+                try { sessionStorage.setItem("asli_mobile_initial_landed_v1", "1"); } catch {}
+              }
+              playSound("tab");
+            }}
             onPointerDown={() => warmNavTarget(withRoom(n.to))}
             onTouchStart={() => warmNavTarget(withRoom(n.to))}
             data-testid={`mobile-nav-${n.id}`}
@@ -703,9 +805,19 @@ function MobileNav({ openSearch }) {
             {({ isActive }) => (
               <>
                 {isActive && (
-                  <span className="absolute top-0 h-0.5 w-7 rounded-full bg-brand" />
+                  <span className="nav-indicator-x absolute top-0 h-0.5 w-7 rounded-full bg-brand" />
                 )}
-                <n.icon size={19} strokeWidth={isActive ? 2.4 : 2} />
+                <span className="relative inline-flex items-center justify-center">
+                  <n.icon size={19} strokeWidth={isActive ? 2.4 : 2} />
+                  {n.id === "messages" && unreadMessages > 0 && (
+                    <span
+                      className="absolute -right-2.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-brand px-1 text-[9px] font-bold leading-none text-white tabular-nums"
+                      data-testid="mobile-messages-unread-count"
+                    >
+                      {unreadMessages > 99 ? "99+" : unreadMessages}
+                    </span>
+                  )}
+                </span>
                 <span className="text-[10px] tracking-tight leading-tight pb-0.5">{t(`nav_${n.id}`, n.label)}</span>
               </>
             )}
@@ -743,11 +855,17 @@ function MobileNav({ openSearch }) {
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/60 p-3 space-y-3">
               <button
                 type="button"
+                onMouseEnter={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+                onPointerDown={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+                onTouchStart={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
                 onClick={() => {
                   setMore(false);
-                  navigate(withRoom(`/people/${me.user_id}`));
+                  if (me?.user_id) {
+                    playSound("tab");
+                    navigate(withRoom(`/people/${me.user_id}`));
+                  }
                 }}
-                className="flex w-full items-center justify-between gap-3 text-left hover:opacity-90 transition-opacity"
+                className="flex w-full cursor-pointer items-center justify-between gap-3 text-left hover:opacity-90 transition-opacity"
                 data-testid="more-nav-profile"
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -882,51 +1000,59 @@ function MobileNav({ openSearch }) {
                     </span>
                     <ChevronDown
                       size={15}
-                      className={`text-sub transition-transform ${mobileSalesOpen || onSalesRoute ? "rotate-180" : ""}`}
+                      className={`text-sub transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${mobileSalesOpen ? "rotate-180" : ""}`}
                     />
                   </button>
-                  {(mobileSalesOpen || onSalesRoute) && (
-                    <div className="border-t border-border/70 px-2 py-1.5 grid grid-cols-1 gap-1 bg-surface/70">
-                      {accessibleSalesPipelines.map((pipe) => {
-                        const pipePath =
-                          pipe.id === "default"
-                            ? withRoom("/sales")
-                            : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
-                        const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
-                        return (
-                          <NavLink
-                            key={pipe.id}
-                            to={pipePath}
-                            onClick={() => setMore(false)}
-                            onMouseEnter={() => warmNavTarget(pipePath)}
-                            onPointerDown={() => warmNavTarget(pipePath)}
-                            onTouchStart={() => warmNavTarget(pipePath)}
-                            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs transition ${
-                              isSubActive
-                                ? "bg-brand/12 text-brand font-bold"
-                                : "text-ink hover:bg-surface2 font-medium"
-                            }`}
-                          >
-                            <span className="truncate">{pipe.name}</span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {pipe.company_label && (
-                                <span className="truncate max-w-[120px] text-[10.5px] text-sub">{pipe.company_label}</span>
-                              )}
-                              <span
-                                className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
-                                  pipe.pipeline_mode === "b2c"
-                                    ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                                    : "bg-surface2 text-sub"
-                                }`}
-                              >
-                                {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
-                              </span>
-                            </div>
-                          </NavLink>
-                        );
-                      })}
+                  <div
+                    aria-hidden={!mobileSalesOpen}
+                    className={`grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      mobileSalesOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                    }`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="border-t border-border/70 px-2 py-1.5 grid grid-cols-1 gap-1 bg-surface/70">
+                        {accessibleSalesPipelines.map((pipe) => {
+                          const pipePath =
+                            pipe.id === "default"
+                              ? withRoom("/sales")
+                              : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
+                          const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
+                          return (
+                            <NavLink
+                              key={pipe.id}
+                              to={pipePath}
+                              tabIndex={mobileSalesOpen ? 0 : -1}
+                              onClick={() => setMore(false)}
+                              onMouseEnter={() => warmNavTarget(pipePath)}
+                              onPointerDown={() => warmNavTarget(pipePath)}
+                              onTouchStart={() => warmNavTarget(pipePath)}
+                              className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs transition-colors duration-150 ${
+                                isSubActive
+                                  ? "bg-brand/12 text-brand font-bold"
+                                  : "text-ink hover:bg-surface2 font-medium"
+                              }`}
+                            >
+                              <span className="truncate">{pipe.name}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {pipe.company_label && (
+                                  <span className="truncate max-w-[120px] text-[10.5px] text-sub">{pipe.company_label}</span>
+                                )}
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
+                                    pipe.pipeline_mode === "b2c"
+                                      ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                      : "bg-surface2 text-sub"
+                                  }`}
+                                >
+                                  {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
+                                </span>
+                              </div>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1012,6 +1138,11 @@ export default function Shell() {
   const loc = useLocation();
   const chatOpen = /^(\/w\/[^/]+)?\/messages\/.+/.test(loc.pathname);
   const isMessagesRoot = /^(\/w\/[^/]+)?\/messages\/?$/.test(loc.pathname);
+  const pageTransitionKey = useMemo(() => {
+    const stripped = loc.pathname.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
+    if (stripped === "/messages" || stripped.startsWith("/messages/")) return "/messages";
+    return stripped;
+  }, [loc.pathname]);
   const [mobileViewportStyle, setMobileViewportStyle] = useState(null);
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
@@ -1283,10 +1414,76 @@ export default function Shell() {
     [effectiveBackground, resolvedThemeMode]
   );
 
+  const mainScrollRef = useRef(null);
+  const scrollProgressBarRef = useRef(null);
+  const [headerScrolled, setHeaderScrolled] = useState(false);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+
+  // Mark initial mobile landing once Messages (or any non-index route) commits so tapping Dashboard never bounces back
+  useEffect(() => {
+    const stripped = loc.pathname.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
+    if (stripped !== "/") {
+      try { sessionStorage.setItem("asli_mobile_initial_landed_v1", "1"); } catch {}
+    }
+  }, [loc.pathname]);
+
+  // Reset scroll to top BEFORE paint when switching top-level pages to prevent 1-frame scroll-jump glitches
+  useLayoutEffect(() => {
+    const el = mainScrollRef.current;
+    if (el && !chatOpen && !isMessagesRoot) {
+      el.scrollTo?.({ top: 0, behavior: "instant" });
+      el.scrollTop = 0;
+    }
+    setHeaderScrolled(false);
+    setShowBackToTop(false);
+    if (scrollProgressBarRef.current) {
+      scrollProgressBarRef.current.style.transform = "scaleX(0)";
+      scrollProgressBarRef.current.style.opacity = "0";
+    }
+  }, [pageTransitionKey, chatOpen, isMessagesRoot]);
+
+  // Passive rAF-throttled scroll progress hairline + header elevation + back-to-top trigger
+  useEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el || chatOpen || isMessagesRoot) return undefined;
+
+    let rafId = 0;
+    const syncScroll = () => {
+      rafId = 0;
+      const top = el.scrollTop || 0;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const bar = scrollProgressBarRef.current;
+      if (bar) {
+        if (maxScroll > 48 && top > 6) {
+          const pct = Math.min(1, Math.max(0, top / maxScroll));
+          bar.style.transform = `scaleX(${pct.toFixed(4)})`;
+          bar.style.opacity = "1";
+        } else {
+          bar.style.transform = "scaleX(0)";
+          bar.style.opacity = "0";
+        }
+      }
+      setHeaderScrolled((prev) => (prev === (top > 10) ? prev : top > 10));
+      setShowBackToTop((prev) => (prev === (top > 340) ? prev : top > 340));
+    };
+
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(syncScroll);
+    };
+
+    syncScroll();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [loc.pathname, chatOpen, isMessagesRoot]);
+
   return (
     <>
       <TopNotificationPopup notif={topNotif} onClose={closeTopNotif} />
       <GpsAutoActivatePrompt />
+      <ProfileCompletionReminderModal />
       <OfflineIndicator />
       <div aria-hidden="true" className="md:hidden fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top,0px)] bg-surface pointer-events-none" />
       <div
@@ -1294,7 +1491,7 @@ export default function Shell() {
         className="fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-[100vw] bg-surface md:bg-background overflow-hidden overscroll-none print:static print:h-auto print:max-h-none print:overflow-visible"
       >
         <Sidebar compact={compact} setCompact={setCompact} openSearch={() => setSearch(true)} />
-        <div className={`relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-200 ${compact ? "md:ml-[76px]" : "md:ml-[248px]"} md:mr-[60px] print:!ml-0 print:!mr-0 print:h-auto print:max-h-none print:overflow-visible`}>
+        <div className={`relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${compact ? "md:ml-[76px]" : "md:ml-[248px]"} md:mr-[60px] print:!ml-0 print:!mr-0 print:h-auto print:max-h-none print:overflow-visible`}>
           {/* Unified Workspace Background Layer (consistent with Dashboard across all menus) */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden print:hidden">
             <div className="absolute inset-0" style={pageBgLayer.base} />
@@ -1305,8 +1502,22 @@ export default function Shell() {
               subdued={chatOpen || isMessagesRoot}
             />
           </div>
-          {!chatOpen && <MobileNav openSearch={() => setSearch(true)} />}
+          {!chatOpen && <MobileNav openSearch={() => setSearch(true)} scrolled={headerScrolled} />}
+          {!chatOpen && !isMessagesRoot && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none relative z-30 h-0 w-full print:hidden"
+            >
+              <div
+                ref={scrollProgressBarRef}
+                data-testid="workspace-scroll-progress"
+                className="asli-scroll-progress absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-brand via-rose-400 to-amber-400"
+              />
+            </div>
+          )}
           <main
+            ref={mainScrollRef}
+            data-scroll-container="workspace"
             className={`relative z-10 min-w-0 min-h-0 flex-1 w-full max-w-full bg-transparent overflow-x-hidden overscroll-y-contain ${
               chatOpen || isMessagesRoot
                 ? "overflow-hidden"
@@ -1357,10 +1568,31 @@ export default function Shell() {
                 </div>
               )}
               <Suspense fallback={<div className="min-h-[40vh]" />}>
-                <Outlet />
+                <div
+                  key={pageTransitionKey}
+                  className={`${chatOpen || isMessagesRoot ? "h-full max-h-full" : "min-h-full"} animate-route-enter`}
+                >
+                  <Outlet />
+                </div>
               </Suspense>
             </div>
           </main>
+          {!chatOpen && !isMessagesRoot && (
+            <button
+              type="button"
+              onClick={() => mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+              aria-label="Kembali ke atas"
+              title="Kembali ke atas"
+              data-testid="scroll-back-to-top"
+              className={`asli-back-to-top fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:right-[76px] md:bottom-6 z-30 inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface/95 text-ink shadow-lg backdrop-blur-md hover:border-brand/40 hover:text-brand cursor-pointer print:hidden ${
+                showBackToTop
+                  ? "pointer-events-auto translate-y-0 opacity-100 scale-100"
+                  : "pointer-events-none translate-y-3 opacity-0 scale-95"
+              }`}
+            >
+              <ArrowUp size={17} strokeWidth={2.4} />
+            </button>
+          )}
         </div>
         <NotificationRail open={notifOpen} setOpen={setNotifOpen} />
       </div>

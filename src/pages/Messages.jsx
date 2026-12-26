@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Plus, Search, MessageCircle, ShieldCheck, Trash2, LogOut, ExternalLink } from "lucide-react";
+import { Plus, Search, MessageCircle, ShieldCheck, Trash2, LogOut, ExternalLink, X } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
@@ -99,8 +99,8 @@ function NewDM({ open, onOpenChange, convs, onCreated }) {
         }}
       >
         <DialogHeader><DialogTitle>{tr("messages_new_dm_title", "Pesan Baru")}</DialogTitle></DialogHeader>
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("messages_new_dm_search_ph", "Cari rekan kerja…")} className="h-11 rounded-xl border bg-surface2 px-3 text-sm outline-none" data-testid="new-dm-search" />
-        <div className="max-h-80 overflow-y-auto">
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("messages_new_dm_search_ph", "Cari rekan kerja…")} className="h-11 rounded-xl border border-border bg-surface2 px-3 text-sm text-ink placeholder:text-sub outline-none focus:border-brand" data-testid="new-dm-search" />
+        <div className="max-h-80 overflow-y-auto px-1.5 py-1 scroll-thin">
           {(users || [])
             .filter(
               (u) =>
@@ -149,7 +149,9 @@ export default function Messages() {
     return getDefaultConvsForUser(me);
   });
   const [q, setQ] = useState("");
+  const deferredQ = useDeferredValue(q);
   const [tab, setTab] = useState("all");
+  const [convVisibleLimit, setConvVisibleLimit] = useState(60);
   const [dm, setDm] = useState(false);
   const [ctxMenu, setCtxMenu] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -448,9 +450,18 @@ export default function Messages() {
       return (a.title || "").localeCompare(b.title || "");
     }), [safeConvs, userMap, me, ws?.assistant_name, ws?.assistant_avatar, t]);
 
-  const list = useMemo(
-    () => named.filter((c) => (tab === "all" || (tab === "dm" ? c.type === "dm" : c.type === "group")) && (c.title || "").toLowerCase().includes(q.toLowerCase())),
-    [named, tab, q]
+  const list = useMemo(() => {
+    const qNorm = deferredQ.trim().toLowerCase();
+    return named.filter((c) => (tab === "all" || (tab === "dm" ? c.type === "dm" : c.type === "group")) && (!qNorm || (c.title || "").toLowerCase().includes(qNorm)));
+  }, [named, tab, deferredQ]);
+
+  useEffect(() => {
+    setConvVisibleLimit(60);
+  }, [tab, deferredQ]);
+
+  const visibleList = useMemo(
+    () => (list.length > convVisibleLimit ? list.slice(0, convVisibleLimit) : list),
+    [list, convVisibleLimit]
   );
 
   const activeConvHint = useMemo(() => (cid ? named.find((c) => c.id === cid) || null : null), [cid, named]);
@@ -610,13 +621,33 @@ export default function Messages() {
         <div className="shrink-0 p-3 sm:p-4 pb-2">
           <div className="flex items-center justify-between"><h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t("messages_title", "Pesan")}</h1>
             <button onClick={() => { playSound("pop"); setDm(true); }} className="btn-accent flex h-10 w-10 items-center justify-center" aria-label={t("messages_new_dm_btn_aria", "Pesan baru")} data-testid="new-message-btn"><Plus size={18} /></button></div>
-          <div className="mt-2.5 sm:mt-3 flex items-center gap-2 rounded-xl border bg-surface2 px-3"><Search size={15} className="text-sub" /><input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && q) { e.preventDefault(); setQ(""); } }} placeholder={t("messages_search_placeholder", "Cari obrolan…")} className="h-10 flex-1 bg-transparent text-sm outline-none" data-testid="conversation-filter-input" /></div>
+          <div className="mt-2.5 sm:mt-3 flex items-center gap-2 rounded-xl border border-border bg-surface2 px-3 transition-colors focus-within:border-brand">
+            <Search size={15} className="shrink-0 text-sub" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Escape" && q) { e.preventDefault(); setQ(""); } }}
+              placeholder={t("messages_search_placeholder", "Cari obrolan…")}
+              className="h-10 flex-1 min-w-0 bg-transparent text-sm text-ink placeholder:text-sub outline-none"
+              data-testid="conversation-filter-input"
+            />
+            {Boolean(q) && (
+              <button
+                type="button"
+                onClick={() => setQ("")}
+                aria-label={t("common_clear_search", "Hapus pencarian")}
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-sub transition-colors hover:bg-surface hover:text-ink cursor-pointer"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
           <div className="mt-2.5 sm:mt-3 flex gap-1 rounded-xl bg-surface2 p-1 text-xs font-semibold">
             {[["all", t("messages_tab_all", "Semua")], ["dm", t("messages_tab_dm", "Langsung")], ["group", t("messages_tab_groups", "Grup")]].map(([k, l]) => <button key={k} onClick={() => { if (tab !== k) playSound("tab"); setTab(k); }} className={`flex-1 rounded-lg py-1.5 transition-colors cursor-pointer ${tab === k ? "bg-surface text-ink shadow-sm font-bold" : "text-sub hover:text-ink"}`} data-testid={`conv-tab-${k}`}>{l}</button>)}
           </div>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 pb-2 scroll-thin">
-          {list.map((c) => (
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain px-2.5 py-1 pb-2 scroll-thin">
+          {visibleList.map((c) => (
             <ConversationRow
               key={c.id}
               c={c}
@@ -628,6 +659,18 @@ export default function Messages() {
               draftPrefix={t("messages_draft_prefix", "Draf")}
             />
           ))}
+          {list.length > visibleList.length && (
+            <div className="py-2 text-center">
+              <button
+                type="button"
+                onClick={() => setConvVisibleLimit((n) => n + 60)}
+                className="rounded-full border border-border bg-surface2/70 px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                data-testid="messages-load-more-convs"
+              >
+                Tampilkan +{Math.min(60, list.length - visibleList.length)} obrolan lainnya ({list.length - visibleList.length} tersisa)
+              </button>
+            </div>
+          )}
           {!list.length && <Empty icon={MessageCircle} title={t("messages_empty_list_title", "Belum ada obrolan")} text={t("messages_empty_list_desc", "Mulai pesan langsung atau gabung ke grup.")} />}
         </div>
       </aside>

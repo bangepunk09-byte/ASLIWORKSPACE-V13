@@ -1,7 +1,8 @@
-const beezyCoverImg = "";
-const beezyVipImg = "";
-const beezyRegularImg = "";
-const beezySmokingImg = "";
+import beezyCoverImg from "../../assets/images/beezy_cover_banner_1797073571070.jpg";
+import beezyVipImg from "../../assets/images/beezy_vip_room_1797073570994.jpg";
+import beezyRegularImg from "../../assets/images/beezy_regular_room_1797073569512.jpg";
+import beezySmokingImg from "../../assets/images/beezy_smoking_room_1797073571948.jpg";
+import { fileUrl } from "../../lib/api";
 
 export const PRESET_BOOKING_IMAGES = {
   "preset:beezy_cover": beezyCoverImg,
@@ -244,10 +245,13 @@ export function formatCompactRupiah(amount) {
 
 export function formatDateId(isoDate) {
   if (!isoDate) return "Belum dijadwalkan";
+  const raw = typeof isoDate === "string" || typeof isoDate === "number" ? String(isoDate).trim() : "";
+  if (!raw) return "Belum dijadwalkan";
   try {
-    const [y, m, d] = String(isoDate).split("-").map(Number);
-    if (!y || !m || !d) return isoDate;
+    const [y, m, d] = raw.slice(0, 10).split("-").map(Number);
+    if (!y || !m || !d) return raw;
     const dt = new Date(y, m - 1, d);
+    if (Number.isNaN(dt.getTime())) return raw;
     return dt.toLocaleDateString("id-ID", {
       weekday: "short",
       day: "numeric",
@@ -255,23 +259,26 @@ export function formatDateId(isoDate) {
       year: "numeric",
     });
   } catch {
-    return isoDate;
+    return raw;
   }
 }
 
 export function formatDateLongId(isoDate) {
   if (!isoDate) return "-";
+  const raw = typeof isoDate === "string" || typeof isoDate === "number" ? String(isoDate).trim() : "";
+  if (!raw) return "-";
   try {
-    const [y, m, d] = String(isoDate).split("-").map(Number);
-    if (!y || !m || !d) return isoDate;
+    const [y, m, d] = raw.slice(0, 10).split("-").map(Number);
+    if (!y || !m || !d) return raw;
     const dt = new Date(y, m - 1, d);
+    if (Number.isNaN(dt.getTime())) return raw;
     return dt.toLocaleDateString("id-ID", {
       day: "numeric",
       month: "long",
       year: "numeric",
     });
   } catch {
-    return isoDate;
+    return raw;
   }
 }
 
@@ -305,30 +312,55 @@ export function normalizePublicDomainBase(rawDomain = "") {
   return "";
 }
 
-export function buildPublicBookingUrl(outletOrSlug, roomSlug = "", { forceCurrentOrigin = false } = {}) {
+export function buildPublicBookingPath(outletOrSlug, roomSlug = "", { extraQuery = {} } = {}) {
   const isObj = outletOrSlug && typeof outletOrSlug === "object";
-  const outletSlug = isObj ? String(outletOrSlug.slug || "beezy-coffee-space") : String(outletOrSlug || "beezy-coffee-space");
+  const outletSlug = isObj
+    ? String(outletOrSlug.slug || "beezy-coffee-space").trim().toLowerCase()
+    : String(outletOrSlug || "beezy-coffee-space").trim().toLowerCase();
   const rawPublicPath = isObj ? String(outletOrSlug.public_path || "") : "";
   const cleanPath = rawPublicPath
     .trim()
     .toLowerCase()
-    .replace(/^\/+|\/+$/g, "");
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\/+/g, "/");
+
+  const encodeSegments = (p) =>
+    p
+      .split("/")
+      .filter(Boolean)
+      .map((seg) => encodeURIComponent(seg))
+      .join("/");
 
   let routePath = "/formbooking";
   if (cleanPath) {
     if (cleanPath === "formbooking" || cleanPath === "book") {
       routePath = `/${cleanPath}`;
     } else if (cleanPath.startsWith("formbooking/") || cleanPath.startsWith("book/")) {
-      routePath = `/${cleanPath}`;
+      routePath = `/${encodeSegments(cleanPath)}`;
     } else {
-      routePath = `/formbooking/${encodeURIComponent(cleanPath)}`;
+      routePath = `/formbooking/${encodeSegments(cleanPath)}`;
     }
   } else if (outletSlug && outletSlug !== "beezy-coffee-space") {
     routePath = `/formbooking/${encodeURIComponent(outletSlug)}`;
   }
 
-  const q = roomSlug && roomSlug !== "asli-workspace" ? `?room=${encodeURIComponent(roomSlug)}` : "";
+  const params = new URLSearchParams();
+  if (roomSlug && roomSlug !== "asli-workspace") {
+    params.set("room", roomSlug);
+  }
+  if (extraQuery && typeof extraQuery === "object") {
+    for (const [k, v] of Object.entries(extraQuery)) {
+      if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
+    }
+  }
+  const qs = params.toString();
+  return `${routePath}${qs ? `?${qs}` : ""}`;
+}
+
+export function buildPublicBookingUrl(outletOrSlug, roomSlug = "", { forceCurrentOrigin = false } = {}) {
+  const isObj = outletOrSlug && typeof outletOrSlug === "object";
+  const pathWithQuery = buildPublicBookingPath(outletOrSlug, roomSlug);
   const customBase = !forceCurrentOrigin && isObj ? normalizePublicDomainBase(outletOrSlug.public_domain) : "";
   const origin = customBase || (typeof window !== "undefined" ? window.location.origin : "");
-  return `${origin}${routePath}${q}`;
+  return `${origin}${pathWithQuery}`;
 }

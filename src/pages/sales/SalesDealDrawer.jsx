@@ -98,6 +98,7 @@ import {
   resolveDealFollowUpTarget,
   buildSalesLegalFollowUpMessage,
   clearCachedSalesOverview,
+  resolveSalesTeamCcEmails,
 } from "../../lib/salesUtils";
 import {
   partitionSalesDirectory,
@@ -3793,12 +3794,33 @@ export default function SalesDealDrawer({
     me?.name || tr("sales_default_sender", "Tim ASLI RI"),
     tr
   );
+  const followUpSalesOwner = useMemo(() => {
+    const ownerId = form.sales_owner_id || deal?.sales_owner_id;
+    if (!ownerId) return null;
+    return (
+      meetingParticipantCandidates.find((u) => u?.user_id === ownerId) || null
+    );
+  }, [form.sales_owner_id, deal?.sales_owner_id, meetingParticipantCandidates]);
+
+  const followUpCcEmails = useMemo(
+    () =>
+      resolveSalesTeamCcEmails({
+        deal: mergedDealForCopy,
+        salesOwnerUser: followUpSalesOwner,
+        salesTeam,
+        currentUserEmail: me?.email || "",
+        clientEmail: mergedDealForCopy?.client_pic_email || "",
+      }),
+    [mergedDealForCopy, followUpSalesOwner, salesTeam, me?.email]
+  );
+
   const mailUrl = buildSalesMailtoUrl(
     mergedDealForCopy,
     me?.name || tr("sales_default_sender", "Tim ASLI RI"),
     tr,
     {
       linkedThread: activeEmailThread,
+      cc: followUpCcEmails,
       currentUserEmail: me?.email || "",
       currentUserId: me?.user_id || "",
     }
@@ -4513,9 +4535,9 @@ export default function SalesDealDrawer({
           </div>
         </SheetHeader>
 
-        {/* Symmetrical Single-Line Segmented Sub-Tabs (no outline border) */}
-        <div className="shrink-0 border-b border-border bg-surface px-3 py-2.5 sm:px-6 sm:py-3">
-          <div className="flex items-center justify-start sm:justify-between gap-1 overflow-x-auto no-scrollbar rounded-xl bg-surface2/70 p-1">
+        {/* Symmetrical Single-Line Clean Sub-Tabs (no grey pill container) */}
+        <div className="shrink-0 border-b border-border bg-surface px-3 py-2 sm:px-6 sm:py-2.5">
+          <div className="flex items-center justify-start sm:justify-between gap-1 overflow-x-auto no-scrollbar">
             {[
               { id: "utama", label: tr("sales_drawer_tab_info", "Info & Follow-Up"), icon: Briefcase },
               { id: "legal", label: tr("sales_drawer_tab_legal", "Legal NDA/PKS"), icon: Scale },
@@ -4529,9 +4551,9 @@ export default function SalesDealDrawer({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex h-8 shrink-0 sm:flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`inline-flex h-8 shrink-0 sm:flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                     active
-                      ? "bg-surface text-brand shadow-2xs"
+                      ? "text-brand"
                       : "text-sub hover:text-ink"
                   }`}
                 >
@@ -4547,7 +4569,7 @@ export default function SalesDealDrawer({
         <form onSubmit={handleSave} noValidate className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 space-y-4 sm:space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           {activeTab === "utama" && (
-            <div className="space-y-4">
+            <div key="deal-tab-utama" data-tab-panel className="space-y-4 animate-tab-in">
               {/* Section 1: Data Klien & Nilai Deal */}
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
                 <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
@@ -5436,7 +5458,7 @@ export default function SalesDealDrawer({
           )}
 
           {activeTab === "legal" && (
-            <div className="space-y-4">
+            <div key="deal-tab-legal" data-tab-panel className="space-y-4 animate-tab-in">
               <UnifiedDocumentCard
                 target="nda"
                 team="legal"
@@ -5495,6 +5517,8 @@ export default function SalesDealDrawer({
                 localizedStatuses={localizedLegalStatuses}
                 localizedPositions={localizedLegalPositions}
                 deal={deal}
+                salesTeam={salesTeam}
+                onGmailSent={syncDealDocStateFromServer}
               />
 
               <UnifiedDocumentCard
@@ -5555,6 +5579,8 @@ export default function SalesDealDrawer({
                 localizedStatuses={localizedLegalStatuses}
                 localizedPositions={localizedLegalPositions}
                 deal={deal}
+                salesTeam={salesTeam}
+                onGmailSent={syncDealDocStateFromServer}
               />
 
               {legalCustomDocs.map((cdoc) => {
@@ -5639,6 +5665,8 @@ export default function SalesDealDrawer({
                     localizedStatuses={localizedLegalStatuses}
                     localizedPositions={localizedLegalPositions}
                     deal={deal}
+                    salesTeam={salesTeam}
+                    onGmailSent={syncDealDocStateFromServer}
                   />
                 );
               })}
@@ -5653,7 +5681,7 @@ export default function SalesDealDrawer({
           )}
 
           {activeTab === "invoice" && (
-            <div className="space-y-4">
+            <div key="deal-tab-invoice" data-tab-panel className="space-y-4 animate-tab-in">
               <UnifiedDocumentCard
                 target="invoice"
                 team="finance"
@@ -5713,6 +5741,8 @@ export default function SalesDealDrawer({
                 isCreate={isCreate}
                 localizedStatuses={localizedInvoiceStatuses}
                 deal={deal}
+                salesTeam={salesTeam}
+                onGmailSent={syncDealDocStateFromServer}
                 extraContent={
                   <div className="border-t border-border/70 pt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     <div>
@@ -5877,6 +5907,8 @@ export default function SalesDealDrawer({
                     isCreate={isCreate}
                     localizedStatuses={localizedInvoiceStatuses}
                     deal={deal}
+                    salesTeam={salesTeam}
+                    onGmailSent={syncDealDocStateFromServer}
                   />
                 );
               })}
@@ -5891,7 +5923,7 @@ export default function SalesDealDrawer({
           )}
 
           {activeTab === "siklus" && (
-            <div className="space-y-4">
+            <div key="deal-tab-siklus" data-tab-panel className="space-y-4 animate-tab-in">
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
                 <h3 className="text-sm font-extrabold text-ink">
                   {tr("sales_drawer_cycle_heading", "Jadwal Check-In, Upsell & Masa Aktif Kontrak")}
@@ -6244,7 +6276,7 @@ export default function SalesDealDrawer({
       open={confirmDeleteOpen}
       onOpenChange={(nextOpen) => !nextOpen && !deleting && setConfirmDeleteOpen(false)}
     >
-      <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl data-[state=open]:!animate-none">
+      <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl">
         <DialogHeader className="border-b border-border bg-rose-50 dark:bg-rose-950/40 px-5 py-4 text-left">
           <div className="flex items-center gap-2 pr-6">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-100 text-rose-700 dark:border-rose-800/70 dark:bg-rose-900/60 dark:text-rose-300">

@@ -3,11 +3,14 @@ import { Component, Suspense, useEffect, useRef, useState } from "react";
 import { Toaster } from "./components/ui/sonner";
 import { AppProvider, useApp } from "./context/AppContext";
 import { routeLoaders } from "./lib/routePreload";
-import { lazyWithRetry, purgeStaleAppCaches } from "./lib/lazyWithRetry";
+import { isChunkLoadError, lazyWithRetry, purgeStaleAppCaches, recoverFromChunkError } from "./lib/lazyWithRetry";
 import { isValidRoomSlug, OWNER_CONSOLE_PATH, roomStorageKey } from "./lib/roomContext";
 import { DOC_PREVIEW_EVENT } from "./lib/docPreview";
 import NotFoundPage from "./components/NotFoundPage";
 import { ProgressLoader } from "./components/ProgressLoader";
+import Shell from "./components/Shell";
+import { useAppUsageTracker } from "./hooks/useAppUsageTracker";
+import { clearWrappedCache } from "./lib/wrappedCache";
 
 const GlobalImageCropper = lazyWithRetry(
   () => import("./components/GlobalImageCropper"),
@@ -18,7 +21,6 @@ function Spinner({ label = "Memuat...", inheritBoot = false, fullScreen = false 
   return <ProgressLoader label={label} inheritBoot={inheritBoot} fullScreen={fullScreen} />;
 }
 
-const Shell = lazyWithRetry(routeLoaders["__shell__"], "shell");
 const Dashboard = lazyWithRetry(routeLoaders["/"], "dashboard");
 const Beranda = lazyWithRetry(routeLoaders["/beranda"], "beranda");
 const Messages = lazyWithRetry(routeLoaders["/messages"], "messages");
@@ -28,7 +30,10 @@ const Projects = lazyWithRetry(routeLoaders["/projects"], "projects");
 const EmployeeArchives = lazyWithRetry(routeLoaders["/archives"], "archives");
 const HRHub = lazyWithRetry(routeLoaders["/hr"], "hr");
 const SalesPipeline = lazyWithRetry(routeLoaders["/sales"], "sales");
+const DocumentVault = lazyWithRetry(routeLoaders["/doc-vault"], "doc_vault");
 const MarketingHub = lazyWithRetry(routeLoaders["/marketing"], "marketing");
+const MiniStudioPage = lazyWithRetry(routeLoaders["/mini-studio"], "mini_studio");
+const AsliStudioConsole = lazyWithRetry(routeLoaders["/aslistudio"], "asli_studio");
 
 function BookingsLegacyRedirect() {
   const loc = useLocation();
@@ -49,6 +54,10 @@ const Onboarding = lazyWithRetry(routeLoaders["/onboarding"], "onboarding");
 const RoomSetupWizard = lazyWithRetry(routeLoaders["/setup"], "room_setup");
 const Schedule = lazyWithRetry(routeLoaders["/schedule"], "schedule");
 const Marketplace = lazyWithRetry(routeLoaders["/marketplace"], "marketplace");
+const GamesHub = lazyWithRetry(routeLoaders["/games"], "games_hub");
+const LiveQuizApp = lazyWithRetry(routeLoaders["/live-quiz"], "live_quiz_app");
+const LiveQuizHost = lazyWithRetry(routeLoaders["/live-quiz/host"], "live_quiz_host");
+const LiveQuizJoin = lazyWithRetry(routeLoaders["/quiz/join"], "live_quiz_join");
 const PublicOfferingPage = lazyWithRetry(() => import("./pages/hr/PublicOfferingPage"), "public_offering");
 const PublicBookingPage = lazyWithRetry(() => import("./pages/booking/PublicBookingPage"), "public_booking");
 const NotificationList = lazyWithRetry(
@@ -58,18 +67,22 @@ const NotificationList = lazyWithRetry(
 const DocumentPreviewModal = lazyWithRetry(() => import("./components/DocumentPreviewModal"), "doc_preview");
 
 function RouteFallback() {
-  const [visible, setVisible] = useState(false);
+  const [phase, setPhase] = useState(0);
   useEffect(() => {
-    const id = setTimeout(() => setVisible(true), 60);
-    return () => clearTimeout(id);
+    const tBar = setTimeout(() => setPhase(1), 110);
+    const tLoader = setTimeout(() => setPhase(2), 450);
+    return () => {
+      clearTimeout(tBar);
+      clearTimeout(tLoader);
+    };
   }, []);
-  if (!visible) return <div className="min-h-[40vh]" />;
+  if (phase === 0) return <div className="min-h-[40vh]" />;
   return (
-    <div className="relative min-h-[50vh] w-full">
-      <div className="h-0.5 w-full overflow-hidden bg-brand/15">
-        <div className="h-full w-1/3 animate-pulse bg-brand" />
+    <div className="relative min-h-[50vh] w-full animate-fadeIn">
+      <div className="h-[2.5px] w-full overflow-hidden bg-brand/12">
+        <div className="h-full w-1/3 rounded-full bg-brand animate-route-bar" />
       </div>
-      <ProgressLoader label="Memuat halaman" className="min-h-[48vh]" />
+      {phase >= 2 && <ProgressLoader label="Memuat halaman" className="min-h-[46vh] animate-fadeIn" />}
     </div>
   );
 }
@@ -113,6 +126,9 @@ class AppErrorBoundary extends Component {
   }
   componentDidCatch(error, info) {
     console.error("AppErrorBoundary caught error:", error, info);
+    if (isChunkLoadError(error)) {
+      void recoverFromChunkError("boundary");
+    }
   }
   componentDidUpdate(prevProps) {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
@@ -140,6 +156,7 @@ class AppErrorBoundary extends Component {
                     k.includes("circle_user_prefs") ||
                     k.includes("circle_dashboard_layout") ||
                     k.includes("asli_sales_overview_cache") ||
+                    k.includes("asli_booking_overview_cache") ||
                     k.includes("circle_tasks_cache") ||
                     k.includes("circle_convs_cache"))
                 ) {
@@ -266,9 +283,33 @@ function LazyPage({ children }) {
   return <Suspense fallback={<RouteFallback />}>{children}</Suspense>;
 }
 
+const MOBILE_INITIAL_LANDED_KEY = "asli_mobile_initial_landed_v1";
+
+function WorkspaceIndexRoute() {
+  const location = useLocation();
+  const isMobileViewport =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 767px)").matches;
+  const explicitDashboard = Boolean(location.state?.explicitDashboard);
+  let hasLanded = false;
+  try {
+    hasLanded = sessionStorage.getItem(MOBILE_INITIAL_LANDED_KEY) === "1";
+  } catch {}
+
+  if (isMobileViewport && !explicitDashboard && !hasLanded) {
+    return <Navigate to="messages" replace />;
+  }
+  return (
+    <LazyPage>
+      <Dashboard />
+    </LazyPage>
+  );
+}
+
 const workspaceChildRoutes = (
   <>
-    <Route index element={<LazyPage><Dashboard /></LazyPage>} />
+    <Route index element={<WorkspaceIndexRoute />} />
     <Route path="beranda" element={<LazyPage><Beranda /></LazyPage>} />
     <Route path="beranda/:pid" element={<LazyPage><Beranda /></LazyPage>} />
     <Route path="messages" element={<LazyPage><Messages /></LazyPage>} />
@@ -278,8 +319,10 @@ const workspaceChildRoutes = (
     <Route path="employee" element={<Navigate to="../org?view=employee" replace />} />
     <Route path="hr" element={<LazyPage><HRHub /></LazyPage>} />
     <Route path="sales" element={<LazyPage><SalesPipeline /></LazyPage>} />
+    <Route path="doc-vault" element={<LazyPage><DocumentVault /></LazyPage>} />
     <Route path="bookings" element={<BookingsLegacyRedirect />} />
     <Route path="marketing" element={<LazyPage><MarketingHub /></LazyPage>} />
+    <Route path="mini-studio" element={<LazyPage><MiniStudioPage /></LazyPage>} />
     <Route path="people" element={<Navigate to="../org?view=employee" replace />} />
     <Route path="people/:uid" element={<LazyPage><Profile /></LazyPage>} />
     <Route path="org" element={<LazyPage><Org /></LazyPage>} />
@@ -289,6 +332,11 @@ const workspaceChildRoutes = (
     <Route path="projects/:pid" element={<LazyPage><Projects /></LazyPage>} />
     <Route path="marketplace" element={<LazyPage><Marketplace /></LazyPage>} />
     <Route path="marketplace/:itemId" element={<LazyPage><Marketplace /></LazyPage>} />
+    <Route path="games" element={<LazyPage><GamesHub /></LazyPage>} />
+    <Route path="games/live-quiz" element={<LazyPage><LiveQuizApp embedded /></LazyPage>} />
+    <Route path="games/live-quiz/host/:sessionId" element={<LazyPage><LiveQuizHost embedded /></LazyPage>} />
+    <Route path="games/join" element={<LazyPage><LiveQuizJoin embedded /></LazyPage>} />
+    <Route path="games/join/:pin" element={<LazyPage><LiveQuizJoin embedded /></LazyPage>} />
     <Route
       path="notifications"
       element={
@@ -347,7 +395,7 @@ function Router() {
         }
       />
       <Route
-        path="/formbooking/:slug"
+        path="/formbooking/*"
         element={
           <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
             <PublicBookingPage />
@@ -363,11 +411,219 @@ function Router() {
         }
       />
       <Route
-        path="/book/:slug"
+        path="/book/*"
         element={
           <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
             <PublicBookingPage />
           </Suspense>
+        }
+      />
+      <Route
+        path="/w/:roomSlug/formbooking"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:roomSlug/formbooking/*"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:roomSlug/book"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:roomSlug/book/*"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/play"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/play/:pin"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/j/:pin"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/quiz/join"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/quiz/join/:pin"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:slug/quiz/join"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:slug/quiz/join/:pin"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:slug/live-quiz"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat ASLISPACE Live Quiz" fullScreen />}>
+              <LiveQuizApp />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/w/:slug/live-quiz/host/:sessionId"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat Host Live Quiz" fullScreen />}>
+              <LiveQuizHost />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/live-quiz"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat ASLISPACE Live Quiz" fullScreen />}>
+              <LiveQuizApp />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/live-quiz/host/:sessionId"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat Host Live Quiz" fullScreen />}>
+              <LiveQuizHost />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/aslistudio"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/aslistudio/*"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/asli-studio"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/asli-studio/*"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/w/:slug/aslistudio"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/w/:slug/aslistudio/*"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/w/:slug/asli-studio"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/w/:slug/asli-studio/*"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </RoomProtected>
         }
       />
       <Route
@@ -493,9 +749,24 @@ function DeferredImageCropper() {
   );
 }
 
+function AppUsageTrackerHost() {
+  const { session } = useApp() || {};
+  const userId = session?.user?.user_id || null;
+  const prevUserRef = useRef(userId);
+  useEffect(() => {
+    if (prevUserRef.current && prevUserRef.current !== userId) {
+      clearWrappedCache();
+    }
+    prevUserRef.current = userId;
+  }, [userId]);
+  useAppUsageTracker(userId);
+  return null;
+}
+
 export default function App() {
   return (
     <AppProvider>
+      <AppUsageTrackerHost />
       <BrowserRouter>
         <RouteErrorBoundary>
           <PWANavigationBridge />

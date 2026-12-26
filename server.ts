@@ -46,6 +46,7 @@ import {
   syncSalesDealOnTaskAttachmentsChange,
   syncSalesDealOnChatApprovalReply,
 } from './src/server/salesPipeline.js';
+import { registerDocumentVaultRoutes } from './src/server/documentVault.js';
 import {
   registerSalesDailyTaskRoutes,
   evaluateSalesDailyTaskMiddayReminders,
@@ -57,9 +58,20 @@ import {
   evaluateDailySocialAccountSync,
 } from './src/server/marketingHub.js';
 import {
+  registerMiniStudioRoutes,
+  evaluateBirthdayReminders,
+} from './src/server/miniStudio.js';
+import { registerAsliStudioRoutes } from './src/server/asliStudio.js';
+import { registerQuarterlyWrappedRoutes } from './src/server/quarterlyWrapped.js';
+import { registerLiveQuizRoutes } from './src/server/liveQuiz.js';
+import {
   registerBookingHubRoutes,
   ensureBookingState,
 } from './src/server/bookingHub.js';
+import {
+  registerMediaPickerRoutes,
+  isAllowedStickerMediaUrl,
+} from './src/server/mediaPicker.js';
 import {
   makeMeetingKey,
   extractCanonicalGcalId,
@@ -129,6 +141,8 @@ import {
   DEFAULT_PLATFORM_LOGIN_HERO_IMAGE,
   DEFAULT_PLATFORM_LOGIN_BRANDING,
   sanitizePlatformLoginBrandingUrl,
+  sanitizeGameJoinBaseUrl,
+  sanitizeGameJoinPath,
   normalizePlatformLoginBranding,
 } from './src/server/saasPlatform.ts';
 import {
@@ -149,6 +163,7 @@ async function startServer() {
   const app = express();
   const server = createServer(app);
   const wss = new WebSocketServer({ noServer: true });
+  const liveQuizWss = new WebSocketServer({ noServer: true });
   const hmrWss = new WebSocketServer({
     noServer: true,
     handleProtocols: (protocols) => {
@@ -163,6 +178,10 @@ async function startServer() {
     if (pathname === '/api/ws') {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/api/live-quiz/ws') {
+      liveQuizWss.handleUpgrade(request, socket, head, (ws) => {
+        liveQuizWss.emit('connection', ws, request);
       });
     } else {
       // Accept Vite HMR or auxiliary WebSocket upgrades cleanly so @vite/client never throws "WebSocket closed without opened"
@@ -678,6 +697,8 @@ async function startServer() {
   app.use('/api/auth/forgot-password/verify-google', authRateLimiter);
   app.use('/api/auth/forgot-password/send-otp', authRateLimiter);
   app.use('/api/auth/forgot-password/verify-otp', authRateLimiter);
+  app.use('/api/saas/auth/google-lookup', authRateLimiter);
+  app.use('/api/saas/rooms/join-by-code', authRateLimiter);
 
   const initialServerTasks: any[] = [];
 
@@ -791,6 +812,7 @@ async function startServer() {
     hr_leave_records: [],
     hr_contract_reminders: [],
     sales_deals: [],
+    document_vault_files: [],
     sales_daily_tasks: [],
     sales_daily_weekly_recaps: [],
     booking_outlets: [],
@@ -2061,19 +2083,24 @@ async function startServer() {
     const isAdminRole = ["super_admin", "workspace_admin"].includes(u.role);
     const isCustomMode = u.work_mode === "Custom" || u.work_mode === "Kustom";
     const hasSkills = Array.isArray(u.skills) && u.skills.filter((s: any) => String(s || "").trim()).length > 0;
+    const isIsoDate = (raw: any) => {
+      const s = String(raw || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+      const [y, m, d] = s.split("-").map(Number);
+      if (y < 1920 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+    };
     const checks = [
       Boolean(String(u.name || "").trim()),
       Boolean(String(u.phone || "").trim()),
       Boolean(String(u.employee_id || "").trim()),
       Boolean(String(u.employment_status || "").trim()),
-      Boolean(String(u.join_date || "").trim()),
-      ...(isAdminRole
-        ? [
-            Boolean(String(u.job_title || "").trim()),
-            Boolean(String(u.department || "").trim()),
-            Boolean(String(u.team || "").trim()),
-          ]
-        : []),
+      isIsoDate(u.birth_date),
+      isIsoDate(u.join_date),
+      Boolean(String(u.job_title || "").trim()),
+      Boolean(String(u.department || u.division || "").trim()),
+      ...(isAdminRole ? [Boolean(String(u.team || "").trim())] : []),
       Boolean(String(u.work_mode || "").trim()),
       ...(isCustomMode ? [Boolean(String(u.custom_location || "").trim())] : []),
       Boolean(String(u.city || "").trim()),
@@ -2884,7 +2911,7 @@ async function startServer() {
     return luminance < 0.55;
   }
 
-  // 13 Standard Task Item Types
+  // 13 Standard Task Item Types (Marketing / Global default)
   const DEFAULT_WORKSPACE_ITEM_TYPES = [
     { name: "Feed Post", color: "#FFF2F4", text_color: "#FF5364", border_color: "#FFC7CE" },
     { name: "Reels", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
@@ -2900,6 +2927,58 @@ async function startServer() {
     { name: "Photo Editing", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
     { name: "Printing", color: "#1E293B", text_color: "#FFFFFF", border_color: "#0F172A" }
   ];
+
+  const DEFAULT_DIVISION_ITEM_TYPES: Record<string, Array<{ name: string; color: string; text_color: string; border_color: string }>> = {
+    marketing: DEFAULT_WORKSPACE_ITEM_TYPES,
+    legal: [
+      { name: "NDA", color: "#EDE9FE", text_color: "#5B21B6", border_color: "#DDD6FE" },
+      { name: "PKS", color: "#DBEAFE", text_color: "#1D4ED8", border_color: "#BFDBFE" },
+      { name: "Review Kontrak", color: "#FEF3C7", text_color: "#B45309", border_color: "#FDE68A" },
+      { name: "Addendum", color: "#E0E7FF", text_color: "#4338CA", border_color: "#C7D2FE" },
+      { name: "Legalitas & Perizinan", color: "#DCFCE7", text_color: "#15803D", border_color: "#BBF7D0" },
+      { name: "Surat Kuasa / Somasi", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" },
+      { name: "Legal Opinion", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
+      { name: "Dokumen Compliance", color: "#F1F5F9", text_color: "#334155", border_color: "#CBD5E1" }
+    ],
+    finance: [
+      { name: "Invoice & Penagihan", color: "#DCFCE7", text_color: "#15803D", border_color: "#BBF7D0" },
+      { name: "Pembayaran Vendor", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
+      { name: "Reimbursement", color: "#FEF3C7", text_color: "#B45309", border_color: "#FDE68A" },
+      { name: "Pajak & Faktur", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" },
+      { name: "Laporan Keuangan", color: "#DBEAFE", text_color: "#1D4ED8", border_color: "#BFDBFE" },
+      { name: "Rekonsiliasi Bank", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
+      { name: "Budgeting & Cashflow", color: "#F3E8FF", text_color: "#7E22CE", border_color: "#E9D5FF" },
+      { name: "Audit & Verifikasi", color: "#F1F5F9", text_color: "#334155", border_color: "#CBD5E1" }
+    ],
+    sales: [
+      { name: "Prospek / Lead", color: "#DBEAFE", text_color: "#1D4ED8", border_color: "#BFDBFE" },
+      { name: "Follow-Up Klien", color: "#FEF3C7", text_color: "#B45309", border_color: "#FDE68A" },
+      { name: "Proposal & Penawaran", color: "#DDD6FE", text_color: "#4C1D95", border_color: "#C4B5FD" },
+      { name: "Presentasi / Demo", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
+      { name: "Negosiasi & Closing", color: "#DCFCE7", text_color: "#15803D", border_color: "#BBF7D0" },
+      { name: "Onboarding Klien", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
+      { name: "Account Management", color: "#E0F2FE", text_color: "#0369A1", border_color: "#BAE6FD" },
+      { name: "Renewal / Upsell", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" }
+    ]
+  };
+
+  function resolveDivisionItemTypePresetKey(deptKey: string): string | null {
+    const key = String(deptKey || "").trim().toLowerCase();
+    if (!key) return null;
+    if (/(legal|hukum|compliance)/.test(key)) return "legal";
+    if (/(finance|keuangan|accounting|akuntansi|tax|pajak)/.test(key)) return "finance";
+    if (/(sales|commercial|bizdev|business dev|penjualan|\bbd\b)/.test(key)) return "sales";
+    if (/(marketing|creative|brand|social|sosmed|content|konten|media)/.test(key)) return "marketing";
+    return null;
+  }
+
+  function getDefaultItemTypesForDivision(deptKey: string, fallbackGlobal: any[]) {
+    const presetKey = resolveDivisionItemTypePresetKey(deptKey);
+    if (presetKey && presetKey !== "marketing" && DEFAULT_DIVISION_ITEM_TYPES[presetKey]) {
+      return DEFAULT_DIVISION_ITEM_TYPES[presetKey].map((x) => ({ ...x }));
+    }
+    return fallbackGlobal.map((x: any) => ({ ...x }));
+  }
 
   const LEGACY_DEFAULT_ITEM_NAMES = new Set([
     "article asset",
@@ -3707,6 +3786,15 @@ async function startServer() {
       Boolean(x && (x.id === "board_sales_pipeline" || x.system_key === "sales_pipeline"));
     const isOfficialDivBoardEntry = (x: any) =>
       Boolean(x && (String(x.id || "").startsWith("brd_div_") || isSalesPipelineBoardEntry(x)));
+    const isCustomDivisionSubBoard = (x: any) => {
+      if (!x || isOfficialDivBoardEntry(x) || x.project_id || x.is_collaborative === true) return false;
+      const bd = String(x.department || "").trim().toLowerCase();
+      return Boolean(
+        x.board_type === "department" &&
+        bd &&
+        !["semua divisi", "all", "kolaborasi"].includes(bd)
+      );
+    };
 
     divisions.forEach((divName: string, idx: number) => {
       const cleanDiv = String(divName || "").trim();
@@ -3718,11 +3806,12 @@ async function startServer() {
       const officialId = isSalesDiv ? "board_sales_pipeline" : `brd_div_${slug}`;
       officialDivBoardIds.add(officialId);
 
-      // Collect all existing matching boards (for Sales, consolidate both board_sales_pipeline & legacy brd_div_sales)
+      // Collect all existing matching primary boards (preserve explicit custom division sub-boards!)
       const matchingBoards = isSalesDiv
         ? db.boards.filter(
             (x: any) =>
               x &&
+              !isCustomDivisionSubBoard(x) &&
               (x.id === "board_sales_pipeline" ||
                 x.system_key === "sales_pipeline" ||
                 x.id === "brd_div_sales" ||
@@ -3734,6 +3823,7 @@ async function startServer() {
         : db.boards.filter(
             (x: any) =>
               x &&
+              !isCustomDivisionSubBoard(x) &&
               (x.id === officialId ||
                 (!String(x.id || "").startsWith("brd_div_") &&
                   !isSalesPipelineBoardEntry(x) &&
@@ -3905,14 +3995,20 @@ async function startServer() {
       }
     });
 
-    // Keep official division boards for active divisions + all custom boards (which are always collaborative/project boards)
+    // Keep official division boards for active divisions + custom division sub-boards + collaborative/project boards
     db.boards = db.boards.filter((b: any) => {
       if (!b || b.id === "brd_1") return false;
       if (b.id === "brd_div_sales" && officialDivBoardIds.has("board_sales_pipeline")) return false;
       if (isOfficialDivBoardEntry(b)) {
         return officialDivBoardIds.has(b.id);
       }
-      // Every non-official board is a Collaborative / Project board
+      if (isCustomDivisionSubBoard(b)) {
+        b.board_type = "department";
+        b.is_collaborative = false;
+        delete b.project_id;
+        return true;
+      }
+      // Every other custom board is a Collaborative / Project board
       b.board_type = "collaborative";
       b.is_collaborative = true;
       b.department = "Semua Divisi";
@@ -3924,7 +4020,7 @@ async function startServer() {
 
     // 1. Ensure every custom collaborative board has a linked project in db.projects
     db.boards.forEach((b: any) => {
-      if (isOfficialDivBoardEntry(b)) return;
+      if (isOfficialDivBoardEntry(b) || isCustomDivisionSubBoard(b)) return;
       let linkedPrj = db.projects.find(
         (p: any) =>
           p &&
@@ -3963,6 +4059,7 @@ async function startServer() {
         (b: any) =>
           b &&
           !isOfficialDivBoardEntry(b) &&
+          !isCustomDivisionSubBoard(b) &&
           (b.project_id === p.id ||
             (p.board_id && b.id === p.board_id) ||
             String(b.name || "").trim().toLowerCase() === String(p.name || "").trim().toLowerCase())
@@ -4295,17 +4392,35 @@ async function startServer() {
   });
   saasRef = saas;
 
+  const findRoomSlugOrAlias = (rawSlug: string): string | null => {
+    const clean = slugifyRoom(rawSlug);
+    if (!clean) return null;
+    if (saas.hasRoom(clean)) return clean;
+    for (const [slug, meta] of Object.entries(saas.roomsMeta || {}) as Array<[string, any]>) {
+      if (!meta) continue;
+      if (
+        slugifyRoom(meta.brand_name || "") === clean ||
+        slugifyRoom(meta.name || "") === clean
+      ) {
+        return slug;
+      }
+    }
+    return null;
+  };
+
   const resolveRequestRoomSlug = (req: any): { slug: string; explicitUnknown?: string } => {
     const headerSlug = req.headers?.['x-workspace-room'];
     if (typeof headerSlug === 'string' && headerSlug.trim()) {
+      const matched = findRoomSlugOrAlias(headerSlug.trim());
+      if (matched) return { slug: matched };
       const clean = slugifyRoom(headerSlug.trim());
-      if (saas.hasRoom(clean)) return { slug: clean };
       return { slug: DEFAULT_ROOM_SLUG, explicitUnknown: clean || headerSlug.trim() };
     }
     const querySlug = req.query?.room;
     if (typeof querySlug === 'string' && querySlug.trim()) {
+      const matched = findRoomSlugOrAlias(querySlug.trim());
+      if (matched) return { slug: matched };
       const clean = slugifyRoom(querySlug.trim());
-      if (saas.hasRoom(clean)) return { slug: clean };
       return { slug: DEFAULT_ROOM_SLUG, explicitUnknown: clean || querySlug.trim() };
     }
     const customDomainMatch = saas.resolveRoomSlugFromHost(req.headers?.['x-forwarded-host'] || req.headers?.host);
@@ -4313,8 +4428,8 @@ async function startServer() {
     const ref = String(req.headers?.referer || '');
     const m = /\/w\/([a-z0-9-]+)/i.exec(ref);
     if (m && m[1]) {
-      const clean = slugifyRoom(m[1]);
-      if (saas.hasRoom(clean)) return { slug: clean };
+      const matched = findRoomSlugOrAlias(m[1]);
+      if (matched) return { slug: matched };
     }
     return { slug: DEFAULT_ROOM_SLUG };
   };
@@ -4344,7 +4459,16 @@ async function startServer() {
       p.startsWith('/marketplace/webhooks') ||
       p === '/health';
 
-    const resolvedRoom = resolveRequestRoomSlug(req);
+    let resolvedRoom = resolveRequestRoomSlug(req);
+    if (!isPlatformLevel && resolvedRoom.explicitUnknown && !pgHydrated) {
+      // Wait for Cloud SQL SaaS rooms hydration before concluding a room does not exist
+      await Promise.race([
+        ensurePostgresHydrated(),
+        new Promise((resolve) => setTimeout(resolve, 9000)),
+      ]);
+      saas.syncDefaultRoomFromDb();
+      resolvedRoom = resolveRequestRoomSlug(req);
+    }
     if (!isPlatformLevel && resolvedRoom.explicitUnknown) {
       return res.status(404).json({
         code: 'ROOM_NOT_FOUND',
@@ -4480,8 +4604,12 @@ async function startServer() {
     "can_access_hr",
     "can_access_sales",
     "can_access_marketing",
+    "can_access_mini_studio",
     "sales_team_role",
     "can_access_archives",
+    "birth_date",
+    "portrait_photo_url",
+    "portrait_photo_id",
     "personal_setup_pending",
   ];
 
@@ -5391,6 +5519,7 @@ async function startServer() {
       "marketplace_carts",
       "marketplace_wishlists",
       "sales_deals",
+      "document_vault_files",
       "sales_daily_tasks",
       "sales_daily_weekly_recaps",
       "sales_settings",
@@ -5935,6 +6064,7 @@ async function startServer() {
       "marketplace_reviews",
       "marketplace_vouchers",
       "sales_deals",
+      "document_vault_files",
       "sales_daily_tasks",
       "sales_daily_weekly_recaps",
     ];
@@ -6177,6 +6307,55 @@ async function startServer() {
     );
   }
 
+  function isLegalSigningTaskFn(task: any): boolean {
+    if (!task || typeof task !== "object") return false;
+    const salesKind = String(task.sales_task_kind || "").trim().toLowerCase();
+    if (["legal_nda", "legal_pks", "legal", "legal_custom"].includes(salesKind)) {
+      return true;
+    }
+    const board = task.board_id && Array.isArray(db.boards)
+      ? db.boards.find((b: any) => b && b.id === task.board_id)
+      : null;
+    if (
+      task.board_id === "brd_div_legal" ||
+      String(board?.department || "").trim().toLowerCase() === "legal" ||
+      String(board?.name || "").trim().toLowerCase() === "legal" ||
+      String(task.department || "").trim().toLowerCase() === "legal"
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function resolveTaskBoardStatusKey(task: any, desiredKey: string): string {
+    const board = task?.board_id && Array.isArray(db.boards)
+      ? db.boards.find((b: any) => b && b.id === task.board_id)
+      : null;
+    const divName = String(board?.department || task?.department || "").trim().toLowerCase();
+    const divMap = db.workspace?.division_task_statuses && typeof db.workspace.division_task_statuses === "object"
+      ? db.workspace.division_task_statuses
+      : {};
+    const matchedKey = divName
+      ? Object.keys(divMap).find((k) => String(k || "").trim().toLowerCase() === divName)
+      : undefined;
+    const rawList: any[] =
+      matchedKey && Array.isArray(divMap[matchedKey]) && divMap[matchedKey].length > 0
+        ? divMap[matchedKey]
+        : isLegalSigningTaskFn(task)
+        ? DEFAULT_LEGAL_STATUS_COLUMNS
+        : Array.isArray(db.workspace?.task_statuses) && db.workspace.task_statuses.length > 0
+        ? db.workspace.task_statuses
+        : [];
+    const keys = rawList
+      .map((s: any) => String(typeof s === "string" ? s : s?.key || "").trim())
+      .filter(Boolean);
+    if (keys.includes(desiredKey)) return desiredKey;
+    const desiredLower = desiredKey.toLowerCase();
+    const caseInsensitive = keys.find((k) => k.toLowerCase() === desiredLower);
+    if (caseInsensitive) return caseInsensitive;
+    return desiredKey;
+  }
+
   function enforceTaskSaklekDone(task: any, extraApproved: string[] = []): boolean {
     if (!task || typeof task !== "object") return false;
     let changed = false;
@@ -6195,7 +6374,7 @@ async function startServer() {
     const isSalesSlotApproval =
       Boolean(task.approvals?.sales_slots || task.approval?.sales_slots) ||
       ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(salesKind);
-    const isLegalSigningKind = ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(salesKind);
+    const isLegalSigningKind = isLegalSigningTaskFn(task);
     const salesSlots = task.approvals?.sales_slots || task.approval?.sales_slots;
     const hasBothSalesSlots = Boolean(salesSlots?.dept_manager?.user_id && salesSlots?.sales_pic?.user_id);
     const hasFullApproval = isSalesSlotApproval
@@ -6210,13 +6389,14 @@ async function startServer() {
 
     if (hasFullApproval) {
       if (isLegalSigningKind) {
-        // Legal docs (NDA, PKS, Custom Legal): 2/2 Approval moves task to Signing, NOT Done.
+        // Legal cards (NDA, PKS, Custom Legal, & Legal Board cards): 2/2 Approval moves task to Signing, NOT Done.
         // Legal moves Signing -> Done in Menu Tugas only after signatures are completed.
-        if (task.status !== "done" && task.status !== "signing") {
-          task.status = "signing";
+        const signingKey = resolveTaskBoardStatusKey(task, "signing");
+        if (task.status !== "done" && task.status !== signingKey) {
+          task.status = signingKey;
           changed = true;
         }
-        if (task.status === "signing" && Number(task.progress) < 85) {
+        if (task.status === signingKey && Number(task.progress) < 85) {
           task.progress = 85;
           changed = true;
         } else if (task.status === "done" && Number(task.progress) !== 100) {
@@ -6518,6 +6698,7 @@ async function startServer() {
     db.prod_clean_v2 = true;
     db.org_aligned_v2 = true;
     db.org_aligned_v3 = true;
+    decryptDbSensitiveInPlace(db, MASTER_KEY);
     migrateSecurityAtRest();
     sanitizeConversationsAndMessages();
     normalizeDbTasksSaklek(true);
@@ -6686,6 +6867,9 @@ async function startServer() {
   function mergeSnapshotIntoDb(body: any): boolean {
     const rawData = body?.data && typeof body.data === "object" ? body.data : body;
     if (!rawData || typeof rawData !== "object") return false;
+
+    // Decrypt any encrypted chat / Sales Pipeline envelopes before ID-based merging
+    decryptDbSensitiveInPlace(rawData, MASTER_KEY);
 
     let anyChanged = false;
 
@@ -6869,6 +7053,7 @@ async function startServer() {
       "marketplace_reviews",
       "marketplace_vouchers",
       "sales_deals",
+      "document_vault_files",
       "sales_daily_tasks",
       "sales_daily_weekly_recaps",
     ];
@@ -7028,6 +7213,7 @@ async function startServer() {
       if (Number.isFinite(incomingRev) && incomingRev > Number(db.revision || 0)) {
         db.revision = incomingRev;
       }
+      decryptDbSensitiveInPlace(db, MASTER_KEY);
       migrateSecurityAtRest();
       sanitizeConversationsAndMessages();
       saveDbToFile(true);
@@ -7392,11 +7578,13 @@ async function startServer() {
       account_vault_entry: buildAccountVaultEntry(reqUser),
       workspace: db.workspace,
       prefs: db.prefs[reqUser.user_id] || { theme_mode: "light" },
+      can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
       platform_notices: {
         announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
         maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
         ads: saas.getActiveAdsForRoom(activeSlug),
         login_branding: saas.getPublicLoginBranding(),
+        copywriting: saas.getPlatformCopywriting(),
       },
     });
   });
@@ -7443,11 +7631,13 @@ async function startServer() {
       labels: db.labels,
       org_units: db.org_units || [],
       drive_shortcuts: db.drive_shortcuts || [],
+      can_access_archives: getEmployeeArchiveAccess(latestUser).allowed,
       platform_notices: {
         announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
         maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
         ads: saas.getActiveAdsForRoom(activeSlug),
         login_branding: saas.getPublicLoginBranding(),
+        copywriting: saas.getPlatformCopywriting(),
       },
     });
   });
@@ -7676,234 +7866,16 @@ async function startServer() {
     });
   });
 
-  // Email & Password Registration / Signup
-  app.post("/api/auth/register", (req, res) => {
-    const { name, email, password, department, job_title, phone, work_mode, note, avatar } = req.body || {};
-    if (!email || !password || !name) {
-      return res.status(400).json({ detail: "Nama lengkap, email, dan password wajib diisi." });
-    }
-
-    const emailCheck = validateWorkspaceEmail(email);
-    if (!emailCheck.ok) {
-      return res.status(400).json({ detail: emailCheck.detail });
-    }
-
-    const pwPolicy = validatePasswordPolicy(String(password));
-    if (!pwPolicy.ok) {
-      return res.status(400).json({ detail: pwPolicy.detail });
-    }
-
-    const cleanEmail = emailCheck.email;
-    const wasExplicitlyDeleted = isUserExplicitlyDeleted(undefined, cleanEmail);
-    const existingUser = db.users.find((u: any) => u.email?.toLowerCase() === cleanEmail);
-
-    const invitation = (Array.isArray(db.invitations) ? db.invitations : []).find(
-      (inv: any) => !inv?.used && inv.email?.toLowerCase() === cleanEmail
-    );
-    const canAutoJoinDomain =
-      db.workspace?.auto_join_domain !== false && isAllowedCompanyDomain(emailCheck.domain);
-    const autoApproveNow = Boolean(
-      (invitation && !wasExplicitlyDeleted) || canAutoJoinDomain || db.workspace?.require_approval === false
-    );
-
-    if (existingUser && existingUser.status === "active") {
-      return res.status(400).json({ detail: "Email ini sudah memiliki akun aktif. Silakan langsung masuk (login)." });
-    }
-
-    if (existingUser && existingUser.status === "pending" && !autoApproveNow) {
-      return res.status(400).json({ detail: "Pendaftaran untuk email ini sudah diajukan dan sedang menunggu approval Super Admin." });
-    }
-
-    const reqId = `req_${Date.now()}`;
-    const newUserId = existingUser ? existingUser.user_id : `user_${Date.now()}`;
-    const selectedDept = String(department || "Marketing").trim();
-    const cleanPhone = String(phone || "").trim();
-    const cleanWorkMode = String(work_mode || "On-site").trim();
-    const cleanNote = String(note || "").trim();
-    const passwordHash = hashPassword(String(password));
-    const nowIso = new Date().toISOString();
-
-    if (invitation) invitation.used = true;
-
-    let newUserObj: any = null;
-    const defaultAvatar = avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}`;
-    if (!existingUser) {
-      newUserObj = {
-        user_id: newUserId,
-        email: cleanEmail,
-        password_hash: passwordHash,
-        password_updated_at: nowIso,
-        token_version: 1,
-        name: name.trim(),
-        role: invitation?.role || "employee",
-        job_title: String(job_title || "").trim() || "Staff Member",
-        department: selectedDept,
-        phone: cleanPhone,
-        work_mode: cleanWorkMode,
-        bio: cleanNote,
-        join_date: nowIso.slice(0, 10),
-        onboarding_completed: true,
-        auth_provider: "password",
-        status: autoApproveNow ? "active" : "pending",
-        online: autoApproveNow,
-        is_demo: false,
-        can_access_hr: false,
-        can_access_sales: false,
-        can_access_marketing: false,
-        avatar: defaultAvatar,
-        picture: defaultAvatar
-      };
-      db.users.push(newUserObj);
-    } else {
-      existingUser.password_hash = passwordHash;
-      existingUser.password_updated_at = nowIso;
-      delete existingUser.password;
-      existingUser.name = name.trim();
-      if (department) existingUser.department = selectedDept;
-      if (job_title) existingUser.job_title = String(job_title).trim();
-      if (cleanPhone) existingUser.phone = cleanPhone;
-      if (cleanWorkMode) existingUser.work_mode = cleanWorkMode;
-      if (cleanNote) existingUser.bio = cleanNote;
-      existingUser.onboarding_completed = true;
-      existingUser.avatar = defaultAvatar;
-      existingUser.picture = defaultAvatar;
-      existingUser.status = autoApproveNow ? "active" : "pending";
-      newUserObj = existingUser;
-    }
-
-    syncUserDivisionAndGroupMembership(newUserObj);
-    unmarkUserDeleted(newUserObj.user_id, cleanEmail);
-
-    if (autoApproveNow) {
-      setUserOnlineStatus(newUserObj.user_id, true);
-      ensureProfileCompletionReminder(newUserObj);
-      if (autoApprovePendingAccessRequestsForEmail(cleanEmail)) {
-        broadcast({ type: "access_requests:changed" });
-      }
-      const token = issueUserSession(req, res, newUserObj);
-      saveDbToFile(true);
-      broadcast({ type: "users:changed" });
-      broadcast({ type: "groups:changed" });
-      return res.json({
-        success: true,
-        status: "active",
-        token,
-        user: sanitizeUser(newUserObj),
-        account_vault_entry: buildAccountVaultEntry(newUserObj),
-        workspace: db.workspace,
-        prefs: db.prefs[newUserObj.user_id] || { theme_mode: "light" },
-        detail: `Pendaftaran berhasil! Email domain ${emailCheck.domain} otomatis di-approve.`
-      });
-    }
-
-    const accessReq = {
-      id: reqId,
-      name: name.trim(),
-      email: cleanEmail,
-      department: newUserObj.department || selectedDept,
-      job_title: String(job_title || "").trim() || "Staff Member",
-      phone: cleanPhone,
-      note: cleanNote || "Pendaftaran akun baru via Email & Password",
-      status: "pending",
-      created_at: new Date().toISOString()
-    };
-    db.access_requests.unshift(accessReq);
-
-    // Notify Super Admins / Managers
-    const approvers = db.users.filter((u: any) => 
-      u.role === "super_admin" || 
-      u.role === "workspace_admin" || 
-      (u.role === "department_manager" && (!department || u.department === department || u.department === "General"))
-    );
-    const targetApprovers = approvers.length > 0 ? approvers : [db.users[0]];
-
-    targetApprovers.forEach((admin: any) => {
-      let conv = db.conversations.find((c: any) => 
-        c.type === "dm" && 
-        (c.member_ids || []).includes(CIRCLE_BOT_ID) && 
-        (c.member_ids || []).includes(admin.user_id)
-      );
-
-      if (!conv) {
-        conv = {
-          id: `conv_circle_${admin.user_id}`,
-          type: "dm",
-          name: "Asli (Workspace Assistant)",
-          admin_ids: [],
-          members: [CIRCLE_BOT_ID, admin.user_id],
-          member_ids: [CIRCLE_BOT_ID, admin.user_id],
-          unread: 1,
-          last_message_preview: `Pendaftaran akun baru dari ${name}`,
-          last_message_at: new Date().toISOString()
-        };
-        db.conversations.unshift(conv);
-      } else {
-        conv.unread = (conv.unread || 0) + 1;
-        conv.last_message_preview = `Pendaftaran akun baru dari ${name}`;
-        conv.last_message_at = new Date().toISOString();
-      }
-
-      const msg = {
-        id: `msg_req_${reqId}_${admin.user_id}`,
-        conversation_id: conv.id,
-        sender_id: CIRCLE_BOT_ID,
-        user_id: CIRCLE_BOT_ID,
-        text: `Halo ${admin.name.split(' ')[0]}! Ada pendaftaran akun baru (${cleanEmail}) untuk divisi ${newUserObj.department || selectedDept}. Silakan tinjau card approval di bawah ini:`,
-        type: "access_request_card",
-        access_request: accessReq,
-        created_at: new Date().toISOString()
-      };
-      db.messages.push(msg);
-      broadcast({
-        type: "message:new",
-        data: {
-          ...msg,
-          member_ids: [CIRCLE_BOT_ID, admin.user_id],
-          conversation_type: "dm",
-        },
-      });
-
-      createNotification({
-        user_id: admin.user_id,
-        title: "Pendaftaran Akun Baru",
-        body: `${name} (${cleanEmail}) mendaftar akun baru di divisi ${newUserObj.department || selectedDept} dan menunggu approval Super Admin`,
-        type: "access_request",
-        category: "system",
-        access_request: accessReq
-      });
-    });
-
-    saveDbToFile(true);
-    broadcast({ type: "access_requests:changed" });
-    broadcast({ type: "conversations:changed" });
-    broadcast({ type: "groups:changed" });
-
-    res.json({
-      success: true,
-      status: "pending",
-      user: sanitizeUser(newUserObj),
-      account_vault_entry: buildAccountVaultEntry(newUserObj),
-      detail: "Pendaftaran berhasil! Akun Anda sedang dalam proses peninjauan & approval oleh Super Admin."
+  // Email & Password Registration / Signup — dinonaktifkan: hanya email undangan HR + Kode Room
+  app.post("/api/auth/register", (_req, res) => {
+    return res.status(403).json({
+      code: "HR_INVITE_ONLY",
+      detail: "Pendaftaran mandiri dinonaktifkan. Hanya email yang telah diundang melalui fitur HR dan memiliki Kode Room yang dapat masuk ke workspace.",
     });
   });
 
   app.post("/api/auth/google", async (req, res) => {
-    const {
-      email,
-      name,
-      picture,
-      avatar,
-      department,
-      job_title,
-      phone,
-      work_mode,
-      note,
-      password,
-      mode,
-      idToken,
-      check_only,
-      profile_submitted
-    } = req.body || {};
+    const { picture, avatar, idToken } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
     if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
       return res.status(401).json({
@@ -7912,7 +7884,6 @@ async function startServer() {
       });
     }
     const resolvedEmail = verifiedFirebase.email;
-    const resolvedName = name || verifiedFirebase.name;
     const resolvedPicture = avatar || picture || verifiedFirebase.picture;
     if (!resolvedEmail) return res.status(400).json({ detail: "Email wajib diisi" });
 
@@ -7923,42 +7894,16 @@ async function startServer() {
 
     const cleanEmail = emailCheck.email;
     const wasExplicitlyDeleted = isUserExplicitlyDeleted(undefined, cleanEmail);
-    // Keep deleted tombstones intact during lookup so a user removed by Super Admin is NEVER resurrected from browser known_accounts cache and MUST complete onboarding again.
-    let user = (db.users || []).find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
-    if (user && verifiedFirebase?.uid && !user.firebase_uid) {
-      user.firebase_uid = verifiedFirebase.uid;
-    }
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
+    const activeMeta = saas.roomsMeta[activeSlug];
+    const user = (db.users || []).find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
 
-    // Super admin default email whitelist (hanya @asliri.id dan root lokal)
     const isSuperAdminEmail =
       cleanEmail === "admin@asliri.local" ||
       cleanEmail === "saeful@asliri.id" ||
       cleanEmail === "saeful.rohman@asliri.id";
-
-    // Check if email has an UNUSED invitation from Admin or belongs to @asliri.id / allowed company domain
-    const invitation = (Array.isArray(db.invitations) ? db.invitations : []).find(
-      (inv: any) => !inv?.used && inv.email?.toLowerCase() === cleanEmail
-    );
-    const isAsliDomain = emailCheck.domain === "asliri.id";
-    const canAutoJoinDomain =
-      isAsliDomain || (db.workspace?.auto_join_domain !== false && isAllowedCompanyDomain(emailCheck.domain));
-    const isAutoApproveEligible = Boolean(
-      isSuperAdminEmail || invitation || canAutoJoinDomain
-    );
-
-    const makeCleanUserSlug = (nameStr: string, emailStr: string) => {
-      const raw = (nameStr || emailStr.split("@")[0] || "member")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "_")
-        .replace(/^_+|_+$/g, "")
-        .slice(0, 24) || "member";
-      let candidate = `user_${raw}`;
-      let suffix = 2;
-      while (db.users.some((u: any) => u?.user_id === candidate)) {
-        candidate = `user_${raw}_${suffix++}`;
-      }
-      return candidate;
-    };
+    const isRoomOwner =
+      !wasExplicitlyDeleted && String(activeMeta?.owner_email || "").toLowerCase().trim() === cleanEmail;
 
     if (user && !wasExplicitlyDeleted && (user.status === "inactive" || user.status === "rejected")) {
       return res.status(403).json({
@@ -7967,313 +7912,62 @@ async function startServer() {
       });
     }
 
-    const hasExistingProfileData = Boolean(
-      user &&
-        !wasExplicitlyDeleted &&
-        String(user.name || "").trim() &&
-        String(user.department || "").trim() &&
-        (user.status === "active" ||
-          user.status === "pending" ||
-          user.auth_provider === "google" ||
-          Boolean(user.password_hash))
+    const hrInvitation = (Array.isArray(db.invitations) ? db.invitations : []).find(
+      (inv: any) => !inv?.used && inv?.source === "hr" && String(inv?.email || "").toLowerCase().trim() === cleanEmail
     );
-    const hasCompletedOnboarding = Boolean(
+    const isHrPreRegistered = Boolean(
       user &&
         !wasExplicitlyDeleted &&
-        user.onboarding_completed !== false &&
-        (user.onboarding_completed === true ||
-          user.onboarded === true ||
-          user.status === "active" ||
-          hasExistingProfileData)
+        (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
+    );
+    const needsRoomCode = Boolean(
+      !isSuperAdminEmail &&
+        !isRoomOwner &&
+        (
+          (user && !wasExplicitlyDeleted && user.room_code_verified === false) ||
+          (isHrPreRegistered && !user?.firebase_uid && !user?.last_login_at && user?.room_code_verified !== true) ||
+          (!user && hrInvitation)
+        )
     );
 
-    if (user && !wasExplicitlyDeleted && user.status === "pending" && hasCompletedOnboarding && !isAutoApproveEligible) {
+    if (needsRoomCode) {
       return res.status(403).json({
-        status: "pending",
-        detail: "Permintaan akses untuk akun Anda sedang ditinjau oleh Super Admin / Manajer Divisi. Anda dapat masuk setelah di-approve.",
-        email: cleanEmail,
-        name: user.name
+        status: "requires_room_code",
+        requires_room_code: true,
+        detail: "Akun Anda sudah diundang melalui fitur HR. Silakan masukkan Kode Room dari tim HR untuk masuk ke workspace."
       });
     }
 
-    const needsOnboarding = !user || wasExplicitlyDeleted || !hasCompletedOnboarding;
-
-    if (needsOnboarding && (check_only === true || profile_submitted !== true)) {
-      const existingTitle = wasExplicitlyDeleted ? "" : String(user?.job_title || "").trim();
-      const sanitizeExistingTitle = ["Staff Member", "Anggota Tim", "Workspace Administrator"].includes(existingTitle)
-        ? ""
-        : existingTitle;
-      const existingName = wasExplicitlyDeleted ? "" : String(user?.name || "").trim();
-      const sanitizeExistingName = existingName && existingName !== "Super Admin" ? existingName : "";
-      return res.json({
-        status: "needs_onboarding",
-        requires_profile_data: true,
-        was_removed: wasExplicitlyDeleted,
-        existing_user: Boolean(user && !wasExplicitlyDeleted),
-        auto_approve_eligible: isAutoApproveEligible,
-        google_profile: {
-          email: cleanEmail,
-          name: sanitizeExistingName || String(resolvedName || "").trim(),
-          picture: (wasExplicitlyDeleted ? resolvedPicture : user?.avatar || resolvedPicture) || "",
-          department: wasExplicitlyDeleted ? "" : (user?.department || ""),
-          job_title: sanitizeExistingTitle,
-          phone: wasExplicitlyDeleted ? "" : (user?.phone || ""),
-          work_mode: wasExplicitlyDeleted ? "On-site" : (user?.work_mode || "On-site"),
-          bio: wasExplicitlyDeleted ? "" : (user?.bio || "")
-        }
+    const isVerifiedActiveUser = Boolean(
+      user && !wasExplicitlyDeleted && user.status === "active"
+    );
+    if (!isVerifiedActiveUser) {
+      return res.status(403).json({
+        status: "not_invited",
+        code: "HR_INVITE_ONLY",
+        detail: "Email Anda belum diundang melalui fitur HR. Hanya email yang diundang oleh tim HR yang dapat masuk ke workspace ini."
       });
     }
 
-    if (needsOnboarding && profile_submitted === true) {
-      const cleanName = String(resolvedName || "").trim();
-      const cleanDept = String(department || "").trim();
-      const cleanTitle = String(job_title || "").trim();
-      const cleanPhone = String(phone || "").trim();
-      const cleanWorkMode = String(work_mode || "On-site").trim() || "On-site";
-      const cleanNote = String(note || "").trim();
-
-      if (!cleanName || !cleanDept || !cleanTitle || !cleanPhone) {
-        return res.status(400).json({
-          detail: "Nama lengkap, divisi, jabatan/posisi, dan nomor telepon wajib diisi terlebih dahulu."
-        });
-      }
-
-      let optionalPasswordHash: string | undefined;
-      if (password && String(password).trim().length > 0) {
-        const pwPolicy = validatePasswordPolicy(String(password));
-        if (!pwPolicy.ok) {
-          return res.status(400).json({ detail: pwPolicy.detail });
-        }
-        optionalPasswordHash = hashPassword(String(password));
-      }
-
-      const nowIso = new Date().toISOString();
-      const avatarUrl = resolvedPicture || `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(cleanName)}`;
-
-      if (!user) {
-        if (isAutoApproveEligible) {
-          const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
-          const qCheck = saas.checkRoomMemberQuota(activeSlug);
-          if (qCheck.exceeded) {
-            return res.status(402).json({
-              code: "QUOTA_EXCEEDED",
-              detail: `Kuota anggota paket ${qCheck.plan.name} (maks. ${qCheck.max} anggota) sudah penuh (${qCheck.current}/${qCheck.max}). Hubungi Admin untuk upgrade paket di Pengaturan -> Langganan & Kuota.`,
-              quota: qCheck,
-            });
-          }
-        }
-        const newUserId = isSuperAdminEmail ? "user_superadmin_google" : makeCleanUserSlug(cleanName, cleanEmail);
-        user = {
-          user_id: newUserId,
-          firebase_uid: verifiedFirebase?.uid || undefined,
-          email: cleanEmail,
-          name: cleanName,
-          role: isSuperAdminEmail ? "super_admin" : (invitation?.role || "employee"),
-          job_title: cleanTitle,
-          department: cleanDept,
-          phone: cleanPhone,
-          work_mode: cleanWorkMode,
-          bio: cleanNote,
-          join_date: nowIso.slice(0, 10),
-          org_unit_id: isSuperAdminEmail ? "unit_mgmt" : undefined,
-          token_version: 1,
-          ...(optionalPasswordHash ? { password_hash: optionalPasswordHash, password_updated_at: nowIso } : {}),
-          onboarding_completed: true,
-          auth_provider: "google",
-          online: isAutoApproveEligible,
-          is_demo: false,
-          status: isAutoApproveEligible ? "active" : "pending",
-          can_access_hr: isSuperAdminEmail,
-          can_access_sales: isSuperAdminEmail,
-          can_access_marketing: isSuperAdminEmail,
-          avatar: avatarUrl,
-          picture: avatarUrl
-        };
-        db.users.push(user);
-      } else {
-        if (user.status !== "active" && isAutoApproveEligible) {
-          const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
-          const qCheck = saas.checkRoomMemberQuota(activeSlug);
-          if (qCheck.exceeded) {
-            return res.status(402).json({
-              code: "QUOTA_EXCEEDED",
-              detail: `Kuota anggota paket ${qCheck.plan.name} (maks. ${qCheck.max} anggota) sudah penuh (${qCheck.current}/${qCheck.max}). Upgrade paket di Pengaturan -> Langganan & Kuota.`,
-              quota: qCheck,
-            });
-          }
-        }
-        if (verifiedFirebase?.uid) user.firebase_uid = verifiedFirebase.uid;
-        user.name = cleanName;
-        user.department = cleanDept;
-        user.job_title = cleanTitle;
-        user.phone = cleanPhone;
-        user.work_mode = cleanWorkMode;
-        if (cleanNote) user.bio = cleanNote;
-        if (!user.join_date) user.join_date = nowIso.slice(0, 10);
-        if (optionalPasswordHash) {
-          user.password_hash = optionalPasswordHash;
-          user.password_updated_at = nowIso;
-          delete user.password;
-        }
-        if (avatarUrl) {
-          user.avatar = avatarUrl;
-          user.picture = avatarUrl;
-        }
-        if (isSuperAdminEmail) user.role = "super_admin";
-        else if (invitation?.role && !user.role) user.role = invitation.role;
-        user.onboarding_completed = true;
-        user.auth_provider = user.auth_provider || "google";
-        user.status = isAutoApproveEligible ? "active" : "pending";
-      }
-
-      unmarkUserDeleted(user.user_id, cleanEmail);
-      syncUserDivisionAndGroupMembership(user);
-
-      if (!isAutoApproveEligible) {
-        user.online = false;
-        const reqId = `req_${Date.now()}`;
-        const existingReq = (db.access_requests || []).find(
-          (r: any) => r.email?.toLowerCase() === cleanEmail && r.status === "pending"
-        );
-        const accessReq = existingReq || {
-          id: reqId,
-          name: cleanName,
-          email: cleanEmail,
-          department: user.department || cleanDept,
-          job_title: cleanTitle,
-          phone: cleanPhone,
-          note: cleanNote || "Pendaftaran akun baru via Google",
-          status: "pending",
-          created_at: nowIso
-        };
-        if (!existingReq) {
-          db.access_requests.unshift(accessReq);
-
-          const approvers = db.users.filter((u: any) =>
-            u.role === "super_admin" ||
-            u.role === "workspace_admin" ||
-            (u.role === "department_manager" && (!cleanDept || u.department === cleanDept || u.department === "General"))
-          );
-          const targetApprovers = approvers.length > 0 ? approvers : [db.users[0]];
-
-          targetApprovers.forEach((admin: any) => {
-            if (!admin?.user_id) return;
-            const convId = `conv_circle_${admin.user_id}`;
-            let conv = db.conversations.find((c: any) => c.id === convId);
-            if (!conv) {
-              conv = {
-                id: convId,
-                type: "dm",
-                name: db.workspace?.assistant_name || "Asli",
-                admin_ids: [CIRCLE_BOT_ID],
-                members: [CIRCLE_BOT_ID, admin.user_id],
-                member_ids: [CIRCLE_BOT_ID, admin.user_id],
-                unread: 1,
-                last_message_preview: `Pendaftaran akun Google dari ${cleanName}`,
-                last_message_at: nowIso
-              };
-              db.conversations.unshift(conv);
-            } else {
-              conv.member_ids = [CIRCLE_BOT_ID, admin.user_id];
-              conv.members = [CIRCLE_BOT_ID, admin.user_id];
-              conv.unread = (conv.unread || 0) + 1;
-              conv.last_message_preview = `Pendaftaran akun Google dari ${cleanName}`;
-              conv.last_message_at = nowIso;
-            }
-
-            const msg = {
-              id: `msg_req_${reqId}_${admin.user_id}`,
-              conversation_id: conv.id,
-              sender_id: CIRCLE_BOT_ID,
-              user_id: CIRCLE_BOT_ID,
-              text: `Halo ${admin.name.split(" ")[0]}! Ada pendaftaran akun Google baru (${cleanEmail}) untuk divisi ${user.department || cleanDept}. Silakan tinjau card approval di bawah ini:`,
-              type: "access_request_card",
-              access_request: accessReq,
-              created_at: nowIso
-            };
-            db.messages.push(msg);
-            broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, admin.user_id] } });
-
-            createNotification({
-              user_id: admin.user_id,
-              title: "Pendaftaran Akun Google Baru",
-              body: `${cleanName} (${cleanEmail}) mendaftar via Google di divisi ${user.department || cleanDept} dan menunggu approval Super Admin`,
-              type: "access_request",
-              category: "system",
-              access_request: accessReq
-            });
-          });
-        }
-
-        saveDbToFile(true);
-        broadcast({ type: "access_requests:changed" });
-        broadcast({ type: "conversations:changed" });
-        broadcast({ type: "groups:changed" });
-
-        return res.json({
-          status: "registered_pending",
-          detail: "Data diri berhasil disimpan! Permohonan akses akun Google Anda sedang menunggu approval Super Admin.",
-          user: sanitizeUser(user),
-          account_vault_entry: buildAccountVaultEntry(user),
-          access_request: accessReq
-        });
-      }
-
-      if (invitation) invitation.used = true;
-      user.status = "active";
-      if (autoApprovePendingAccessRequestsForEmail(cleanEmail)) {
-        broadcast({ type: "access_requests:changed" });
-      }
-      broadcast({ type: "users:changed" });
-      broadcast({ type: "groups:changed" });
-    } else if (user.status === "pending") {
-      if (isAutoApproveEligible) {
-        if (invitation) invitation.used = true;
-        user.status = "active";
-        if (autoApprovePendingAccessRequestsForEmail(cleanEmail)) {
-          broadcast({ type: "access_requests:changed" });
-        }
-        broadcast({ type: "users:changed" });
-      } else {
-        return res.status(403).json({
-          status: "pending",
-          detail: "Permintaan akses untuk akun Anda sedang ditinjau oleh Super Admin / Manajer Divisi. Anda dapat masuk setelah di-approve.",
-          email: cleanEmail,
-          name: user.name
-        });
-      }
+    if (verifiedFirebase?.uid && !user.firebase_uid) {
+      user.firebase_uid = verifiedFirebase.uid;
     }
-
-    if (check_only === true && !verifiedFirebase) {
-      return res.json({
-        status: "ready_to_login",
-        email: cleanEmail,
-        name: user.name,
-        picture: user.avatar || user.picture || "",
-        department: user.department || "",
-        job_title: user.job_title || ""
-      });
-    }
-
-    if (invitation && !invitation.used) {
-      invitation.used = true;
-      invitation.status = "accepted";
-      invitation.accepted_at = new Date().toISOString();
+    if (hrInvitation && !hrInvitation.used) {
+      hrInvitation.used = true;
+      hrInvitation.status = "accepted";
+      hrInvitation.accepted_at = new Date().toISOString();
     }
     const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
     if (resolvedPicture && hasPlaceholderAvatar) {
       user.avatar = resolvedPicture;
       user.picture = resolvedPicture;
     }
-    if (user.status === "active" && user.onboarding_completed !== true) {
-      user.onboarding_completed = true;
-    }
+    user.onboarding_completed = true;
+    user.personal_setup_pending = false;
     user.last_login_at = new Date().toISOString();
 
-    unmarkUserDeleted(user.user_id, cleanEmail);
     setUserOnlineStatus(user.user_id, true);
     syncUserDivisionAndGroupMembership(user);
-    ensureProfileCompletionReminder(user);
     const token = issueUserSession(req, res, user);
     saveDbToFile(true);
 
@@ -8973,127 +8667,11 @@ async function startServer() {
     });
   });
 
-  // 1. Submit Access Request
-  app.post("/api/auth/request-access", (req, res) => {
-    const { name, email, department, job_title, note } = req.body || {};
-    if (!email || !name) {
-      return res.status(400).json({ detail: "Nama dan email wajib diisi." });
-    }
-
-    const cleanEmail = email.toLowerCase().trim();
-    const existingUser = db.users.find((u: any) => u.email?.toLowerCase() === cleanEmail);
-    if (existingUser && existingUser.status === "active") {
-      return res.status(400).json({ detail: "Email ini sudah memiliki akun aktif. Silakan langsung login." });
-    }
-
-    const existingReq = (db.access_requests || []).find((r: any) => r.email?.toLowerCase() === cleanEmail && r.status === "pending");
-    if (existingReq) {
-      return res.status(400).json({ detail: "Permintaan akses untuk email ini sudah diajukan dan sedang menunggu approval." });
-    }
-
-    const reqId = `req_${Date.now()}`;
-    const selectedDept = String(department || "Marketing").trim();
-    const accessReq = {
-      id: reqId,
-      name: name.trim(),
-      email: cleanEmail,
-      department: selectedDept,
-      job_title: job_title || "Employee",
-      note: note || "-",
-      status: "pending",
-      created_at: new Date().toISOString()
-    };
-    db.access_requests.unshift(accessReq);
-
-    // Also register as pending user if not present
-    let targetUser = existingUser;
-    if (!targetUser) {
-      targetUser = {
-        user_id: `user_${Date.now()}`,
-        email: cleanEmail,
-        name: name.trim(),
-        role: "employee",
-        job_title: job_title || "Employee",
-        department: selectedDept,
-        status: "pending",
-        online: false,
-        is_demo: false,
-        avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}`
-      };
-      db.users.push(targetUser);
-    } else {
-      targetUser.status = "pending";
-      if (department) targetUser.department = selectedDept;
-    }
-    syncUserDivisionAndGroupMembership(targetUser);
-
-    // "Circle" Assistant sends approval card message to Super Admins & Managers
-    const approvers = db.users.filter((u: any) => 
-      u.role === "super_admin" || 
-      u.role === "workspace_admin" || 
-      (u.role === "department_manager" && (!department || u.department === department || u.department === "General"))
-    );
-    const targetApprovers = approvers.length > 0 ? approvers : [db.users[0]];
-
-    targetApprovers.forEach((admin: any) => {
-      // Find or create DM with Circle Assistant
-      let conv = db.conversations.find((c: any) => 
-        c.type === "dm" && 
-        (c.member_ids || []).includes(CIRCLE_BOT_ID) && 
-        (c.member_ids || []).includes(admin.user_id)
-      );
-
-      if (!conv) {
-        conv = {
-          id: `conv_circle_${admin.user_id}`,
-          type: "dm",
-          name: "Asli (Workspace Assistant)",
-          admin_ids: [],
-          members: [CIRCLE_BOT_ID, admin.user_id],
-          member_ids: [CIRCLE_BOT_ID, admin.user_id],
-          unread: 1,
-          last_message_preview: `Permintaan akses baru dari ${name}`,
-          last_message_at: new Date().toISOString()
-        };
-        db.conversations.unshift(conv);
-      } else {
-        conv.unread = (conv.unread || 0) + 1;
-        conv.last_message_preview = `Permintaan akses baru dari ${name}`;
-        conv.last_message_at = new Date().toISOString();
-      }
-
-      const msg = {
-        id: `msg_req_${reqId}_${admin.user_id}`,
-        conversation_id: conv.id,
-        sender_id: CIRCLE_BOT_ID,
-        user_id: CIRCLE_BOT_ID,
-        text: `Halo ${admin.name.split(' ')[0]}! Ada permohonan akses login baru ke workspace dari ${name} (${cleanEmail}) untuk divisi ${targetUser.department || selectedDept}. Silakan tinjau card approval di bawah ini:`,
-        type: "access_request_card",
-        access_request: accessReq,
-        created_at: new Date().toISOString()
-      };
-      db.messages.push(msg);
-      broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, admin.user_id], conversation_type: "dm" } });
-
-      createNotification({
-        user_id: admin.user_id,
-        title: "Permintaan Akses Masuk Baru",
-        body: `${name} (${targetUser.department || selectedDept}) mengajukan permohonan akses masuk`,
-        type: "access_request",
-        category: "system",
-        access_request: accessReq
-      });
-    });
-
-    saveDbToFile();
-    broadcast({ type: "access_requests:changed" });
-    broadcast({ type: "conversations:changed" });
-    broadcast({ type: "groups:changed" });
-
-    res.json({
-      success: true,
-      message: "Permintaan akses berhasil dikirim! Asisten Asli telah meneruskan ke Super Admin / Manager.",
-      request_id: reqId
+  // 1. Submit Access Request — dinonaktifkan: hanya email undangan HR + Kode Room
+  app.post("/api/auth/request-access", (_req, res) => {
+    return res.status(403).json({
+      code: "HR_INVITE_ONLY",
+      detail: "Pengajuan akses mandiri dinonaktifkan. Hanya email yang diundang melalui fitur HR dan memiliki Kode Room yang dapat masuk ke workspace.",
     });
   });
 
@@ -9764,13 +9342,13 @@ async function startServer() {
     if (!reqUser) return res.status(401).json({ detail: "Silakan login terlebih dahulu." });
     const targetId = req.params.id;
     const reqUid = reqUser.user_id;
-    const allPosts = Array.isArray(db.posts) ? db.posts : [];
+    const allPosts = (Array.isArray(db.posts) ? db.posts : []).filter((p: any) => p && typeof p === "object");
     const postById = new Map(allPosts.map((item: any) => [item.id, item]));
     const userById = new Map(getAllKnownUsersForLookup(db).map((u: any) => [u.user_id, u]));
 
     const userHistory = allPosts
-      .filter((p: any) => p.author_id === targetId)
-      .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .filter((p: any) => p && p.author_id === targetId)
+      .sort((a: any, b: any) => (new Date(b.created_at).getTime() || 0) - (new Date(a.created_at).getTime() || 0))
       .slice(0, 100)
       .map((p: any) => {
         const hydrated = hydratePostForUser(p, reqUid, !p.parent_id);
@@ -9813,8 +9391,57 @@ async function startServer() {
       status: _ignoreStatus,
       is_verified: _ignoreVerified,
       verified_at: _ignoreVerifiedAt,
+      is_admin: _ignoreIsAdmin,
+      is_demo: _ignoreIsDemo,
+      is_bot: _ignoreIsBot,
+      can_access_hr: _ignoreHr,
+      can_access_sales: _ignoreSales,
+      can_access_marketing: _ignoreMarketing,
+      can_access_mini_studio: _ignoreStudio,
+      can_access_archives: _ignoreArchives,
+      sales_team_role: _ignoreSalesRole,
+      manager_id: _ignoreMgr,
+      org_unit_id: _ignoreOrgUnit,
       ...safeBody
     } = req.body || {};
+    const validateIsoDateStr = (raw: any, { allowFuture = false } = {}) => {
+      const clean = String(raw || "").trim().slice(0, 10);
+      if (!clean) return { ok: true, value: "" };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return { ok: false, value: "" };
+      const [y, m, d] = clean.split("-").map(Number);
+      if (y < 1920 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return { ok: false, value: "" };
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+        return { ok: false, value: "" };
+      }
+      if (!allowFuture && dt.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+        return { ok: false, value: "" };
+      }
+      return { ok: true, value: clean };
+    };
+    if (safeBody.birth_date !== undefined) {
+      const chk = validateIsoDateStr(safeBody.birth_date, { allowFuture: false });
+      if (!chk.ok) {
+        return res.status(400).json({ detail: "Format Tanggal Lahir tidak valid (gunakan YYYY-MM-DD dan tidak di masa depan)." });
+      }
+      safeBody.birth_date = chk.value;
+    }
+    if (safeBody.join_date !== undefined) {
+      const chk = validateIsoDateStr(safeBody.join_date, { allowFuture: true });
+      if (!chk.ok) {
+        return res.status(400).json({ detail: "Format Tanggal Masuk tidak valid (gunakan YYYY-MM-DD)." });
+      }
+      safeBody.join_date = chk.value;
+    }
+    if (safeBody.job_title !== undefined) {
+      safeBody.job_title = String(safeBody.job_title || "").trim().slice(0, 120);
+    }
+    if (safeBody.department !== undefined) {
+      safeBody.department = String(safeBody.department || "").trim().slice(0, 120);
+    }
+    if (safeBody.division !== undefined) {
+      safeBody.division = String(safeBody.division || "").trim().slice(0, 120);
+    }
     if (safeBody.org_level !== undefined) {
       const cleanLvl = normalizeEmployeeOrgLevel(safeBody.org_level);
       safeBody.org_level = cleanLvl || null;
@@ -9844,8 +9471,8 @@ async function startServer() {
     if (safeBody.picture && !safeBody.avatar) safeBody.avatar = safeBody.picture;
     if (safeBody.custom && !safeBody.custom_fields) safeBody.custom_fields = safeBody.custom;
     if (safeBody.custom_fields && !safeBody.custom) safeBody.custom = safeBody.custom_fields;
-    if (safeBody.department && !safeBody.division) safeBody.division = safeBody.department;
-    if (safeBody.division && !safeBody.department) safeBody.department = safeBody.division;
+    if (safeBody.department !== undefined && safeBody.division === undefined) safeBody.division = safeBody.department;
+    if (safeBody.division !== undefined && safeBody.department === undefined) safeBody.department = safeBody.division;
     const wasVerifiedBefore = computeProfileCompletion(user).isVerified;
     Object.assign(user, safeBody);
     user.updated_at = new Date().toISOString();
@@ -9908,6 +9535,7 @@ async function startServer() {
       "can_access_hr",
       "can_access_sales",
       "can_access_marketing",
+      "can_access_mini_studio",
       "sales_team_role",
       "can_access_archives",
     ]);
@@ -9954,12 +9582,12 @@ async function startServer() {
     if (
       reqUser.role !== "super_admin" &&
       reqUser.role !== "workspace_admin" &&
-      ["can_access_hr", "can_access_sales", "can_access_marketing", "sales_team_role", "can_access_archives"].some(
+      ["can_access_hr", "can_access_sales", "can_access_marketing", "can_access_mini_studio", "sales_team_role", "can_access_archives"].some(
         (f) => safeBody[f] !== undefined
       )
     ) {
       return res.status(403).json({
-        detail: "Hanya Super Admin atau Workspace Admin yang dapat mengatur akses fitur khusus (HR, Sales Pipeline & Marketing Hub).",
+        detail: "Hanya Super Admin atau Workspace Admin yang dapat mengatur akses fitur khusus (HR, Sales Pipeline, Marketing Hub & Mini Studio).",
       });
     }
     if (safeBody.status !== undefined && user.role === "super_admin" && reqUser.role !== "super_admin") {
@@ -10236,6 +9864,7 @@ async function startServer() {
       can_access_hr: _igHr,
       can_access_sales: _igSales,
       can_access_marketing: _igMarketing,
+      can_access_mini_studio: _igMiniStudio,
       sales_team_role: _igSalesRole,
       can_access_archives: _igArch,
       can_approve: _igAppr,
@@ -11302,14 +10931,22 @@ async function startServer() {
       const q = String(hint || "").trim().toLowerCase();
       if (!q) return null;
       const slug = q.replace(/[^a-z0-9]+/g, "_");
-      return (db.boards || []).find(
-        (b: any) =>
-          String(b.id || "").toLowerCase() === q ||
-          (q === "brd_div_sales" && (b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")) ||
-          String(b.id || "").toLowerCase() === `brd_div_${slug}` ||
-          String(b.department || "").trim().toLowerCase() === q ||
-          String(b.name || "").trim().toLowerCase() === q
-      ) || null;
+      const allBoards = db.boards || [];
+      return (
+        allBoards.find((b: any) => String(b.id || "").toLowerCase() === q) ||
+        (q === "brd_div_sales"
+          ? allBoards.find((b: any) => b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+          : null) ||
+        allBoards.find((b: any) => String(b.name || "").trim().toLowerCase() === q) ||
+        allBoards.find((b: any) => String(b.id || "").toLowerCase() === `brd_div_${slug}`) ||
+        allBoards.find(
+          (b: any) =>
+            String(b.department || "").trim().toLowerCase() === q &&
+            (String(b.id || "").startsWith("brd_div_") || b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+        ) ||
+        allBoards.find((b: any) => String(b.department || "").trim().toLowerCase() === q) ||
+        null
+      );
     };
 
     const resolveLabelIds = (item: any): string[] => {
@@ -12164,6 +11801,7 @@ async function startServer() {
     }
     enforceTaskSaklekDone(t);
     const isLockedByApproval = getTaskApprovedList(t).length >= 2;
+    const isLegalLockedCard = isLegalSigningTaskFn(t);
     const getTaskDivisionStatuses = () => {
       const divMap = db.workspace?.division_task_statuses && typeof db.workspace.division_task_statuses === "object"
         ? db.workspace.division_task_statuses
@@ -12190,9 +11828,15 @@ async function startServer() {
       const wsSt = (db.workspace?.task_statuses || []).find((s: any) => (typeof s === "string" ? s : s?.key) === key);
       return Boolean(wsSt && typeof wsSt === "object" && wsSt.is_done);
     };
-    if (isLockedByApproval && req.body?.status !== undefined && !isTaskStatusDone(req.body.status)) {
+    const isSigningStatusAllowed =
+      isLegalLockedCard &&
+      !isTaskStatusDone(t.status) &&
+      String(req.body?.status || "").trim().toLowerCase() === resolveTaskBoardStatusKey(t, "signing").toLowerCase();
+    if (isLockedByApproval && req.body?.status !== undefined && !isTaskStatusDone(req.body.status) && !isSigningStatusAllowed) {
       return res.status(409).json({
-        detail: "Tugas sudah mencapai 2/2 Approval (100%) dan terkunci saklek di Done."
+        detail: isLegalLockedCard && !isTaskStatusDone(t.status)
+          ? "Kartu Legal sudah mencapai 2/2 Approval (100%) — hanya dapat berada di Signing atau dipindahkan ke Done."
+          : "Tugas sudah mencapai 2/2 Approval (100%) dan terkunci saklek di Done."
       });
     }
 
@@ -12721,9 +12365,14 @@ async function startServer() {
       // Recalculate progress percentage and auto-sync status when checkpoints complete
       const doneTotal = newCheckpoints.filter((c: any) => c.done).length;
       if (isLockedByApproval) {
-        req.body.progress = 100;
-        req.body.status = "done";
-        req.body.completed_at = t.completed_at || patchNowIso;
+        if (isLegalLockedCard && !isTaskStatusDone(t.status)) {
+          req.body.status = resolveTaskBoardStatusKey(t, "signing");
+          req.body.progress = Math.max(Number(t.progress) || 0, 85);
+        } else {
+          req.body.progress = 100;
+          req.body.status = "done";
+          req.body.completed_at = t.completed_at || patchNowIso;
+        }
       } else {
         req.body.progress = newCheckpoints.length > 0 ? Math.round((doneTotal / newCheckpoints.length) * 100) : (t.status === "done" ? 100 : 0);
         if (newCheckpoints.length > 0 && req.body.status === undefined) {
@@ -14302,9 +13951,10 @@ async function startServer() {
         ? isInvited || isAllowedMember || isCreator
         : isSuper || isDeptMember || isInvited || isAllowedMember || isCreator;
 
+      const isPrimaryOfficial = String(b.id || "").startsWith("brd_div_") || isSalesBoard;
       const boardTaskCount =
         (countsByBoardId[b.id] || 0) +
-        (!isCollab && boardDept ? countsByDeptNoBoard[boardDept] || 0 : 0);
+        (isPrimaryOfficial && !isCollab && boardDept ? countsByDeptNoBoard[boardDept] || 0 : 0);
 
       return {
         ...b,
@@ -14524,6 +14174,13 @@ async function startServer() {
     }
     const cleanDept = String(department || "").trim().toLowerCase();
     if (cleanDept && !["semua divisi", "all", "kolaborasi"].includes(cleanDept)) {
+      const byPrimaryDept = boards.find(
+        (b: any) =>
+          b &&
+          String(b.department || "").trim().toLowerCase() === cleanDept &&
+          (String(b.id || "").startsWith("brd_div_") || b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+      );
+      if (byPrimaryDept) return byPrimaryDept;
       const byDept = boards.find(
         (b: any) => b && String(b.department || "").trim().toLowerCase() === cleanDept
       );
@@ -14602,12 +14259,51 @@ async function startServer() {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const nowIso = new Date().toISOString();
+    const cleanName = String(req.body?.name || "").trim();
+    if (!cleanName) {
+      return res.status(400).json({ detail: "Nama board tidak boleh kosong." });
+    }
+    const rawDept = String(req.body?.department || "").trim();
+    const rawDeptLower = rawDept.toLowerCase();
+    const hasSpecificDept =
+      Boolean(rawDeptLower) &&
+      !["semua divisi", "all", "kolaborasi"].includes(rawDeptLower);
+    const wantsDepartmentBoard =
+      hasSpecificDept &&
+      (req.body?.board_type === "department" || req.body?.is_collaborative === false);
+
+    if (wantsDepartmentBoard) {
+      const invitedIds = Array.isArray(req.body?.invited_member_ids)
+        ? Array.from(new Set(req.body.invited_member_ids.filter(Boolean)))
+        : [];
+      const b: any = {
+        id: `brd_${Date.now()}`,
+        name: cleanName,
+        description: String(req.body?.description || ""),
+        color: req.body?.color || "#60A5FA",
+        department: rawDept,
+        board_type: "department",
+        is_collaborative: false,
+        all_workspace_members: false,
+        invited_member_ids: invitedIds,
+        member_ids: invitedIds,
+        created_by: user.user_id,
+        created_at: nowIso,
+      };
+      db.boards.push(b);
+      saveDbToFile();
+      broadcast({ type: "tasks:changed" });
+      broadcast({ type: "boards:changed" });
+      return res.json(b);
+    }
+
     const memberIds = Array.isArray(req.body.member_ids) && req.body.member_ids.length > 0
       ? req.body.member_ids
       : [user.user_id];
     const b: any = {
       id: `brd_${Date.now()}`,
       ...req.body,
+      name: cleanName,
       department: "Semua Divisi",
       board_type: "collaborative",
       is_collaborative: true,
@@ -14699,22 +14395,69 @@ async function startServer() {
         }
         patch.name = cleanName;
       }
-      Object.assign(b, patch);
-      b.is_collaborative = true;
-      b.board_type = "collaborative";
-      b.department = "Semua Divisi";
-      b.all_workspace_members = false;
-      if (Array.isArray(req.body.member_ids)) {
-        b.invited_member_ids = [...req.body.member_ids];
-      }
-      const linkedPrj = (db.projects || []).find(
-        (p: any) => p.id === b.project_id || p.board_id === b.id
-      );
-      if (linkedPrj) {
-        if (b.name) linkedPrj.name = b.name;
-        if (b.description !== undefined) linkedPrj.description = b.description;
-        if (b.color) linkedPrj.color = b.color;
-        if (Array.isArray(b.member_ids)) linkedPrj.member_ids = b.member_ids;
+      const nextDeptRaw = patch.department !== undefined ? String(patch.department || "").trim() : String(b.department || "").trim();
+      const nextDeptLower = nextDeptRaw.toLowerCase();
+      const hasSpecificDept =
+        Boolean(nextDeptLower) &&
+        !["semua divisi", "all", "kolaborasi"].includes(nextDeptLower);
+      const nextTypeDept =
+        patch.board_type === "department" ||
+        (patch.board_type !== "collaborative" && patch.is_collaborative === false) ||
+        (patch.board_type === undefined && patch.is_collaborative === undefined && b.board_type === "department" && !b.is_collaborative);
+
+      if (nextTypeDept && hasSpecificDept) {
+        if (patch.name !== undefined) b.name = patch.name;
+        if (patch.description !== undefined) b.description = String(patch.description || "");
+        if (patch.color) b.color = patch.color;
+        b.board_type = "department";
+        b.is_collaborative = false;
+        b.department = nextDeptRaw;
+        b.all_workspace_members = false;
+        delete b.project_id;
+        if (Array.isArray(req.body.invited_member_ids)) {
+          b.invited_member_ids = Array.from(new Set(req.body.invited_member_ids.filter(Boolean)));
+          b.member_ids = [...b.invited_member_ids];
+        } else if (Array.isArray(req.body.member_ids)) {
+          b.invited_member_ids = Array.from(new Set(req.body.member_ids.filter(Boolean)));
+          b.member_ids = [...b.invited_member_ids];
+        }
+      } else {
+        Object.assign(b, patch);
+        b.is_collaborative = true;
+        b.board_type = "collaborative";
+        b.department = "Semua Divisi";
+        b.all_workspace_members = false;
+        if (Array.isArray(req.body.member_ids)) {
+          b.invited_member_ids = [...req.body.member_ids];
+        }
+        if (!Array.isArray(db.projects)) db.projects = [];
+        let linkedPrj = db.projects.find(
+          (p: any) => p.id === b.project_id || p.board_id === b.id
+        );
+        if (linkedPrj) {
+          if (b.name) linkedPrj.name = b.name;
+          if (b.description !== undefined) linkedPrj.description = b.description;
+          if (b.color) linkedPrj.color = b.color;
+          if (Array.isArray(b.member_ids)) linkedPrj.member_ids = b.member_ids;
+        } else {
+          const newPrjId = `prj_${Date.now()}`;
+          linkedPrj = {
+            id: newPrjId,
+            board_id: b.id,
+            name: b.name || "Proyek Kolaborasi",
+            description: b.description || "",
+            color: b.color || "#60A5FA",
+            status: "active",
+            progress: 0,
+            owner_id: b.created_by || reqUser.user_id,
+            member_ids: Array.isArray(b.member_ids) ? b.member_ids : [reqUser.user_id],
+            label_ids: [],
+            department: "Semua Divisi",
+            created_at: b.created_at || new Date().toISOString()
+          };
+          db.projects.push(linkedPrj);
+          b.project_id = linkedPrj.id;
+        }
       }
     }
     saveDbToFile();
@@ -14889,6 +14632,27 @@ async function startServer() {
       return res.status(403).json({
         detail: "Board resmi divisi tidak dapat dihapus.",
       });
+    }
+    // Remap any tasks on a deleted custom division sub-board to its division's primary official board so tasks aren't orphaned
+    if (target.board_type === "department" && !target.is_collaborative && target.department) {
+      const deptLower = String(target.department || "").trim().toLowerCase();
+      const slug = deptLower.replace(/[^a-z0-9]+/g, "_");
+      const fallbackBoard = (db.boards || []).find(
+        (b: any) =>
+          b &&
+          b.id !== target.id &&
+          (b.id === (slug === "sales" ? "board_sales_pipeline" : `brd_div_${slug}`) ||
+            (String(b.department || "").trim().toLowerCase() === deptLower &&
+              (String(b.id || "").startsWith("brd_div_") || b.id === "board_sales_pipeline")))
+      );
+      if (fallbackBoard?.id) {
+        (db.tasks || []).forEach((t: any) => {
+          if (t && t.board_id === target.id) {
+            t.board_id = fallbackBoard.id;
+            t.department = fallbackBoard.department || target.department;
+          }
+        });
+      }
     }
     db.boards = db.boards.filter((b: any) => b.id !== req.params.id);
     db.projects = (db.projects || []).filter(
@@ -16729,8 +16493,10 @@ async function startServer() {
     if (before) {
       list = list.filter((p: any) => new Date(p.created_at) < new Date(String(before)));
     }
+    const rawLimit = Number(req.query.limit);
+    const pageLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(50, Math.floor(rawLimit)) : 15;
     list.sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    res.json(list.slice(0, 30).map((p: any) => hydratePostForUser(p, uid, true)));
+    res.json(list.slice(0, pageLimit).map((p: any) => hydratePostForUser(p, uid, true)));
   });
 
   app.post("/api/posts", (req, res) => {
@@ -19069,9 +18835,10 @@ async function startServer() {
         : isCollab
         ? isInvited || isAllowedMember || isCreator
         : isSuper || isDeptMember || isInvited || isAllowedMember || isCreator;
+      const isPrimaryOfficial = String(b.id || "").startsWith("brd_div_") || isSalesBoard;
       const bootTaskCount =
         (boardCounts[b.id] || 0) +
-        (!isCollab && boardDept ? deptNoBoardCounts[boardDept] || 0 : 0);
+        (isPrimaryOfficial && !isCollab && boardDept ? deptNoBoardCounts[boardDept] || 0 : 0);
       return {
         ...b,
         board_type: isCollab ? (b.board_type || "collaborative") : "department",
@@ -19612,7 +19379,25 @@ async function startServer() {
       }
     }
 
-    const stickerObj = req.body.sticker || (req.body.sticker_id && (db.stickers || []).find((s: any) => s.id === req.body.sticker_id));
+    const rawStickerObj = req.body.sticker || (req.body.sticker_id && (db.stickers || []).find((s: any) => s.id === req.body.sticker_id));
+    let stickerObj = rawStickerObj || null;
+    if (stickerObj && typeof stickerObj === "object") {
+      const safeImageUrl = stickerObj.image_url ? isAllowedStickerMediaUrl(stickerObj.image_url) : "";
+      const safePreviewUrl = stickerObj.preview_url ? isAllowedStickerMediaUrl(stickerObj.preview_url) : "";
+      stickerObj = {
+        id: String(stickerObj.id || req.body.sticker_id || `stk_${Date.now()}`).slice(0, 120),
+        name: String(stickerObj.name || "Sticker").slice(0, 100),
+        emoji: stickerObj.emoji ? String(stickerObj.emoji).slice(0, 16) : undefined,
+        bg: stickerObj.bg ? String(stickerObj.bg).slice(0, 40) : undefined,
+        file_id: stickerObj.file_id ? String(stickerObj.file_id).slice(0, 200) : null,
+        image_url: safeImageUrl || null,
+        preview_url: safePreviewUrl || safeImageUrl || null,
+        kind: stickerObj.kind === "gif" ? "gif" : "sticker",
+        animated: Boolean(stickerObj.animated),
+        source: stickerObj.source ? String(stickerObj.source).slice(0, 30) : undefined,
+        category: stickerObj.category ? String(stickerObj.category).slice(0, 60) : undefined,
+      };
+    }
 
     const rawMsgMentionIds = Array.isArray(req.body.mention_ids) ? req.body.mention_ids : [];
     const hasMsgAllMention =
@@ -20885,16 +20670,26 @@ async function startServer() {
   app.post("/api/stickers", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const { name, emoji, bg, file_id, category, pack_id } = req.body || {};
+    const { name, emoji, bg, file_id, image_url, preview_url, kind, animated, source, category, pack_id } = req.body || {};
     const rawCat = String(category || "").trim();
     const resolvedCategory = (!rawCat || rawCat.toLowerCase() === "kustom" || rawCat.toLowerCase() === "custom") ? "Custom" : rawCat;
+    const safeImageUrl = image_url ? isAllowedStickerMediaUrl(image_url) : "";
+    const safePreviewUrl = preview_url ? isAllowedStickerMediaUrl(preview_url) : "";
+    if (image_url && !safeImageUrl) {
+      return res.status(400).json({ detail: "URL media stiker tidak valid atau tidak diizinkan." });
+    }
     const newSticker = {
       id: `stk_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       pack_id: pack_id || (resolvedCategory === "Custom" ? "pk_custom" : "pk_work"),
-      name: name || "Custom Sticker",
-      emoji: emoji || "✨",
-      bg: bg || "#E0F2FE",
-      file_id: file_id || null,
+      name: String(name || "Custom Sticker").trim().slice(0, 80) || "Custom Sticker",
+      emoji: String(emoji || "✨").slice(0, 16),
+      bg: String(bg || "#E0F2FE").slice(0, 40),
+      file_id: file_id ? String(file_id).slice(0, 200) : null,
+      image_url: safeImageUrl || null,
+      preview_url: safePreviewUrl || safeImageUrl || null,
+      kind: kind === "gif" ? "gif" : "sticker",
+      animated: Boolean(animated),
+      source: source ? String(source).slice(0, 30) : "custom",
       category: resolvedCategory,
       created_by: reqUser.user_id,
       created_at: new Date().toISOString()
@@ -20909,6 +20704,9 @@ async function startServer() {
     broadcast({ type: "stickers:changed", sticker: newSticker });
     res.json(newSticker);
   });
+
+  // Live animated sticker & GIF search/trending proxy routes (Google Noto + 7TV + optional GIPHY/KLIPY)
+  registerMediaPickerRoutes(app, { getReqUser });
 
   app.delete("/api/stickers/:id", (req, res) => {
     const reqUser = getReqUser(req);
@@ -21115,7 +20913,7 @@ async function startServer() {
     const isSalesSlotTask =
       Boolean(task.approvals?.sales_slots || task.approval?.sales_slots) ||
       ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(salesKindLower);
-    const isLegalSigningTask = ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(salesKindLower);
+    const isLegalSigningTask = isLegalSigningTaskFn(task);
     const salesSlots = task.approvals?.sales_slots || task.approval?.sales_slots;
     const hasFullSalesApproval = Boolean(salesSlots?.dept_manager?.user_id && salesSlots?.sales_pic?.user_id);
     const isFullyDone = isSalesSlotTask ? (hasFullSalesApproval && existingApproved.length >= 2) : existingApproved.length >= 2;
@@ -21123,11 +20921,11 @@ async function startServer() {
     if (isFullyDone) {
       if (isLegalSigningTask) {
         if (task.status !== "done") {
-          task.status = "signing";
+          task.status = resolveTaskBoardStatusKey(task, "signing");
           task.progress = Math.max(Number(task.progress) || 0, 85);
         }
       } else {
-        task.status = "done";
+        task.status = resolveTaskBoardStatusKey(task, "done");
         task.progress = 100;
         task.completed_at = task.completed_at || new Date().toISOString();
         task.deadline_compliance = task.deadline
@@ -21135,7 +20933,8 @@ async function startServer() {
           : "On time";
       }
     } else {
-      task.status = "in_review";
+      task.status = resolveTaskBoardStatusKey(task, "in_review");
+      task.progress = Math.max(Number(task.progress) || 0, 50);
       task.deadline_compliance = task.deadline && new Date() > new Date(task.deadline) ? "Overdue" : "In Progress";
     }
     task.approvals = {
@@ -21150,6 +20949,7 @@ async function startServer() {
     task.updated_at = new Date().toISOString();
     if (task.status !== prevStatusBeforeShare) {
       syncSalesDealOnTaskStatusChange(db, task, actor, task.status === "done", broadcast);
+      broadcast({ type: "boards:changed" });
     }
 
     let resolvedConvId = conversation_id ? String(conversation_id).trim() : "";
@@ -21360,6 +21160,7 @@ async function startServer() {
 
     task.activity = Array.isArray(task.activity) ? task.activity : [];
 
+    const isLegalCard = isLegalSigningTaskFn(task);
     if (decision === "approve") {
       if (!task.approvals.approved_by.includes(userId)) {
         task.approvals.approved_by.push(userId);
@@ -21368,55 +21169,109 @@ async function startServer() {
 
       if (count >= 2) {
         const nowIso = new Date().toISOString();
+        const prevStatusBeforeApp = task.status;
         const wasAlreadyDone = task.status === "done";
-        task.status = "done";
-        if (!wasAlreadyDone || !task.completed_at) {
-          task.completed_at = nowIso;
-        }
-        if (!wasAlreadyDone || !task.completed_by) {
-          task.completed_by = userId;
-        }
-        task.progress = 100;
-        task.approvals.status = "approved";
-        task.deadline_compliance = task.deadline
-          ? (new Date(task.completed_at) > new Date(task.deadline) ? "Overdue" : "On time")
-          : "On time";
-        if (Array.isArray(task.checkpoints) && task.checkpoints.length > 0) {
-          task.checkpoints = task.checkpoints.map((cp: any) =>
-            cp && !cp.done
-              ? { ...cp, done: true, done_at: cp.done_at || nowIso, done_by: userId }
-              : cp
-          );
-        }
+        if (isLegalCard) {
+          const signingKey = resolveTaskBoardStatusKey(task, "signing");
+          if (!wasAlreadyDone) {
+            task.status = signingKey;
+            task.completed_at = null;
+            task.completed_by = null;
+            task.progress = Math.max(Number(task.progress) || 0, 85);
+            task.deadline_compliance =
+              task.deadline && new Date() > new Date(task.deadline) ? "Overdue" : "In Progress";
+          } else {
+            task.progress = 100;
+          }
+          task.approvals.status = "approved";
 
-        const finalAct = {
-          id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          actor_id: userId,
-          action: count === 2
-            ? `memberikan approval (2/2) untuk tugas. Tugas otomatis selesai (Done)!`
-            : `memberikan approval tambahan (${count} orang) untuk tugas.`,
-          task_id: task.id,
-          task_title: task.title,
-          created_at: nowIso
-        };
-        task.activity.unshift(finalAct);
-        db.activity.unshift(finalAct);
+          const finalAct = {
+            id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            actor_id: userId,
+            action: count === 2
+              ? `memberikan approval (2/2) untuk tugas Legal. Status otomatis masuk Signing!`
+              : `memberikan approval tambahan (${count} orang) untuk tugas Legal.`,
+            task_id: task.id,
+            task_title: task.title,
+            created_at: nowIso
+          };
+          task.activity.unshift(finalAct);
+          db.activity.unshift(finalAct);
 
-        db.audit_logs.unshift({
-          id: `log_${Date.now()}`,
-          actor_id: userId,
-          actor_name: actorName,
-          action: count === 2
-            ? `meng-approve (2/2) tugas ${task.number_str} (status otomatis Done)`
-            : `meng-approve tambahan (${count} orang) tugas ${task.number_str}`,
-          created_at: nowIso
-        });
+          db.audit_logs.unshift({
+            id: `log_${Date.now()}`,
+            actor_id: userId,
+            actor_name: actorName,
+            action: count === 2
+              ? `meng-approve (2/2) tugas Legal ${task.number_str} (status otomatis Signing)`
+              : `meng-approve tambahan (${count} orang) tugas Legal ${task.number_str}`,
+            created_at: nowIso
+          });
 
-        if (!wasAlreadyDone) {
-          syncSalesDealOnTaskStatusChange(db, task, actor, true, broadcast);
+          if (task.status !== prevStatusBeforeApp) {
+            syncSalesDealOnTaskStatusChange(db, task, actor, task.status === "done", broadcast);
+            broadcast({ type: "boards:changed" });
+          }
+        } else {
+          task.status = resolveTaskBoardStatusKey(task, "done");
+          if (!wasAlreadyDone || !task.completed_at) {
+            task.completed_at = nowIso;
+          }
+          if (!wasAlreadyDone || !task.completed_by) {
+            task.completed_by = userId;
+          }
+          task.progress = 100;
+          task.approvals.status = "approved";
+          task.deadline_compliance = task.deadline
+            ? (new Date(task.completed_at) > new Date(task.deadline) ? "Overdue" : "On time")
+            : "On time";
+          if (Array.isArray(task.checkpoints) && task.checkpoints.length > 0) {
+            task.checkpoints = task.checkpoints.map((cp: any) =>
+              cp && !cp.done
+                ? { ...cp, done: true, done_at: cp.done_at || nowIso, done_by: userId }
+                : cp
+            );
+          }
+
+          const finalAct = {
+            id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            actor_id: userId,
+            action: count === 2
+              ? `memberikan approval (2/2) untuk tugas. Tugas otomatis selesai (Done)!`
+              : `memberikan approval tambahan (${count} orang) untuk tugas.`,
+            task_id: task.id,
+            task_title: task.title,
+            created_at: nowIso
+          };
+          task.activity.unshift(finalAct);
+          db.activity.unshift(finalAct);
+
+          db.audit_logs.unshift({
+            id: `log_${Date.now()}`,
+            actor_id: userId,
+            actor_name: actorName,
+            action: count === 2
+              ? `meng-approve (2/2) tugas ${task.number_str} (status otomatis Done)`
+              : `meng-approve tambahan (${count} orang) tugas ${task.number_str}`,
+            created_at: nowIso
+          });
+
+          if (!wasAlreadyDone) {
+            syncSalesDealOnTaskStatusChange(db, task, actor, true, broadcast);
+            broadcast({ type: "boards:changed" });
+          }
         }
       } else {
         task.approvals.status = "partial";
+        const signingKey = resolveTaskBoardStatusKey(task, "signing");
+        if (task.status !== "done" && task.status !== signingKey) {
+          const prevStatusBeforePart = task.status;
+          task.status = resolveTaskBoardStatusKey(task, "in_review");
+          if (task.status !== prevStatusBeforePart) {
+            syncSalesDealOnTaskStatusChange(db, task, actor, false, broadcast);
+            broadcast({ type: "boards:changed" });
+          }
+        }
         if (!Array.isArray(task.checkpoints) || task.checkpoints.length === 0) {
           task.progress = Math.max(Number(task.progress) || 0, 50);
         }
@@ -21434,7 +21289,9 @@ async function startServer() {
     } else if (decision === "revise") {
       if (prevApproved.length >= 2) {
         return res.status(409).json({
-          detail: "Tugas ini sudah mencapai 2/2 Approval (100%) dan terkunci saklek di Done."
+          detail: isLegalCard
+            ? "Kartu Legal ini sudah mencapai 2/2 Approval (100%) dan berada di Signing / Done."
+            : "Tugas ini sudah mencapai 2/2 Approval (100%) dan terkunci saklek di Done."
         });
       }
       const reviseNowIso = new Date().toISOString();
@@ -21712,10 +21569,17 @@ async function startServer() {
     res.json(sanitizeUsersList(db.users, reqUser));
   });
 
+  const canViewOrRotateRoomInviteCode = (reqUser: any) =>
+    Boolean(
+      reqUser &&
+        (["super_admin", "workspace_admin", "department_manager"].includes(reqUser.role) ||
+          canAccessHrHubServer(reqUser))
+    );
+
   app.get("/api/admin/room-invite-code", (req, res) => {
     const reqUser = getReqUser(req);
-    if (!reqUser || !["super_admin", "workspace_admin", "department_manager"].includes(reqUser.role)) {
-      return res.status(403).json({ detail: "Hanya Admin / Manajer yang dapat melihat kode undangan room." });
+    if (!canViewOrRotateRoomInviteCode(reqUser)) {
+      return res.status(403).json({ detail: "Hanya Admin / HR / Manajer yang dapat melihat kode undangan room." });
     }
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const meta = saas.getRoomMeta(activeSlug);
@@ -21726,16 +21590,36 @@ async function startServer() {
     });
   });
 
+  app.post("/api/admin/room-invite-code/copy-rotate", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!canViewOrRotateRoomInviteCode(reqUser)) {
+      return res.status(403).json({ detail: "Hanya Admin / HR / Manajer yang dapat menyalin & merotasi kode room." });
+    }
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
+    const copiedCode = typeof req.body?.copied_code === "string" ? req.body.copied_code : undefined;
+    const rotated = saas.rotateRoomInviteCodeOnCopy(activeSlug, copiedCode);
+    if (!rotated) {
+      return res.status(404).json({ detail: "Room tidak ditemukan." });
+    }
+    broadcast({ type: "room_invite_code:changed", slug: activeSlug, invite_code: rotated.invite_code });
+    res.json({
+      slug: activeSlug,
+      copied_code: rotated.copied_code,
+      invite_code: rotated.invite_code,
+    });
+  });
+
   app.post("/api/admin/room-invite-code/regenerate", (req, res) => {
     const reqUser = getReqUser(req);
-    if (!reqUser || !["super_admin", "workspace_admin"].includes(reqUser.role)) {
-      return res.status(403).json({ detail: "Hanya Super Admin / Workspace Admin yang dapat memperbarui kode undangan room." });
+    if (!reqUser || (!["super_admin", "workspace_admin"].includes(reqUser.role) && !canAccessHrHubServer(reqUser))) {
+      return res.status(403).json({ detail: "Hanya Admin / HR yang dapat memperbarui kode undangan room." });
     }
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const nextCode = saas.regenerateRoomInviteCode(activeSlug);
     if (!nextCode) {
       return res.status(404).json({ detail: "Room tidak ditemukan." });
     }
+    broadcast({ type: "room_invite_code:changed", slug: activeSlug, invite_code: nextCode });
     res.json({ slug: activeSlug, invite_code: nextCode });
   });
 
@@ -21749,46 +21633,27 @@ async function startServer() {
     if (!result.ok) {
       return res.status(400).json({ detail: result.error || "Kode undangan room tidak valid." });
     }
+    broadcast({ type: "room_invite_code:changed", slug: activeSlug, invite_code: result.invite_code });
     res.json({ slug: activeSlug, invite_code: result.invite_code });
   });
 
   app.get("/api/admin/invitations", (req, res) => {
     const reqUser = getReqUser(req);
-    if (!reqUser || !["super_admin", "workspace_admin", "department_manager"].includes(reqUser.role)) {
-      return res.status(403).json({ detail: "Hanya Admin / Manajer yang dapat melihat undangan." });
+    if (!canViewOrRotateRoomInviteCode(reqUser)) {
+      return res.status(403).json({ detail: "Hanya Admin / HR / Manajer yang dapat melihat undangan." });
     }
     res.json(db.invitations);
   });
 
   app.post("/api/admin/invitations", (req, res) => {
     const reqUser = getReqUser(req);
-    if (!reqUser || !["super_admin", "workspace_admin", "department_manager"].includes(reqUser.role)) {
-      return res.status(403).json({ detail: "Hanya Admin / Manajer yang dapat membuat undangan." });
+    if (!canViewOrRotateRoomInviteCode(reqUser)) {
+      return res.status(403).json({ detail: "Hanya Admin / HR yang dapat mengelola undangan." });
     }
-    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
-    const cleanInvEmail = String(req.body?.email || "").toLowerCase().trim();
-    if (!cleanInvEmail || !cleanInvEmail.includes("@")) {
-      return res.status(400).json({ detail: "Masukkan alamat Email Google yang valid." });
-    }
-    const existingBinding = saas.findAccountExistingRoom(cleanInvEmail, activeSlug);
-    if (existingBinding) {
-      return res.status(409).json({
-        code: "ACCOUNT_ALREADY_IN_WORKSPACE",
-        detail: `Akun ${cleanInvEmail} sudah terdaftar di workspace "${existingBinding.meta.name}". 1 akun Google hanya dapat masuk ke 1 workspace.`,
-      });
-    }
-    const qCheck = saas.checkRoomMemberQuota(activeSlug);
-    if (qCheck.exceeded) {
-      return res.status(402).json({
-        code: "QUOTA_EXCEEDED",
-        detail: `Kuota anggota paket ${qCheck.plan.name} (maks. ${qCheck.max} anggota aktif) sudah penuh (${qCheck.current}/${qCheck.max}). Upgrade paket di Pengaturan -> Langganan & Kuota terlebih dahulu.`,
-        quota: qCheck,
-      });
-    }
-    const inv = { id: `inv_${Date.now()}`, ...req.body, email: cleanInvEmail, used: false };
-    db.invitations.push(inv);
-    saveDbToFile();
-    res.json(inv);
+    return res.status(403).json({
+      code: "HR_INVITE_ONLY",
+      detail: "Undangan anggota baru hanya dapat dilakukan melalui fitur HR Hub (Tambahkan Karyawan).",
+    });
   });
 
   app.delete("/api/admin/invitations/:id", (req, res) => {
@@ -23644,6 +23509,7 @@ async function startServer() {
       req.body?.hr_enabled !== undefined ||
       req.body?.sales_enabled !== undefined ||
       req.body?.marketing_enabled !== undefined ||
+      req.body?.studio_enabled !== undefined ||
       req.body?.notification_sound_config !== undefined ||
       req.body?.sidebar_order !== undefined;
     if (touchesSuperAdminOnly && reqUser.role !== "super_admin") {
@@ -23704,6 +23570,7 @@ async function startServer() {
     const oldHrEnabled = db.workspace?.hr_enabled !== false;
     const oldSalesEnabled = db.workspace?.sales_enabled !== false;
     const oldMarketingEnabled = db.workspace?.marketing_enabled !== false;
+    const oldStudioEnabled = db.workspace?.studio_enabled !== false;
     const oldDivisions = Array.isArray(db.workspace.divisions) ? [...db.workspace.divisions] : [];
     const nextPayload = { ...req.body };
     delete nextPayload.platform_handle;
@@ -23746,6 +23613,9 @@ async function startServer() {
     }
     if (nextPayload.marketing_enabled !== undefined) {
       nextPayload.marketing_enabled = Boolean(nextPayload.marketing_enabled);
+    }
+    if (nextPayload.studio_enabled !== undefined) {
+      nextPayload.studio_enabled = Boolean(nextPayload.studio_enabled);
     }
     if (nextPayload.onboarding_setup_completed !== undefined) {
       nextPayload.onboarding_setup_completed = Boolean(nextPayload.onboarding_setup_completed);
@@ -23839,6 +23709,18 @@ async function startServer() {
         action: nextPayload.marketing_enabled
           ? "mengaktifkan modul Marketing Hub"
           : "menonaktifkan modul Marketing Hub",
+        created_at: new Date().toISOString(),
+      });
+    }
+    if (nextPayload.studio_enabled !== undefined && nextPayload.studio_enabled !== oldStudioEnabled && reqUser) {
+      db.audit_logs = db.audit_logs || [];
+      db.audit_logs.unshift({
+        id: `log_studio_mod_${Date.now()}`,
+        actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Super Admin",
+        action: nextPayload.studio_enabled
+          ? "mengaktifkan modul Mini Studio"
+          : "menonaktifkan modul Mini Studio",
         created_at: new Date().toISOString(),
       });
     }
@@ -24447,8 +24329,35 @@ async function startServer() {
     },
   };
   registerSalesPipelineRoutes(app, salesPipelineDepsRef);
+  registerDocumentVaultRoutes(app, salesPipelineDepsRef);
   registerSalesDailyTaskRoutes(app, salesPipelineDepsRef);
   registerMarketingHubRoutes(app, salesPipelineDepsRef);
+  registerMiniStudioRoutes(app, salesPipelineDepsRef);
+  registerAsliStudioRoutes(app, salesPipelineDepsRef);
+  registerQuarterlyWrappedRoutes(app, {
+    db,
+    getReqUser,
+    saveDbToFile,
+    getWrappedBannerUrl: () => saas.getPublicLoginBranding().wrapped_banner_url || "",
+  });
+  registerLiveQuizRoutes(app, {
+    db,
+    getReqUser,
+    saveDbToFile,
+    getActiveRoomSlug: () => roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG,
+    getAllRoomSlugs: () => {
+      const slugs = [DEFAULT_ROOM_SLUG];
+      for (const s of Object.keys(saas?.roomsMeta || {})) {
+        if (!slugs.includes(s)) slugs.push(s);
+      }
+      return slugs;
+    },
+    getRoomDb: (slug: string) => saas.getRoomDb(slug),
+    runInRoom: <T,>(slug: string, fn: () => T) => roomAls.run({ slug, db: saas.getRoomDb(slug) }, fn),
+    verifyAuthenticatedUserFromToken,
+    parseCookies,
+    liveQuizWss,
+  });
   registerBookingHubRoutes(app, {
     db,
     getReqUser,
@@ -24458,8 +24367,15 @@ async function startServer() {
     createNotification,
     getActiveRoomSlug: () => roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG,
     resolvePublicBookingRoom: (outletSlug: string, hintRoomSlug?: string) => {
-      const cleanOutletSlug = String(outletSlug || "").trim().toLowerCase().replace(/^\/+|\/+$/g, "");
-      const isDefaultLookup = !cleanOutletSlug || cleanOutletSlug === "default" || cleanOutletSlug === "formbooking";
+      let decoded = String(outletSlug || "");
+      try { decoded = decodeURIComponent(decoded); } catch {}
+      const cleanOutletSlug = decoded.trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+      const strippedSlug = cleanOutletSlug.replace(/^(?:formbooking|book)\/+/, "");
+      const isDefaultLookup =
+        !cleanOutletSlug ||
+        cleanOutletSlug === "default" ||
+        cleanOutletSlug === "formbooking" ||
+        cleanOutletSlug === "book";
       const candidateSlugs: string[] = [];
       if (hintRoomSlug && /^[a-z0-9-]+$/i.test(hintRoomSlug)) {
         candidateSlugs.push(hintRoomSlug.toLowerCase());
@@ -24480,8 +24396,18 @@ async function startServer() {
             outlets[0]
           : outlets.find((o: any) => {
               const s = String(o.slug || "").toLowerCase();
+              const id = String(o.id || "").toLowerCase();
               const p = String(o.public_path || "").replace(/^\/+|\/+$/g, "").toLowerCase();
-              return s === cleanOutletSlug || p === cleanOutletSlug || p === `formbooking/${cleanOutletSlug}`;
+              const pStripped = p.replace(/^(?:formbooking|book)\/+/, "");
+              return (
+                s === cleanOutletSlug ||
+                s === strippedSlug ||
+                id === cleanOutletSlug ||
+                p === cleanOutletSlug ||
+                p === `formbooking/${strippedSlug}` ||
+                p === `book/${strippedSlug}` ||
+                (pStripped && pStripped === strippedSlug)
+              );
             });
         if (match) {
           return {
@@ -24544,6 +24470,9 @@ async function startServer() {
     try {
       evaluateSalesPipelineReminders({ db, createNotification, saveDbToFile, broadcast } as any);
     } catch {}
+    try {
+      evaluateBirthdayReminders({ db, createNotification, saveDbToFile, isHumanWorkspaceUser } as any);
+    } catch {}
   }, 15000);
   setInterval(() => {
     try {
@@ -24551,6 +24480,9 @@ async function startServer() {
     } catch {}
     try {
       evaluateSalesPipelineReminders({ db, createNotification, saveDbToFile, broadcast } as any);
+    } catch {}
+    try {
+      evaluateBirthdayReminders({ db, createNotification, saveDbToFile, isHumanWorkspaceUser } as any);
     } catch {}
   }, 6 * 60 * 60 * 1000);
 
@@ -24652,7 +24584,13 @@ async function startServer() {
     if (deptKey && Array.isArray(byDiv[deptKey])) {
       return res.json(byDiv[deptKey]);
     }
-    res.json(db.workspace.item_types || DEFAULT_WORKSPACE_ITEM_TYPES);
+    const baseGlobal = Array.isArray(db.workspace.item_types)
+      ? db.workspace.item_types
+      : [...DEFAULT_WORKSPACE_ITEM_TYPES];
+    if (deptKey) {
+      return res.json(getDefaultItemTypesForDivision(deptKey, baseGlobal));
+    }
+    res.json(baseGlobal);
   });
 
   app.post("/api/item-types", (req, res) => {
@@ -24675,7 +24613,7 @@ async function startServer() {
         db.workspace.item_types_by_division = {};
       }
       if (!Array.isArray(db.workspace.item_types_by_division[deptKey])) {
-        db.workspace.item_types_by_division[deptKey] = baseGlobal.map((x: any) => ({ ...x }));
+        db.workspace.item_types_by_division[deptKey] = getDefaultItemTypesForDivision(deptKey, baseGlobal);
       }
       const divList = db.workspace.item_types_by_division[deptKey];
       let existing = divList.find((x: any) => String(x?.name || "").toLowerCase() === name.toLowerCase());
@@ -24732,7 +24670,7 @@ async function startServer() {
         : [...DEFAULT_WORKSPACE_ITEM_TYPES];
       const currentDivList = Array.isArray(db.workspace.item_types_by_division[deptKey])
         ? db.workspace.item_types_by_division[deptKey]
-        : baseGlobal.map((x: any) => ({ ...x }));
+        : getDefaultItemTypesForDivision(deptKey, baseGlobal);
       const nextDivList = currentDivList.filter(
         (x: any) => String(x?.name || "").trim().toLowerCase() !== targetLower
       );
@@ -26623,7 +26561,8 @@ async function startServer() {
     );
 
     let enteredSession: Record<string, any> | null = null;
-    let onboardingPayload: Record<string, any> | null = null;
+    let requiresRoomCode = false;
+    let pendingRoom: { slug: string; name: string } | null = null;
     let entryBlocked: { status: string; detail: string; http_status: number } | null = null;
 
     if (auto_enter && rooms.length > 0) {
@@ -26644,20 +26583,12 @@ async function startServer() {
             };
             return;
           }
-          const roomDivisions = Array.isArray(roomDb.workspace?.divisions)
-            ? roomDb.workspace.divisions
-            : (boundRoom.slug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
-          const invitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
-            (inv: any) => !inv?.used && String(inv?.email || "").toLowerCase().trim() === cleanEmail
+          const hrInvitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
+            (inv: any) =>
+              !inv?.used &&
+              inv?.source === "hr" &&
+              String(inv?.email || "").toLowerCase().trim() === cleanEmail
           );
-          const emailDomain = cleanEmail.split("@")[1] || "";
-          const isAsliDomain = boundRoom.slug === DEFAULT_ROOM_SLUG && emailDomain === "asliri.id";
-          const allowedDomains = Array.isArray(roomDb.workspace?.allowed_domains) ? roomDb.workspace.allowed_domains : [];
-          const canAutoJoinDomain =
-            isAsliDomain ||
-            (roomDb.workspace?.auto_join_domain !== false &&
-              Boolean(emailDomain) &&
-              allowedDomains.some((d: string) => String(d || "").toLowerCase().replace(/^@+/, "").trim() === emailDomain));
           const isRoomOwner =
             !wasExplicitlyDeleted && String(meta.owner_email || "").toLowerCase().trim() === cleanEmail;
           const isDefaultSuperAdmin =
@@ -26669,27 +26600,32 @@ async function startServer() {
               !wasExplicitlyDeleted &&
               (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
           );
-          const hasExistingProfileData = Boolean(
-            user &&
-              !wasExplicitlyDeleted &&
-              String(user.name || "").trim() &&
-              (isHrPreRegistered || user.onboarding_completed !== false) &&
-              user.status === "active"
-          );
-          const isAutoApproveEligible = Boolean(
-            hasExistingProfileData || isAsliDomain || canAutoJoinDomain || invitation || isRoomOwner || isDefaultSuperAdmin
+          const needsRoomCode = Boolean(
+            !isRoomOwner &&
+              !isDefaultSuperAdmin &&
+              (
+                (user && !wasExplicitlyDeleted && user.room_code_verified === false) ||
+                (isHrPreRegistered && !user?.firebase_uid && !user?.last_login_at && user?.room_code_verified !== true) ||
+                (!user && hrInvitation)
+              )
           );
 
-          if (user && !wasExplicitlyDeleted && user.status === "pending" && !isAutoApproveEligible) {
-            entryBlocked = {
-              status: "pending",
-              detail: "Data diri Anda sudah dikirim dan sedang menunggu approval Super Admin room. Anda dapat masuk setelah disetujui.",
-              http_status: 403,
+          if (needsRoomCode) {
+            requiresRoomCode = true;
+            pendingRoom = {
+              slug: boundRoom.slug,
+              name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.name),
             };
             return;
           }
 
-          if (hasExistingProfileData && user) {
+          const hasVerifiedActiveAccount = Boolean(
+            user &&
+              !wasExplicitlyDeleted &&
+              user.status === "active"
+          );
+
+          if (hasVerifiedActiveAccount && user) {
             let userMutated = false;
             if (verifiedFirebase?.uid && !user.firebase_uid) {
               user.firebase_uid = verifiedFirebase.uid;
@@ -26707,14 +26643,14 @@ async function startServer() {
               user.onboarding_completed = true;
               userMutated = true;
             }
-            if (isHrPreRegistered && user.personal_setup_pending !== false) {
+            if (user.personal_setup_pending !== false) {
               user.personal_setup_pending = false;
               userMutated = true;
             }
-            if (invitation && !invitation.used) {
-              invitation.used = true;
-              invitation.status = "accepted";
-              invitation.accepted_at = new Date().toISOString();
+            if (hrInvitation && !hrInvitation.used) {
+              hrInvitation.used = true;
+              hrInvitation.status = "accepted";
+              hrInvitation.accepted_at = new Date().toISOString();
               userMutated = true;
             }
             const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
@@ -26744,39 +26680,20 @@ async function startServer() {
               prefs: roomDb.prefs?.[user.user_id] || { theme_mode: "light" },
             };
           } else {
-            const existingTitle = wasExplicitlyDeleted ? "" : String(user?.job_title || "").trim();
-            const sanitizeTitle = ["Staff Member", "Anggota Tim", "Workspace Administrator"].includes(existingTitle)
-              ? ""
-              : existingTitle;
-            const existingName = wasExplicitlyDeleted ? "" : String(user?.name || "").trim();
-            const sanitizeName = existingName && existingName !== "Super Admin" ? existingName : "";
-            onboardingPayload = {
-              status: "needs_onboarding",
-              requires_profile_data: true,
-              was_removed: wasExplicitlyDeleted,
-              auto_approve_eligible: isAutoApproveEligible,
-              flow: "enter",
-              room: {
-                slug: boundRoom.slug,
-                name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.name),
-                brand_name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.brand_name || meta.name),
-                platform_handle: normalizePlatformHandle(roomDb.workspace?.platform_handle || meta.platform_handle),
-                divisions: roomDivisions,
-              },
-              google_profile: {
-                email: cleanEmail,
-                name: sanitizeName || cleanName,
-                picture: (wasExplicitlyDeleted ? cleanPic : user?.avatar || cleanPic) || "",
-                department: wasExplicitlyDeleted ? "" : (user?.department || ""),
-                job_title: sanitizeTitle,
-                phone: wasExplicitlyDeleted ? "" : (user?.phone || ""),
-                work_mode: wasExplicitlyDeleted ? "On-site" : (user?.work_mode || "On-site"),
-                bio: wasExplicitlyDeleted ? "" : (user?.bio || ""),
-              },
+            entryBlocked = {
+              status: "not_invited",
+              detail: "Email Google Anda belum diundang melalui fitur HR. Hanya email yang telah diundang oleh tim HR yang dapat masuk ke workspace ini.",
+              http_status: 403,
             };
           }
         });
       }
+    } else if (rooms.length === 0 && !isPlatformOwner) {
+      entryBlocked = {
+        status: "not_invited",
+        detail: "Email Google Anda belum diundang melalui fitur HR. Hubungi tim HR untuk mendaftarkan email Anda dan mendapatkan Kode Room.",
+        http_status: 403,
+      };
     }
 
     res.json({
@@ -26789,7 +26706,9 @@ async function startServer() {
       cold_start_empty: coldStartEmpty,
       lookup_token: lookupToken,
       entered_session: enteredSession,
-      onboarding_payload: onboardingPayload,
+      onboarding_payload: null,
+      requires_room_code: requiresRoomCode,
+      pending_room: pendingRoom,
       entry_blocked: entryBlocked,
     });
   });
@@ -26924,18 +26843,7 @@ async function startServer() {
       });
     }
 
-    const {
-      email,
-      name,
-      picture,
-      idToken,
-      department,
-      job_title,
-      phone,
-      work_mode,
-      note,
-      profile_submitted,
-    } = req.body || {};
+    const { picture, idToken } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
     if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
       return res.status(401).json({
@@ -26961,7 +26869,7 @@ async function startServer() {
     return roomAls.run({ slug: cleanSlug, db: roomDb }, () => {
       if (!Array.isArray(roomDb.users)) roomDb.users = [];
       const wasExplicitlyDeleted = isUserExplicitlyDeleted(undefined, cleanEmail);
-      let user = roomDb.users.find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
+      const user = roomDb.users.find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
 
       if (user && !wasExplicitlyDeleted && (user.status === "inactive" || user.status === "rejected")) {
         return res.status(403).json({
@@ -26970,301 +26878,94 @@ async function startServer() {
         });
       }
 
-      const invitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
-        (inv: any) => !inv?.used && String(inv?.email || "").toLowerCase().trim() === cleanEmail
+      const hrInvitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
+        (inv: any) =>
+          !inv?.used &&
+          inv?.source === "hr" &&
+          String(inv?.email || "").toLowerCase().trim() === cleanEmail
       );
-      const emailDomain = cleanEmail.split("@")[1] || "";
-      const isAsliDomain = cleanSlug === DEFAULT_ROOM_SLUG && emailDomain === "asliri.id";
-      const allowedDomains = Array.isArray(roomDb.workspace?.allowed_domains) ? roomDb.workspace.allowed_domains : [];
-      const canAutoJoinDomain =
-        isAsliDomain ||
-        (roomDb.workspace?.auto_join_domain !== false &&
-          Boolean(emailDomain) &&
-          allowedDomains.some((d: string) => String(d || "").toLowerCase().replace(/^@+/, "").trim() === emailDomain));
       const isDefaultSuperAdmin =
         cleanSlug === DEFAULT_ROOM_SLUG &&
         ["admin@asliri.local", "saeful@asliri.id", "saeful.rohman@asliri.id"].includes(cleanEmail);
       const isRoomOwner =
         !wasExplicitlyDeleted && String(meta.owner_email || "").toLowerCase().trim() === cleanEmail;
 
-      const roomDivisions = Array.isArray(roomDb.workspace?.divisions)
-        ? roomDb.workspace.divisions
-        : (cleanSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
-
       const isHrPreRegistered = Boolean(
         user &&
           !wasExplicitlyDeleted &&
           (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
       );
-      const hasExistingProfileData = Boolean(
-        user &&
-          !wasExplicitlyDeleted &&
-          String(user.name || "").trim() &&
-          (isHrPreRegistered || user.onboarding_completed !== false) &&
-          user.status === "active"
-      );
-      const existingActiveMember = hasExistingProfileData;
 
-      // @asliri.id (khusus default room), domain perusahaan terotorisasi, undangan resmi (unused), owner aktif, atau akun yang sudah aktif + onboarding dapat langsung aktif;
-      // akun eksternal lain yang belum di-approve wajib isi data dan menunggu approval Super Admin room ini.
-      const isAutoApproveEligible = Boolean(
-        existingActiveMember || isAsliDomain || canAutoJoinDomain || invitation || isRoomOwner || isDefaultSuperAdmin
+      const needsRoomCode = Boolean(
+        !isRoomOwner &&
+          !isDefaultSuperAdmin &&
+          (
+            (user && !wasExplicitlyDeleted && user.room_code_verified === false) ||
+            (isHrPreRegistered && !user?.firebase_uid && !user?.last_login_at && user?.room_code_verified !== true) ||
+            (!user && hrInvitation)
+          )
       );
 
-      if (user && !wasExplicitlyDeleted && user.status === "pending" && !isAutoApproveEligible) {
-        return res.status(403).json({
-          status: "pending",
-          detail: "Data diri Anda sudah dikirim dan sedang menunggu approval Super Admin room. Anda dapat masuk setelah disetujui.",
-        });
-      }
-
-      const needsOnboarding = !user || wasExplicitlyDeleted || user.onboarding_completed === false || (!existingActiveMember && !hasExistingProfileData);
-
-      const googleNameFallback = String(verifiedFirebase?.name || name || cleanEmail.split("@")[0]).trim();
-      const googlePic = String(verifiedFirebase?.picture || picture || "").trim();
-
-      if (needsOnboarding && profile_submitted !== true) {
-        const existingTitle = wasExplicitlyDeleted ? "" : String(user?.job_title || "").trim();
-        const sanitizeTitle = ["Staff Member", "Anggota Tim", "Workspace Administrator"].includes(existingTitle)
-          ? ""
-          : existingTitle;
-        const existingName = wasExplicitlyDeleted ? "" : String(user?.name || "").trim();
-        const sanitizeName = existingName && existingName !== "Super Admin" ? existingName : "";
+      if (needsRoomCode) {
         return res.json({
-          status: "needs_onboarding",
-          requires_profile_data: true,
-          was_removed: wasExplicitlyDeleted,
-          auto_approve_eligible: isAutoApproveEligible,
-          flow: "enter",
+          status: "requires_room_code",
+          requires_room_code: true,
           room: {
             slug: cleanSlug,
             name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.name),
-            brand_name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.brand_name || meta.name),
-            platform_handle: normalizePlatformHandle(roomDb.workspace?.platform_handle || meta.platform_handle),
-            divisions: roomDivisions,
           },
-          google_profile: {
-            email: cleanEmail,
-            name: sanitizeName || googleNameFallback,
-            picture: (wasExplicitlyDeleted ? googlePic : user?.avatar || googlePic) || "",
-            department: wasExplicitlyDeleted ? "" : (user?.department || ""),
-            job_title: sanitizeTitle,
-            phone: wasExplicitlyDeleted ? "" : (user?.phone || ""),
-            work_mode: wasExplicitlyDeleted ? "On-site" : (user?.work_mode || "On-site"),
-            bio: wasExplicitlyDeleted ? "" : (user?.bio || ""),
-          },
+          detail: "Email Anda telah diundang melalui fitur HR. Masukkan Kode Room dari tim HR untuk masuk ke workspace.",
         });
       }
 
-      if (needsOnboarding && profile_submitted === true) {
-        const cleanName = String(verifiedFirebase?.name || name || "").trim();
-        const cleanDept = String(department || "").trim();
-        const cleanTitle = String(job_title || "").trim();
-        const cleanPhone = String(phone || "").trim();
-        const needsDept = roomDivisions.length > 0;
-        if (!cleanName || (needsDept && !cleanDept) || !cleanTitle || !cleanPhone) {
-          return res.status(400).json({
-            detail: needsDept
-              ? "Nama lengkap, divisi, jabatan/posisi, dan nomor WhatsApp/telepon wajib diisi terlebih dahulu."
-              : "Nama lengkap, jabatan/posisi, dan nomor WhatsApp/telepon wajib diisi terlebih dahulu.",
-          });
-        }
-      }
-
-      if ((!user || user.status !== "active") && isAutoApproveEligible) {
-        const qCheck = saas.checkRoomMemberQuota(cleanSlug);
-        if (qCheck.exceeded) {
-          return res.status(402).json({
-            code: "QUOTA_EXCEEDED",
-            detail: `Kuota anggota paket ${qCheck.plan.name} di room "${meta.name}" (maks. ${qCheck.max} anggota) sudah penuh. Hubungi Super Admin room untuk upgrade paket.`,
-            quota: qCheck,
-          });
-        }
+      if (!user || wasExplicitlyDeleted || user.status !== "active") {
+        return res.status(403).json({
+          status: "not_invited",
+          code: "HR_INVITE_ONLY",
+          detail: "Email Anda belum diundang melalui fitur HR. Hanya email yang diundang oleh tim HR yang dapat masuk ke workspace ini.",
+        });
       }
 
       const nowIso = new Date().toISOString();
-      const resolvedName = String(verifiedFirebase?.name || name || user?.name || cleanEmail.split("@")[0]).trim();
-      const resolvedPic = String(
-        googlePic || user?.avatar || user?.picture || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(resolvedName)}`
-      ).trim();
-      const cleanDept = String(department || user?.department || roomDivisions[0] || "Management").trim();
-      const cleanTitle = String(job_title || user?.job_title || "Anggota Tim").trim();
-      const cleanPhone = String(phone || user?.phone || "").trim();
-      const cleanWorkMode = String(work_mode || user?.work_mode || "On-site").trim() || "On-site";
-      const cleanNote = String(note || "").trim();
-
+      const googlePic = String(verifiedFirebase?.picture || picture || "").trim();
       let userMutated = false;
-      if (!user) {
-        user = {
-          user_id: `user_g_${crypto.createHash("sha1").update(`${cleanSlug}:${cleanEmail}`).digest("hex").slice(0, 10)}`,
-          email: cleanEmail,
-          name: resolvedName,
-          role: invitation?.role || (isRoomOwner || isDefaultSuperAdmin ? "super_admin" : "employee"),
-          job_title: cleanTitle,
-          department: cleanDept,
-          phone: cleanPhone,
-          work_mode: cleanWorkMode,
-          bio: cleanNote,
-          join_date: nowIso.slice(0, 10),
-          token_version: 1,
-          onboarding_completed: true,
-          personal_setup_pending: !(isRoomOwner || isDefaultSuperAdmin),
-          auth_provider: "google",
-          online: isAutoApproveEligible,
-          is_demo: false,
-          status: isAutoApproveEligible ? "active" : "pending",
-          can_access_hr: isRoomOwner || isDefaultSuperAdmin,
-          can_access_sales: isRoomOwner || isDefaultSuperAdmin,
-          can_access_marketing: isRoomOwner || isDefaultSuperAdmin,
-          avatar: resolvedPic,
-          picture: resolvedPic,
-        };
-        roomDb.users.push(user);
-        userMutated = true;
-      } else {
-        if (needsOnboarding && profile_submitted === true) {
-          user.name = resolvedName;
-          user.department = cleanDept;
-          user.job_title = cleanTitle;
-          user.phone = cleanPhone;
-          user.work_mode = cleanWorkMode;
-          if (!(isRoomOwner || isDefaultSuperAdmin)) {
-            user.personal_setup_pending = true;
-          }
-          if (cleanNote) user.bio = cleanNote;
-          userMutated = true;
-        }
-        if (isDefaultSuperAdmin && user.role !== "super_admin") {
-          user.role = "super_admin";
-          userMutated = true;
-        }
-        if (isAutoApproveEligible && user.status === "pending") {
-          user.status = "active";
-          userMutated = true;
-        }
-        if (!user.auth_provider) {
-          user.auth_provider = "google";
-          userMutated = true;
-        }
-        const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
-        if (googlePic && hasPlaceholderAvatar && user.avatar !== googlePic) {
-          user.avatar = googlePic;
-          user.picture = googlePic;
-          userMutated = true;
-        } else if (resolvedPic && !user.avatar) {
-          user.avatar = resolvedPic;
-          user.picture = resolvedPic;
-          userMutated = true;
-        }
-        if (verifiedFirebase?.uid && !user.firebase_uid) {
-          user.firebase_uid = verifiedFirebase.uid;
-          userMutated = true;
-        }
-        if (isHrPreRegistered && user.personal_setup_pending !== false) {
-          user.personal_setup_pending = false;
-          userMutated = true;
-        }
-        if (user.onboarding_completed !== true) {
-          user.onboarding_completed = true;
-          userMutated = true;
-        }
-        user.last_login_at = nowIso;
-      }
 
-      if (invitation && !invitation.used) {
-        invitation.used = true;
-        invitation.status = "accepted";
-        invitation.accepted_at = nowIso;
+      if (isDefaultSuperAdmin && user.role !== "super_admin") {
+        user.role = "super_admin";
         userMutated = true;
       }
-      if (wasExplicitlyDeleted) {
-        unmarkUserDeleted(user.user_id, cleanEmail);
+      if (!user.auth_provider) {
+        user.auth_provider = "google";
+        userMutated = true;
+      }
+      const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
+      if (googlePic && hasPlaceholderAvatar && user.avatar !== googlePic) {
+        user.avatar = googlePic;
+        user.picture = googlePic;
+        userMutated = true;
+      }
+      if (verifiedFirebase?.uid && !user.firebase_uid) {
+        user.firebase_uid = verifiedFirebase.uid;
+        userMutated = true;
+      }
+      if (user.personal_setup_pending !== false) {
+        user.personal_setup_pending = false;
+        userMutated = true;
+      }
+      if (user.onboarding_completed !== true) {
+        user.onboarding_completed = true;
+        userMutated = true;
+      }
+      user.last_login_at = nowIso;
+
+      if (hrInvitation && !hrInvitation.used) {
+        hrInvitation.used = true;
+        hrInvitation.status = "accepted";
+        hrInvitation.accepted_at = nowIso;
         userMutated = true;
       }
       if (userMutated) {
         syncUserDivisionAndGroupMembership(user);
-      }
-
-      if (!isAutoApproveEligible) {
-        user.online = false;
-        user.status = "pending";
-        if (!Array.isArray(roomDb.access_requests)) roomDb.access_requests = [];
-        const existingReq = roomDb.access_requests.find(
-          (r: any) => String(r?.email || "").toLowerCase().trim() === cleanEmail && r?.status === "pending"
-        );
-        const reqId = existingReq?.id || `req_${Date.now()}`;
-        const accessReq = existingReq || {
-          id: reqId,
-          name: resolvedName,
-          email: cleanEmail,
-          department: cleanDept,
-          job_title: cleanTitle,
-          phone: cleanPhone,
-          note: cleanNote || `Pendaftaran masuk room ${meta.name}`,
-          status: "pending",
-          created_at: nowIso,
-        };
-        if (!existingReq) {
-          roomDb.access_requests.unshift(accessReq);
-          const approvers = roomDb.users.filter((u: any) =>
-            u && !u.is_bot && (u.role === "super_admin" || u.role === "workspace_admin")
-          );
-          const targetApprovers = approvers.length > 0 ? approvers : roomDb.users.slice(0, 1);
-          targetApprovers.forEach((admin: any) => {
-            if (!admin?.user_id) return;
-            const convId = `conv_circle_${admin.user_id}`;
-            let conv = (roomDb.conversations || []).find((c: any) => c.id === convId);
-            if (!conv) {
-              conv = {
-                id: convId,
-                type: "dm",
-                name: roomDb.workspace?.assistant_name || "Asli",
-                admin_ids: [CIRCLE_BOT_ID],
-                members: [CIRCLE_BOT_ID, admin.user_id],
-                member_ids: [CIRCLE_BOT_ID, admin.user_id],
-                unread: 1,
-                last_message_preview: `Permohonan akses room dari ${resolvedName}`,
-                last_message_at: nowIso,
-              };
-              roomDb.conversations.unshift(conv);
-            } else {
-              conv.unread = (conv.unread || 0) + 1;
-              conv.last_message_preview = `Permohonan akses room dari ${resolvedName}`;
-              conv.last_message_at = nowIso;
-            }
-            const msg = {
-              id: `msg_req_${reqId}_${admin.user_id}`,
-              conversation_id: conv.id,
-              sender_id: CIRCLE_BOT_ID,
-              user_id: CIRCLE_BOT_ID,
-              text: `Halo ${String(admin.name || "Admin").split(" ")[0]}! Ada pendaftar baru di luar @asliri.id (${cleanEmail}) untuk divisi ${cleanDept}. Silakan tinjau approval di bawah ini:`,
-              type: "access_request_card",
-              access_request: accessReq,
-              created_at: nowIso,
-            };
-            roomDb.messages.push(msg);
-            broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, admin.user_id] } });
-
-            createNotification({
-              user_id: admin.user_id,
-              title: "Permohonan Masuk Room Baru",
-              body: `${resolvedName} (${cleanEmail}) mengisi data profil dan menunggu approval Super Admin.`,
-              type: "access_request",
-              category: "system",
-              access_request: accessReq,
-            });
-          });
-        }
-        saveDbToFile(true);
-        saas.savePlatformState();
-        broadcast({ type: "access_requests:changed" });
-        broadcast({ type: "conversations:changed" });
-        return res.status(202).json({
-          status: "registered_pending",
-          detail: "Data diri berhasil disimpan! Akun Anda (di luar @asliri.id) sedang menunggu approval Super Admin sebelum dapat masuk ke workspace.",
-          user: sanitizeUser(user),
-          access_request: accessReq,
-        });
       }
 
       const onlineChanged = setUserOnlineStatus(user.user_id, true);
@@ -27291,34 +26992,27 @@ async function startServer() {
   });
 
   app.post("/api/saas/rooms/join-by-code", async (req, res) => {
-    const {
-      invite_code,
-      email,
-      name,
-      picture,
-      idToken,
-      department,
-      job_title,
-      phone,
-      work_mode,
-      note,
-      profile_submitted,
-    } = req.body || {};
+    const { invite_code, name, picture, idToken } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
     if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
       return res.status(401).json({
         code: "GOOGLE_VERIFICATION_REQUIRED",
-        detail: "Verifikasi token Google diperlukan sebelum bergabung menggunakan kode undangan.",
+        detail: "Verifikasi token Google diperlukan sebelum bergabung menggunakan kode room.",
       });
     }
     const cleanEmail = String(verifiedFirebase.email || "").toLowerCase().trim();
     if (!cleanEmail || !cleanEmail.includes("@")) {
-      return res.status(400).json({ detail: "Email Google wajib diisi sebelum bergabung dengan kode." });
+      return res.status(400).json({ detail: "Email Google wajib diisi sebelum bergabung dengan kode room." });
     }
     const cleanCode = String(invite_code || "").trim().toUpperCase();
+    if (!cleanCode) {
+      return res.status(400).json({ detail: "Masukkan Kode Room yang diberikan tim HR." });
+    }
     const found = saas.findRoomByInviteCode(cleanCode);
     if (!found) {
-      return res.status(404).json({ detail: "Kode undangan room tidak valid atau tidak ditemukan." });
+      return res.status(404).json({
+        detail: "Kode room tidak valid, sudah digunakan, atau sudah kedaluwarsa. Minta kode room terbaru dari tim HR.",
+      });
     }
     if (found.meta.status === "suspended") {
       return res.status(403).json({ detail: `Workspace "${found.meta.name}" sedang disuspend sementara.` });
@@ -27346,117 +27040,38 @@ async function startServer() {
         });
       }
 
-      const invitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
-        (inv: any) => !inv?.used && String(inv?.email || "").toLowerCase().trim() === cleanEmail
+      const hrInvitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
+        (inv: any) =>
+          !inv?.used &&
+          inv?.source === "hr" &&
+          String(inv?.email || "").toLowerCase().trim() === cleanEmail
       );
-      const emailDomain = cleanEmail.split("@")[1] || "";
-      const isAsliDomain = cleanSlug === DEFAULT_ROOM_SLUG && emailDomain === "asliri.id";
-      const allowedDomains = Array.isArray(roomDb.workspace?.allowed_domains) ? roomDb.workspace.allowed_domains : [];
-      const canAutoJoinDomain =
-        isAsliDomain ||
-        (roomDb.workspace?.auto_join_domain !== false &&
-          Boolean(emailDomain) &&
-          allowedDomains.some((d: string) => String(d || "").toLowerCase().replace(/^@+/, "").trim() === emailDomain));
       const isRoomOwner =
         !wasExplicitlyDeleted && String(found.meta.owner_email || "").toLowerCase().trim() === cleanEmail;
       const isDefaultSuperAdmin =
         cleanSlug === DEFAULT_ROOM_SLUG &&
         ["admin@asliri.local", "saeful@asliri.id", "saeful.rohman@asliri.id"].includes(cleanEmail);
 
-      const roomDivisions = Array.isArray(roomDb.workspace?.divisions)
-        ? roomDb.workspace.divisions
-        : (cleanSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
-
       const isHrPreRegistered = Boolean(
         user &&
           !wasExplicitlyDeleted &&
           (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
       );
-      const hasExistingProfileData = Boolean(
-        user &&
-          !wasExplicitlyDeleted &&
-          String(user.name || "").trim() &&
-          (isHrPreRegistered ||
-            String(user.department || "").trim() ||
-            roomDivisions.length === 0 ||
-            isRoomOwner ||
-            user.role === "super_admin") &&
-          (isHrPreRegistered || user.onboarding_completed !== false) &&
-          user.status === "active"
-      );
-      const existingActiveMember = hasExistingProfileData;
-
-      // Semua akun kecuali @asliri.id (khusus default room) atau undangan resmi unused/owner/sudah aktif wajib isi data dan menunggu approval Super Admin sebelum dapat masuk
-      const isAutoApproveEligible = Boolean(
-        existingActiveMember ||
-          isAsliDomain ||
-          canAutoJoinDomain ||
-          invitation ||
-          isRoomOwner ||
-          isDefaultSuperAdmin
+      const isExistingActiveMember = Boolean(
+        user && !wasExplicitlyDeleted && user.status === "active"
       );
 
-      if (user && !wasExplicitlyDeleted && user.status === "pending" && !isAutoApproveEligible) {
+      // Wajib sudah diundang melalui fitur HR (atau anggota aktif/owner yang sudah terdaftar).
+      // Jangan hanguskan kode room jika email belum diundang HR!
+      if (!isHrPreRegistered && !hrInvitation && !isExistingActiveMember && !isRoomOwner && !isDefaultSuperAdmin) {
         return res.status(403).json({
-          status: "pending",
-          detail: "Data diri Anda sudah dikirim dan sedang menunggu approval Super Admin room ini. Anda dapat masuk setelah disetujui.",
+          status: "not_invited",
+          code: "HR_INVITE_ONLY",
+          detail: "Email Anda belum diundang melalui fitur HR di workspace ini. Hanya email yang telah diundang oleh tim HR yang dapat masuk menggunakan Kode Room.",
         });
       }
 
-      const needsOnboarding = !user || wasExplicitlyDeleted || user.onboarding_completed === false || (!existingActiveMember && !hasExistingProfileData);
-      const googlePic = String(verifiedFirebase?.picture || picture || "").trim();
-      const googleNameFallback = String(verifiedFirebase?.name || name || cleanEmail.split("@")[0]).trim();
-
-      if (needsOnboarding && profile_submitted !== true) {
-        const existingTitle = wasExplicitlyDeleted ? "" : String(user?.job_title || "").trim();
-        const sanitizeTitle = ["Staff Member", "Anggota Tim", "Workspace Administrator"].includes(existingTitle)
-          ? ""
-          : existingTitle;
-        const existingName = wasExplicitlyDeleted ? "" : String(user?.name || "").trim();
-        const sanitizeName = existingName && existingName !== "Super Admin" ? existingName : "";
-        return res.json({
-          status: "needs_onboarding",
-          requires_profile_data: true,
-          was_removed: wasExplicitlyDeleted,
-          auto_approve_eligible: isAutoApproveEligible,
-          flow: "join_by_code",
-          invite_code: cleanCode,
-          room: {
-            slug: cleanSlug,
-            name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || found.meta.name),
-            brand_name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || found.meta.brand_name || found.meta.name),
-            platform_handle: normalizePlatformHandle(roomDb.workspace?.platform_handle || found.meta.platform_handle),
-            divisions: roomDivisions,
-          },
-          google_profile: {
-            email: cleanEmail,
-            name: sanitizeName || googleNameFallback,
-            picture: (wasExplicitlyDeleted ? googlePic : user?.avatar || googlePic) || "",
-            department: wasExplicitlyDeleted ? "" : (user?.department || ""),
-            job_title: sanitizeTitle,
-            phone: wasExplicitlyDeleted ? "" : (user?.phone || ""),
-            work_mode: wasExplicitlyDeleted ? "On-site" : (user?.work_mode || "On-site"),
-            bio: wasExplicitlyDeleted ? "" : (user?.bio || ""),
-          },
-        });
-      }
-
-      if (needsOnboarding && profile_submitted === true) {
-        const cleanName = String(verifiedFirebase?.name || name || "").trim();
-        const cleanDept = String(department || "").trim();
-        const cleanTitle = String(job_title || "").trim();
-        const cleanPhone = String(phone || "").trim();
-        const needsDept = roomDivisions.length > 0;
-        if (!cleanName || (needsDept && !cleanDept) || !cleanTitle || !cleanPhone) {
-          return res.status(400).json({
-            detail: needsDept
-              ? "Nama lengkap, divisi, jabatan/posisi, dan nomor WhatsApp/telepon wajib diisi terlebih dahulu."
-              : "Nama lengkap, jabatan/posisi, dan nomor WhatsApp/telepon wajib diisi terlebih dahulu.",
-          });
-        }
-      }
-
-      if ((!user || user.status !== "active") && isAutoApproveEligible) {
+      if (!user || user.status !== "active") {
         const qCheck = saas.checkRoomMemberQuota(cleanSlug);
         if (qCheck.exceeded) {
           return res.status(402).json({
@@ -27467,64 +27082,63 @@ async function startServer() {
         }
       }
 
+      // Kode room valid & email resmi diundang HR -> hanguskan kode sekali pakai & rotasi jika memakai kode aktif
+      const nextRoomCode = saas.consumeRoomInviteCode(cleanSlug, cleanCode);
+      if (nextRoomCode) {
+        broadcast({ type: "room_invite_code:changed", slug: cleanSlug, invite_code: nextRoomCode });
+      }
+
+      const roomDivisions = Array.isArray(roomDb.workspace?.divisions)
+        ? roomDb.workspace.divisions
+        : (cleanSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
       const nowIso = new Date().toISOString();
-      const resolvedName = String(verifiedFirebase?.name || name || user?.name || cleanEmail.split("@")[0]).trim();
+      const googlePic = String(verifiedFirebase?.picture || picture || "").trim();
+      const resolvedName = String(user?.name || verifiedFirebase?.name || name || cleanEmail.split("@")[0]).trim();
       const resolvedPic = String(
         googlePic || user?.avatar || user?.picture || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(resolvedName)}`
       ).trim();
-      const cleanDept = String(department || user?.department || roomDivisions[0] || "Management").trim();
-      const cleanTitle = String(job_title || user?.job_title || "Anggota Tim").trim();
-      const cleanPhone = String(phone || user?.phone || "").trim();
-      const cleanWorkMode = String(work_mode || user?.work_mode || "On-site").trim() || "On-site";
-      const cleanNote = String(note || "").trim();
 
       if (!user) {
         user = {
           user_id: `user_g_${crypto.createHash("sha1").update(`${cleanSlug}:${cleanEmail}`).digest("hex").slice(0, 10)}`,
+          firebase_uid: verifiedFirebase?.uid || undefined,
           email: cleanEmail,
           name: resolvedName,
-          role: invitation?.role || (isRoomOwner || isDefaultSuperAdmin ? "super_admin" : "employee"),
-          job_title: cleanTitle,
-          department: cleanDept,
-          phone: cleanPhone,
-          work_mode: cleanWorkMode,
-          bio: cleanNote,
+          role: hrInvitation?.role || (isRoomOwner || isDefaultSuperAdmin ? "super_admin" : "employee"),
+          job_title: String(hrInvitation?.job_title || "Anggota Tim").trim(),
+          department: String(hrInvitation?.department || roomDivisions[0] || "Management").trim(),
+          phone: "",
+          work_mode: "On-site",
+          bio: "",
           join_date: nowIso.slice(0, 10),
           token_version: 1,
           onboarding_completed: true,
-          personal_setup_pending: !(isRoomOwner || isDefaultSuperAdmin),
+          personal_setup_pending: false,
+          hr_pre_registered: Boolean(hrInvitation),
+          room_code_verified: true,
           auth_provider: "google",
-          online: isAutoApproveEligible,
+          online: true,
           is_demo: false,
-          status: isAutoApproveEligible ? "active" : "pending",
+          status: "active",
           can_access_hr: isRoomOwner || isDefaultSuperAdmin,
           can_access_sales: isRoomOwner || isDefaultSuperAdmin,
           can_access_marketing: isRoomOwner || isDefaultSuperAdmin,
+          can_access_mini_studio: isRoomOwner || isDefaultSuperAdmin,
           avatar: resolvedPic,
           picture: resolvedPic,
+          last_login_at: nowIso,
         };
         roomDb.users.push(user);
       } else {
-        if (needsOnboarding && profile_submitted === true) {
-          user.name = resolvedName;
-          user.department = cleanDept;
-          user.job_title = cleanTitle;
-          user.phone = cleanPhone;
-          user.work_mode = cleanWorkMode;
-          if (!(isRoomOwner || isDefaultSuperAdmin)) {
-            user.personal_setup_pending = true;
-          }
-          if (cleanNote) user.bio = cleanNote;
-        }
         if (verifiedFirebase?.uid && !user.firebase_uid) {
           user.firebase_uid = verifiedFirebase.uid;
         }
-        if (isHrPreRegistered) {
-          user.personal_setup_pending = false;
-        }
         if (isDefaultSuperAdmin) user.role = "super_admin";
-        user.status = isAutoApproveEligible ? "active" : "pending";
+        user.status = "active";
         user.onboarding_completed = true;
+        user.personal_setup_pending = false;
+        user.room_code_verified = true;
+        user.auth_provider = user.auth_provider || "google";
         user.last_login_at = nowIso;
         const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
         if (googlePic && hasPlaceholderAvatar && user.avatar !== googlePic) {
@@ -27533,99 +27147,18 @@ async function startServer() {
         }
       }
 
-      if (invitation && !invitation.used) {
-        invitation.used = true;
-        invitation.status = "accepted";
-        invitation.accepted_at = nowIso;
+      if (hrInvitation && !hrInvitation.used) {
+        hrInvitation.used = true;
+        hrInvitation.status = "accepted";
+        hrInvitation.accepted_at = nowIso;
       }
       unmarkUserDeleted(user.user_id, cleanEmail);
       syncUserDivisionAndGroupMembership(user);
-
-      if (!isAutoApproveEligible) {
-        user.online = false;
-        if (!Array.isArray(roomDb.access_requests)) roomDb.access_requests = [];
-        const existingReq = roomDb.access_requests.find(
-          (r: any) => String(r?.email || "").toLowerCase().trim() === cleanEmail && r?.status === "pending"
-        );
-        const reqId = existingReq?.id || `req_${Date.now()}`;
-        const accessReq = existingReq || {
-          id: reqId,
-          name: resolvedName,
-          email: cleanEmail,
-          department: cleanDept,
-          job_title: cleanTitle,
-          phone: cleanPhone,
-          note: cleanNote || `Bergabung menggunakan kode undangan ${cleanCode}`,
-          status: "pending",
-          created_at: nowIso,
-        };
-        if (!existingReq) {
-          roomDb.access_requests.unshift(accessReq);
-          const approvers = roomDb.users.filter((u: any) =>
-            u && !u.is_bot && (u.role === "super_admin" || u.role === "workspace_admin")
-          );
-          const targetApprovers = approvers.length > 0 ? approvers : roomDb.users.slice(0, 1);
-          targetApprovers.forEach((admin: any) => {
-            if (!admin?.user_id) return;
-            const convId = `conv_circle_${admin.user_id}`;
-            let conv = (roomDb.conversations || []).find((c: any) => c.id === convId);
-            if (!conv) {
-              conv = {
-                id: convId,
-                type: "dm",
-                name: roomDb.workspace?.assistant_name || "Asli",
-                admin_ids: [CIRCLE_BOT_ID],
-                members: [CIRCLE_BOT_ID, admin.user_id],
-                member_ids: [CIRCLE_BOT_ID, admin.user_id],
-                unread: 1,
-                last_message_preview: `Permohonan bergabung room dari ${resolvedName}`,
-                last_message_at: nowIso,
-              };
-              roomDb.conversations.unshift(conv);
-            } else {
-              conv.unread = (conv.unread || 0) + 1;
-              conv.last_message_preview = `Permohonan bergabung room dari ${resolvedName}`;
-              conv.last_message_at = nowIso;
-            }
-            const msg = {
-              id: `msg_req_${reqId}_${admin.user_id}`,
-              conversation_id: conv.id,
-              sender_id: CIRCLE_BOT_ID,
-              user_id: CIRCLE_BOT_ID,
-              text: `Halo ${String(admin.name || "Admin").split(" ")[0]}! Ada pendaftar baru di luar @asliri.id (${cleanEmail}) menggunakan kode undangan untuk divisi ${cleanDept}. Silakan tinjau approval di bawah ini:`,
-              type: "access_request_card",
-              access_request: accessReq,
-              created_at: nowIso,
-            };
-            roomDb.messages.push(msg);
-            broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, admin.user_id] } });
-
-            createNotification({
-              user_id: admin.user_id,
-              title: "Permintaan Bergabung Room Baru",
-              body: `${resolvedName} (${cleanEmail}) mengajukan bergabung ke room melalui kode undangan dan menunggu approval Super Admin.`,
-              type: "access_request",
-              category: "system",
-              access_request: accessReq,
-            });
-          });
-        }
-        saveDbToFile(true);
-        saas.savePlatformState();
-        broadcast({ type: "access_requests:changed" });
-        broadcast({ type: "conversations:changed" });
-        return res.status(202).json({
-          status: "registered_pending",
-          detail: "Data diri berhasil disimpan! Permintaan bergabung Anda sedang menunggu approval Super Admin room ini.",
-          user: sanitizeUser(user),
-          access_request: accessReq,
-        });
-      }
-
       setUserOnlineStatus(user.user_id, true);
       const token = issueUserSession(req, res, user);
       saveDbToFile(true);
       saas.savePlatformState();
+      broadcast({ type: "users:changed" });
 
       return res.json({
         slug: cleanSlug,
@@ -28550,6 +28083,10 @@ async function startServer() {
         roomDb.workspace.marketing_enabled = modules.marketing_enabled;
         changes.push(`marketing=${modules.marketing_enabled}`);
       }
+      if (typeof modules.studio_enabled === "boolean") {
+        roomDb.workspace.studio_enabled = modules.studio_enabled;
+        changes.push(`studio=${modules.studio_enabled}`);
+      }
       if (typeof modules.hr_enabled === "boolean") {
         roomDb.workspace.hr_enabled = modules.hr_enabled;
         changes.push(`hr=${modules.hr_enabled}`);
@@ -29271,7 +28808,11 @@ async function startServer() {
 
   app.get("/api/platform-branding/file/:id", async (req, res) => {
     const rawId = String(req.params.id || "").trim();
-    if (!/^(loginlogo|favicon|loginhero)_[a-zA-Z0-9_-]{6,80}$/.test(rawId)) {
+    if (
+      !/^(loginlogo|favicon|loginhero|wrappedbanner|gamecover|gamelogo|gamemascot|gameplanet)_[a-zA-Z0-9_-]{6,80}$/.test(
+        rawId
+      )
+    ) {
       return res.status(404).json({ detail: "Asset branding tidak ditemukan." });
     }
     try {
@@ -29303,14 +28844,31 @@ async function startServer() {
         ? "favicon"
         : rawSlot === "hero_image" || rawSlot === "loginhero"
         ? "loginhero"
+        : rawSlot === "wrapped_banner" || rawSlot === "wrappedbanner"
+        ? "wrappedbanner"
+        : rawSlot === "game_cover" || rawSlot === "gamecover"
+        ? "gamecover"
+        : rawSlot === "game_logo" || rawSlot === "gamelogo"
+        ? "gamelogo"
+        : rawSlot === "game_mascot" || rawSlot === "gamemascot"
+        ? "gamemascot"
+        : rawSlot === "game_planet" || rawSlot === "gameplanet"
+        ? "gameplanet"
         : "loginlogo";
     const mime = String(req.file.mimetype || "").toLowerCase();
     const ext = ALLOWED_BRANDING_IMAGE_MIME[mime];
     if (!ext) {
       return res.status(400).json({ detail: "Format tidak didukung. Gunakan PNG, JPG, WebP, AVIF, GIF, atau ICO (tanpa SVG)." });
     }
-    if (req.file.size > 5 * 1024 * 1024) {
-      return res.status(400).json({ detail: "Ukuran file branding maksimal 5 MB." });
+    const maxBytes =
+      slot === "wrappedbanner" || slot === "gamecover" ? 8 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (req.file.size > maxBytes) {
+      return res.status(400).json({
+        detail:
+          slot === "wrappedbanner" || slot === "gamecover"
+            ? "Ukuran file banner/cover maksimal 8 MB."
+            : "Ukuran file branding maksimal 5 MB.",
+      });
     }
 
     const fileId = `${slot}_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
@@ -29341,23 +28899,32 @@ async function startServer() {
       console.warn("[PlatformBranding] Failed to persist branding image to PostgreSQL:", e);
     });
 
+    const slotAuditAction: Record<string, string> = {
+      favicon: "UPLOAD_PLATFORM_FAVICON",
+      loginhero: "UPLOAD_LOGIN_HERO_IMAGE",
+      wrappedbanner: "UPLOAD_WRAPPED_BANNER_PATTERN",
+      gamecover: "UPLOAD_GAME_COVER_IMAGE",
+      gamelogo: "UPLOAD_GAME_LOGO_IMAGE",
+      gamemascot: "UPLOAD_GAME_MASCOT_IMAGE",
+      gameplanet: "UPLOAD_GAME_PLANET_IMAGE",
+      loginlogo: "UPLOAD_LOGIN_LOGO",
+    };
+    const slotAuditLabel: Record<string, string> = {
+      favicon: "icon browser platform (favicon)",
+      loginhero: "gambar latar utama halaman login",
+      wrappedbanner: "pattern banner Quarterly Wrapped",
+      gamecover: "cover / banner modul Game",
+      gamelogo: "logo / ikon modul Game",
+      gamemascot: "maskot radar ruang tunggu kuis",
+      gameplanet: "ornamen planet radar ruang tunggu kuis",
+      loginlogo: "logo header halaman login",
+    };
     saas.recordAudit({
       actor_email: owner.email,
-      action:
-        slot === "favicon"
-          ? "UPLOAD_PLATFORM_FAVICON"
-          : slot === "loginhero"
-          ? "UPLOAD_LOGIN_HERO_IMAGE"
-          : "UPLOAD_LOGIN_LOGO",
+      action: slotAuditAction[slot] || "UPLOAD_LOGIN_LOGO",
       category: "system",
       target: fileId,
-      detail: `Mengunggah ${
-        slot === "favicon"
-          ? "icon browser platform (favicon)"
-          : slot === "loginhero"
-          ? "gambar latar utama halaman login"
-          : "logo header halaman login"
-      } (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
+      detail: `Mengunggah ${slotAuditLabel[slot] || "aset branding platform"} (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
     });
     saas.savePlatformState();
 
@@ -29384,6 +28951,10 @@ async function startServer() {
     const rawFaviconUrl = req.body?.favicon_url !== undefined ? req.body.favicon_url : saas.loginBranding.favicon_url;
     const rawHeroImageUrl =
       req.body?.hero_image_url !== undefined ? req.body.hero_image_url : saas.loginBranding.hero_image_url;
+    const rawWrappedBannerUrl =
+      req.body?.wrapped_banner_url !== undefined
+        ? String(req.body.wrapped_banner_url ?? "").trim()
+        : saas.loginBranding.wrapped_banner_url || "";
     const safeLogoUrl = sanitizePlatformLoginBrandingUrl(rawLogoUrl, DEFAULT_PLATFORM_LOGIN_LOGO);
     if (!safeLogoUrl) {
       return res.status(400).json({ detail: "URL logo halaman login tidak valid." });
@@ -29395,6 +28966,12 @@ async function startServer() {
     const safeHeroImageUrl = sanitizePlatformLoginBrandingUrl(rawHeroImageUrl, DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
     if (!safeHeroImageUrl) {
       return res.status(400).json({ detail: "URL gambar halaman login tidak valid." });
+    }
+    const safeWrappedBannerUrl = rawWrappedBannerUrl
+      ? sanitizePlatformLoginBrandingUrl(rawWrappedBannerUrl, "")
+      : "";
+    if (rawWrappedBannerUrl && !safeWrappedBannerUrl) {
+      return res.status(400).json({ detail: "URL pattern banner Quarterly Wrapped tidak valid." });
     }
 
     const heading =
@@ -29418,13 +28995,97 @@ async function startServer() {
       return res.status(400).json({ detail: "Catatan keamanan footer login tidak boleh kosong." });
     }
 
+    const rawTransitionMode =
+      req.body?.theme_transition_mode !== undefined
+        ? req.body.theme_transition_mode
+        : saas.loginBranding.theme_transition_mode;
+
+    const rawTransitionDuration =
+      req.body?.theme_transition_duration !== undefined
+        ? req.body.theme_transition_duration
+        : saas.loginBranding.theme_transition_duration;
+
+    const rawTransitionDurationMs =
+      req.body?.theme_transition_duration_ms !== undefined
+        ? req.body.theme_transition_duration_ms
+        : saas.loginBranding.theme_transition_duration_ms;
+
+    const validateOptionalUrl = (field: string, fallback: string) => {
+      const rawVal =
+        req.body?.[field] !== undefined ? String(req.body[field] ?? "").trim() : fallback || "";
+      if (!rawVal) return { ok: true, value: "" };
+      const clean = sanitizePlatformLoginBrandingUrl(rawVal, "");
+      if (!clean) return { ok: false, value: "" };
+      return { ok: true, value: clean };
+    };
+
+    const gCover = validateOptionalUrl("game_cover_url", saas.loginBranding.game_cover_url);
+    if (!gCover.ok) return res.status(400).json({ detail: "URL cover Game tidak valid." });
+    const gLogo = validateOptionalUrl("game_logo_url", saas.loginBranding.game_logo_url);
+    if (!gLogo.ok) return res.status(400).json({ detail: "URL logo Game tidak valid." });
+    const gMascot = validateOptionalUrl("game_mascot_url", saas.loginBranding.game_mascot_url);
+    if (!gMascot.ok) return res.status(400).json({ detail: "URL maskot radar Game tidak valid." });
+    const gPlanet = validateOptionalUrl("game_planet_url", saas.loginBranding.game_planet_url);
+    if (!gPlanet.ok) return res.status(400).json({ detail: "URL ornamen planet Game tidak valid." });
+
+    const gameHubTitle =
+      req.body?.game_hub_title !== undefined
+        ? String(req.body.game_hub_title || "").trim().slice(0, 60)
+        : saas.loginBranding.game_hub_title;
+    const gameName =
+      req.body?.game_name !== undefined
+        ? String(req.body.game_name || "").trim().slice(0, 80)
+        : saas.loginBranding.game_name;
+    const gameBrandPrefix =
+      req.body?.game_brand_prefix !== undefined
+        ? String(req.body.game_brand_prefix || "").trim().slice(0, 40)
+        : saas.loginBranding.game_brand_prefix;
+    const gameBrandAccent =
+      req.body?.game_brand_accent !== undefined
+        ? String(req.body.game_brand_accent || "").trim().slice(0, 40)
+        : saas.loginBranding.game_brand_accent;
+    const gameDescription =
+      req.body?.game_description !== undefined
+        ? String(req.body.game_description || "").trim().slice(0, 280)
+        : saas.loginBranding.game_description;
+
+    const rawGameJoinBaseUrl =
+      req.body?.game_join_base_url !== undefined
+        ? req.body.game_join_base_url
+        : saas.loginBranding.game_join_base_url;
+    const safeGameJoinBaseUrl = sanitizeGameJoinBaseUrl(rawGameJoinBaseUrl);
+    if (safeGameJoinBaseUrl === null) {
+      return res.status(400).json({
+        detail: "Domain kustom link join game tidak valid. Gunakan format seperti https://quiz.domainkamu.com",
+      });
+    }
+    const safeGameJoinPath =
+      req.body?.game_join_path !== undefined
+        ? sanitizeGameJoinPath(req.body.game_join_path)
+        : saas.loginBranding.game_join_path;
+
     saas.loginBranding = normalizePlatformLoginBranding({
       logo_url: safeLogoUrl,
       favicon_url: safeFaviconUrl,
       hero_image_url: safeHeroImageUrl,
+      wrapped_banner_url: safeWrappedBannerUrl || "",
+      game_hub_title: gameHubTitle,
+      game_name: gameName,
+      game_brand_prefix: gameBrandPrefix,
+      game_brand_accent: gameBrandAccent,
+      game_description: gameDescription,
+      game_cover_url: gCover.value,
+      game_logo_url: gLogo.value,
+      game_mascot_url: gMascot.value,
+      game_planet_url: gPlanet.value,
+      game_join_base_url: safeGameJoinBaseUrl,
+      game_join_path: safeGameJoinPath,
       heading,
       subtitle,
       footer_note: footerNote,
+      theme_transition_mode: rawTransitionMode,
+      theme_transition_duration: rawTransitionDuration,
+      theme_transition_duration_ms: rawTransitionDurationMs,
       updated_at: new Date().toISOString(),
       updated_by: owner.email,
     });
@@ -29434,7 +29095,7 @@ async function startServer() {
       action: "UPDATE_PLATFORM_LOGIN_BRANDING",
       category: "system",
       target: "global_login_branding",
-      detail: `Memperbarui branding halaman login & icon browser (Heading: "${saas.loginBranding.heading}", Logo: ${saas.loginBranding.logo_url}, Hero: ${saas.loginBranding.hero_image_url}, Favicon: ${saas.loginBranding.favicon_url}).`,
+      detail: `Memperbarui branding platform, Game (${saas.loginBranding.game_name}), pattern Wrapped & transisi tema (Heading: "${saas.loginBranding.heading}", Transisi Tema: ${saas.loginBranding.theme_transition_mode}, Durasi: ${saas.loginBranding.theme_transition_duration} / ${saas.loginBranding.theme_transition_duration_ms}ms).`,
     });
     saas.savePlatformState();
     bootstrapResponseCache.clear();
@@ -29664,6 +29325,7 @@ async function startServer() {
       },
       security: {
         chat_encryption: "AES-256-GCM",
+        sales_encryption: "AES-256-GCM",
         owner_auth_mode: "google_oauth_only",
         stealth_404_active: true,
         pg_available: isPostgresAvailable(),
@@ -29815,18 +29477,22 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     app.use(express.static(path.join(__dirname, 'dist'), {
-      maxAge: '1y',
-      immutable: true,
+      maxAge: 0,
       setHeaders: (res, filePath) => {
         const base = path.basename(filePath);
+        const isHashedAsset = filePath.includes(`${path.sep}assets${path.sep}`) && !filePath.endsWith('.html');
         if (filePath.endsWith('.webmanifest')) {
           res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        } else if (base === 'sw.js' || base === 'registerSW.js') {
+        } else if (base === 'sw.js' || base === 'registerSW.js' || base === 'sw-notifications.js') {
           res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        } else if (base === 'index.html') {
+        } else if (base === 'index.html' || filePath.endsWith('.html')) {
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        } else if (isHashedAsset) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
         }
       }
     }));

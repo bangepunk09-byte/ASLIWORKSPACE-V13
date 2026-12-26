@@ -102,6 +102,14 @@ function parseHexRgb(hex) {
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
 }
 
+function toRgbTriplet(val, fallbackHex) {
+  const raw = typeof val === "string" ? val.trim() : "";
+  if (isHex(raw)) return parseHexRgb(raw).join(" ");
+  const rgbMatch = raw.match(/^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})/i);
+  if (rgbMatch) return `${rgbMatch[1]} ${rgbMatch[2]} ${rgbMatch[3]}`;
+  return parseHexRgb(fallbackHex).join(" ");
+}
+
 function mixHex(hexA, hexB, ratioB) {
   const [r1, g1, b1] = parseHexRgb(hexA);
   const [r2, g2, b2] = parseHexRgb(hexB);
@@ -161,8 +169,12 @@ export function applyTheme(t) {
   Object.entries(VAR).forEach(([k, v]) => {
     const val = typeof safeTokens[k] === "string" && safeTokens[k].trim() ? safeTokens[k] : DEFAULTS[mode][k];
     root.style.setProperty(v, val);
+    root.style.setProperty(`${v}-rgb`, toRgbTriplet(val, DEFAULTS[mode][k]));
   });
-  Object.entries(SOFT[mode]).forEach(([k, v]) => root.style.setProperty(`--s-${k}`, v));
+  Object.entries(SOFT[mode]).forEach(([k, v]) => {
+    root.style.setProperty(`--s-${k}`, v);
+    root.style.setProperty(`--s-${k}-rgb`, toRgbTriplet(v, SOFT[mode][k]));
+  });
 
   const mineBg = isHex(safeTokens.chatBubbleMine) ? safeTokens.chatBubbleMine : DEFAULTS[mode].chatBubbleMine;
   const otherBg = isHex(safeTokens.chatBubbleOther) ? safeTokens.chatBubbleOther : DEFAULTS[mode].chatBubbleOther;
@@ -200,6 +212,213 @@ export function applyTheme(t) {
   const headerColor = t.tokens?.surface || (t.mode === "dark" ? "#171E2E" : "#FFFFFF");
   const themeMetaTags = document.querySelectorAll('meta[name="theme-color"]');
   themeMetaTags.forEach((tag) => tag.setAttribute("content", headerColor));
+}
+
+export const DEFAULT_THEME_TRANSITION_MODE = "circular";
+export const DEFAULT_THEME_TRANSITION_DURATION = "medium";
+export const DEFAULT_THEME_TRANSITION_DURATION_MS = 520;
+export const THEME_TRANSITION_DURATION_MIN_MS = 150;
+export const THEME_TRANSITION_DURATION_MAX_MS = 2000;
+
+export const THEME_TRANSITION_DURATION_OPTIONS = [
+  {
+    id: "fast",
+    label: "Cepat",
+    ms: 260,
+    badge: "260ms",
+    description: "Responsif & instan",
+  },
+  {
+    id: "medium",
+    label: "Sedang",
+    ms: 520,
+    badge: "520ms",
+    description: "Seimbang & mulus",
+  },
+  {
+    id: "slow",
+    label: "Lambat",
+    ms: 920,
+    badge: "920ms",
+    description: "Sinematik & lembut",
+  },
+  {
+    id: "custom",
+    label: "Custom",
+    ms: 520,
+    badge: "Atur ms",
+    description: "Durasi bebas (150–2000ms)",
+  },
+];
+
+export const THEME_TRANSITION_OPTIONS = [
+  {
+    id: "circular",
+    label: "Circular Reveal",
+    badge: "Default",
+    description: "Lingkaran menyebar halus dari titik klik tombol ke seluruh layar (ala Telegram / Linear).",
+  },
+  {
+    id: "curtain_down",
+    label: "Curtain Wipe (Atas → Bawah)",
+    badge: "Tirai Lembut",
+    description: "Tema baru menyapu lembut dari atas ke bawah layar dengan pinggiran gradasi halus.",
+  },
+  {
+    id: "curtain_right",
+    label: "Horizontal Sweep (Kiri → Kanan)",
+    badge: "Sapuan Lateral",
+    description: "Gelombang lembut mengalir melintang dari sisi kiri ke kanan layar.",
+  },
+  {
+    id: "diagonal",
+    label: "Diagonal Wave",
+    badge: "Sinematik",
+    description: "Tirai diagonal menyapu mulus dari sudut kiri-atas menuju kanan-bawah.",
+  },
+  {
+    id: "crossfade",
+    label: "Soft Crossfade",
+    badge: "Minimalis",
+    description: "Seluruh tampilan melebur serempak secara tenang tanpa efek gerak arah.",
+  },
+  {
+    id: "blur_bloom",
+    label: "Blur Bloom",
+    badge: "Halus & Modern",
+    description: "Peleburan lembut dengan efek focus-blur ringan dan skala mikro yang elegan.",
+  },
+];
+
+export function sanitizeThemeTransitionMode(raw) {
+  const val = String(raw || "").trim().toLowerCase();
+  return THEME_TRANSITION_OPTIONS.some((opt) => opt.id === val) ? val : DEFAULT_THEME_TRANSITION_MODE;
+}
+
+export function sanitizeThemeTransitionDuration(raw) {
+  const val = String(raw || "").trim().toLowerCase();
+  return THEME_TRANSITION_DURATION_OPTIONS.some((opt) => opt.id === val)
+    ? val
+    : DEFAULT_THEME_TRANSITION_DURATION;
+}
+
+export function sanitizeThemeTransitionDurationMs(raw, preset = DEFAULT_THEME_TRANSITION_DURATION) {
+  const safePreset = sanitizeThemeTransitionDuration(preset);
+  const presetOpt = THEME_TRANSITION_DURATION_OPTIONS.find((o) => o.id === safePreset);
+  const fallbackMs = presetOpt?.ms || DEFAULT_THEME_TRANSITION_DURATION_MS;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return fallbackMs;
+  return Math.max(
+    THEME_TRANSITION_DURATION_MIN_MS,
+    Math.min(THEME_TRANSITION_DURATION_MAX_MS, Math.round(num))
+  );
+}
+
+export function resolveThemeTransitionDurationMs(durationPreset, customMs) {
+  const preset = sanitizeThemeTransitionDuration(durationPreset);
+  if (preset === "custom") {
+    return sanitizeThemeTransitionDurationMs(customMs, "medium");
+  }
+  const presetOpt = THEME_TRANSITION_DURATION_OPTIONS.find((o) => o.id === preset);
+  return presetOpt?.ms || DEFAULT_THEME_TRANSITION_DURATION_MS;
+}
+
+let fallbackThemeTimer = null;
+let activeThemeTransitionId = 0;
+let lastPointerOrigin = { x: null, y: null, ts: 0 };
+
+if (typeof window !== "undefined") {
+  const captureOrigin = (e) => {
+    if (typeof e?.clientX === "number" && typeof e?.clientY === "number") {
+      lastPointerOrigin = { x: e.clientX, y: e.clientY, ts: Date.now() };
+    }
+  };
+  window.addEventListener("pointerdown", captureOrigin, { capture: true, passive: true });
+}
+
+/**
+ * Smooth GPU-composited Dark <-> Light theme transition engine supporting 6 modes + custom duration.
+ * Default mode is "circular" expanding from the user's click point at "medium" speed (520ms).
+ */
+export function runThemeTransition(applyFn, options = {}) {
+  if (typeof applyFn !== "function") return;
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    applyFn();
+    return;
+  }
+
+  const prefersReduced =
+    window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+
+  if (prefersReduced) {
+    applyFn();
+    return;
+  }
+
+  const mode = sanitizeThemeTransitionMode(options?.mode);
+  const durationMs = resolveThemeTransitionDurationMs(options?.duration, options?.durationMs);
+  const root = document.documentElement;
+  root.style.setProperty("--theme-tx-duration", `${durationMs}ms`);
+
+  if (typeof document.startViewTransition === "function") {
+    const token = ++activeThemeTransitionId;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const hasRecentPointer =
+      lastPointerOrigin.x !== null &&
+      lastPointerOrigin.y !== null &&
+      Date.now() - lastPointerOrigin.ts < 2200;
+    const originX =
+      typeof options?.x === "number"
+        ? options.x
+        : hasRecentPointer
+        ? lastPointerOrigin.x
+        : vw / 2;
+    const originY =
+      typeof options?.y === "number"
+        ? options.y
+        : hasRecentPointer
+        ? lastPointerOrigin.y
+        : vh / 2;
+    const maxRadius = Math.hypot(Math.max(originX, vw - originX), Math.max(originY, vh - originY));
+
+    root.style.setProperty("--theme-tx-x", `${Math.round(originX)}px`);
+    root.style.setProperty("--theme-tx-y", `${Math.round(originY)}px`);
+    root.style.setProperty("--theme-tx-r", `${Math.ceil(maxRadius)}px`);
+    root.setAttribute("data-theme-transition", mode);
+    root.classList.add("theme-vt-active");
+
+    try {
+      const vt = document.startViewTransition(() => {
+        applyFn();
+      });
+      Promise.resolve(vt?.finished)
+        .catch(() => {})
+        .finally(() => {
+          if (activeThemeTransitionId === token) {
+            root.classList.remove("theme-vt-active");
+            root.removeAttribute("data-theme-transition");
+          }
+        });
+      return;
+    } catch {
+      root.classList.remove("theme-vt-active");
+      root.removeAttribute("data-theme-transition");
+    }
+  }
+
+  // Graceful fallback for browsers without View Transitions API
+  if (fallbackThemeTimer) clearTimeout(fallbackThemeTimer);
+  root.classList.add("theme-fallback-fade");
+  applyFn();
+  fallbackThemeTimer = setTimeout(() => {
+    root.classList.remove("theme-fallback-fade");
+    fallbackThemeTimer = null;
+  }, durationMs + 50);
+}
+
+export function runThemeCurtainTransition(applyFn, options = {}) {
+  return runThemeTransition(applyFn, options);
 }
 
 export const BG_PRESETS = {

@@ -14,6 +14,9 @@ import {
   UserCheck,
   TrendingUp,
   Megaphone,
+  FolderArchive,
+  Gamepad2,
+  Palette,
 } from "lucide-react";
 
 export const DEFAULT_SIDEBAR_NAV = [
@@ -24,9 +27,12 @@ export const DEFAULT_SIDEBAR_NAV = [
   { to: "/groups", icon: Hash, label: "Grup", id: "groups", group: "collab" },
   { to: "/directory", icon: HardDrive, label: "Direktori Drive", id: "directory", group: "collab" },
   { to: "/marketplace", icon: ShoppingBag, label: "Marketplace", id: "marketplace", group: "collab", requiresMarketplace: true },
+  { to: "/games", icon: Gamepad2, label: "Game", id: "games", group: "collab" },
   { to: "/hr", icon: UserCheck, label: "HR & Karyawan", id: "hr", group: "org", requiresHrAccess: true },
   { to: "/sales", icon: TrendingUp, label: "Sales Pipeline", id: "sales", group: "org", requiresSalesAccess: true },
+  { to: "/doc-vault", icon: FolderArchive, label: "Library", id: "doc_vault", group: "org", requiresSalesAccess: true },
   { to: "/marketing", icon: Megaphone, label: "Marketing Hub", id: "marketing", group: "org", requiresMarketingAccess: true },
+  { to: "/mini-studio", icon: Palette, label: "Mini Studio", id: "mini_studio", group: "org", requiresMiniStudioAccess: true },
   { to: "/org", icon: Network, label: "Struktur Organisasi", id: "org", group: "org" },
   { to: "/tasks", icon: CheckSquare, label: "Tugas", id: "tasks", group: "main" },
   { to: "/projects", icon: FolderKanban, label: "Proyek", id: "projects", group: "org" },

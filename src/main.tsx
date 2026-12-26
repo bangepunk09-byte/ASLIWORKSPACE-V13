@@ -2,7 +2,15 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.jsx';
 import { preloadInitialRoute } from './lib/routePreload';
+import { clearChunkRetryFlags, recoverFromChunkError } from './lib/lazyWithRetry';
 import './index.css';
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    void recoverFromChunkError('vite_preload');
+  });
+}
 
 createRoot(document.getElementById('root')!).render(<App />);
 
@@ -11,7 +19,7 @@ if (typeof window !== 'undefined') {
   setTimeout(() => {
     try {
       sessionStorage.removeItem('asli_boot_autorecover_ts');
-      sessionStorage.removeItem('circle_chunk_reload_ts');
+      clearChunkRetryFlags();
     } catch {}
   }, 3000);
   const runPreload = () => {
@@ -40,13 +48,17 @@ const initServiceWorker = () => {
     return;
   }
   try {
+    const hadController =
+      typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      Boolean(navigator.serviceWorker.controller);
     const updateSW = registerSW({
       immediate: true,
       onNeedRefresh() {
         updateSW(true);
       },
     });
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && hadController) {
       let refreshing = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (refreshing) return;

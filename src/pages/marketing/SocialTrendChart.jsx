@@ -15,8 +15,10 @@ export default function SocialTrendChart({
   emptyMessage = "Tidak ada titik data pada rentang tanggal yang dipilih.",
 }) {
   const [hoverIndex, setHoverIndex] = useState(null);
+  const [pointerPos, setPointerPos] = useState(null);
   const [hiddenBrandIds, setHiddenBrandIds] = useState(() => new Set());
   const boxRef = useRef(null);
+  const tooltipRef = useRef(null);
   const [dims, setDims] = useState({ w: 760, h: 380 });
 
   useEffect(() => {
@@ -128,6 +130,51 @@ export default function SocialTrendChart({
       .sort((a, b) => b.value - a.value);
   }, [hoverIndex, visibleSeries]);
 
+  const handlePointerMove = (e) => {
+    const el = boxRef.current;
+    if (!el || !buckets.length) return;
+    const rect = el.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    const relY = e.clientY - rect.top;
+    if (relX < pad.left - 12 || relX > width - pad.right + 12 || relY < 0 || relY > height) {
+      return;
+    }
+    setPointerPos({ x: relX, y: relY });
+    if (buckets.length === 1) {
+      setHoverIndex(0);
+    } else {
+      const ratio = Math.min(1, Math.max(0, (relX - pad.left) / Math.max(1, plotW)));
+      const nearestIdx = Math.round(ratio * (buckets.length - 1));
+      setHoverIndex(nearestIdx);
+    }
+  };
+
+  const tooltipCoords = useMemo(() => {
+    if (hoverIndex === null || !activeBucket) return null;
+    const tipW = tooltipRef.current?.offsetWidth || 216;
+    const tipH = tooltipRef.current?.offsetHeight || Math.max(76, 48 + activeRows.length * 22);
+    const gap = 14;
+
+    const anchorX = pointerPos?.x ?? xFor(hoverIndex);
+    const fallbackY = activeRows.length
+      ? yFor(activeRows[0].value)
+      : pad.top + plotH * 0.35;
+    const anchorY = pointerPos?.y ?? fallbackY;
+
+    // Prefer right side of cursor; flip to left side if it would overflow right edge
+    let left = anchorX + gap;
+    if (left + tipW > width - 8) {
+      left = anchorX - tipW - gap;
+    }
+    left = Math.max(8, Math.min(width - tipW - 8, left));
+
+    // Align vertically right near the cursor, clamped inside chart box
+    let top = anchorY - Math.min(36, tipH * 0.25);
+    top = Math.max(6, Math.min(Math.max(6, height - tipH - 6), top));
+
+    return { left: Math.round(left), top: Math.round(top) };
+  }, [hoverIndex, activeBucket, activeRows, pointerPos, width, height, plotW, plotH, pad.left, pad.top, buckets.length, maxVal]);
+
   return (
     <div className="flex flex-1 flex-col gap-3 min-h-0">
       {/* Interactive brand legend */}
@@ -161,7 +208,11 @@ export default function SocialTrendChart({
       <div
         ref={boxRef}
         className="relative flex-1 min-h-[300px] lg:min-h-[360px] w-full select-none"
-        onMouseLeave={() => setHoverIndex(null)}
+        onMouseMove={handlePointerMove}
+        onMouseLeave={() => {
+          setHoverIndex(null);
+          setPointerPos(null);
+        }}
       >
         {!buckets.length || !hasAnyDataPoint ? (
           <div className="flex h-full min-h-[300px] items-center justify-center rounded-xl border border-dashed border-border bg-surface2/40 px-4 text-center text-xs text-sub">
@@ -320,7 +371,14 @@ export default function SocialTrendChart({
                   height={plotH}
                   fill="transparent"
                   onMouseEnter={() => setHoverIndex(idx)}
-                  onClick={() => setHoverIndex((prev) => (prev === idx ? null : idx))}
+                  onClick={(e) => {
+                    const el = boxRef.current;
+                    if (el) {
+                      const rect = el.getBoundingClientRect();
+                      setPointerPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                    }
+                    setHoverIndex((prev) => (prev === idx ? null : idx));
+                  }}
                   className="cursor-crosshair"
                 />
               );
@@ -328,20 +386,15 @@ export default function SocialTrendChart({
           </svg>
         )}
 
-        {/* Floating Tooltip — 100% Solid & Clear of Y-Axis */}
-        {activeBucket && hasAnyDataPoint && (
+        {/* Floating Tooltip — follows cursor closely with auto-flip & edge clamping */}
+        {activeBucket && hasAnyDataPoint && tooltipCoords && (
           <div
-            className="pointer-events-none absolute top-2 z-30 min-w-[200px] max-w-[250px] rounded-xl border border-border bg-surface p-3.5 shadow-xl"
+            ref={tooltipRef}
+            className="pointer-events-none absolute z-30 min-w-[200px] max-w-[250px] rounded-xl border border-border bg-surface p-3.5 shadow-xl"
             style={{
               backgroundColor: "var(--c-surface)",
-              left:
-                hoverIndex !== null && hoverIndex > buckets.length * 0.55
-                  ? `${pad.left + 14}px`
-                  : undefined,
-              right:
-                hoverIndex !== null && hoverIndex <= buckets.length * 0.55
-                  ? `${pad.right + 10}px`
-                  : undefined,
+              left: `${tooltipCoords.left}px`,
+              top: `${tooltipCoords.top}px`,
             }}
           >
             <div className="text-[11px] font-bold text-ink mb-1.5 tabular-nums">

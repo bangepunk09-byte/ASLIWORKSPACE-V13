@@ -661,7 +661,7 @@ export default function Marketplace() {
 
       {/* TAB 1 & 4: EXPLORE & WISHLIST */}
       {(tab === "explore" || tab === "wishlist") && (
-        <div className="space-y-5">
+        <div key={`mkt-${tab}`} data-tab-panel className="space-y-5 animate-tab-in">
           {tab === "explore" && bannerEnabled && (() => {
             const titleHasExplicitBold = /(\*\*[^*]+\*\*|<b>[\s\S]+?<\/b>|<strong>[\s\S]+?<\/strong>)/.test(bannerTitle || "");
             return (
@@ -931,7 +931,7 @@ export default function Marketplace() {
 
       {/* TAB 2: BUYER ORDERS */}
       {tab === "orders" && (
-        <div className="space-y-4">
+        <div key="mkt-orders" data-tab-panel className="space-y-4 animate-tab-in">
           {buyerOrders.length === 0 ? (
             <div className="rounded-3xl border bg-surface p-10 text-center">
               <RupiahReceiptIcon size={32} className="mx-auto mb-3 text-sub" />
@@ -1074,7 +1074,7 @@ export default function Marketplace() {
 
       {/* TAB 3: SELLER HUB */}
       {tab === "seller" && (
-        <div className="space-y-6">
+        <div key="mkt-seller" data-tab-panel className="space-y-6 animate-tab-in">
           {/* Seller KPIs */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div className="rounded-2xl border bg-surface p-4">

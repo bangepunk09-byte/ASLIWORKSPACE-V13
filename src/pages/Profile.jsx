@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { MessageCircle, Mail, MapPin, Briefcase, Users2, Pencil, Calendar, IdCard, Link2, Phone, Newspaper, CornerDownRight, Heart, BarChart3, Paperclip, Hash, ArrowUpRight, BadgeCheck, Sparkles, Palette, ImagePlus, RotateCcw, Check, Trash2, Clock, Video, Plus, ExternalLink, CalendarPlus } from "lucide-react";
+import { MessageCircle, Mail, MapPin, Briefcase, Users2, Pencil, Calendar, IdCard, Link2, Phone, Newspaper, CornerDownRight, Heart, BarChart3, Paperclip, Hash, ArrowUpRight, BadgeCheck, Sparkles, Palette, ImagePlus, RotateCcw, Check, Trash2, Clock, Video, Plus, ExternalLink, CalendarPlus, Crown, Medal, Target, Flame, Zap, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
@@ -10,8 +10,6 @@ import { Avatar, Spinner, rel, AccentButton, GhostButton, ExpandWidthButton, get
 import { getProfileCompletion } from "../lib/profileCompletion";
 import { upsertAccountInVault, syncWorkspaceMirror } from "../lib/persistentMirror";
 import { upsertConversationInCache } from "../lib/workspaceCaches";
-import { createEvent } from "../lib/calendar";
-import { getAccessToken, googleCalendarOAuthSignIn, getConnectedCalendarEmail } from "../lib/auth";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
 import { DatePicker } from "../components/ui/date-picker";
@@ -50,16 +48,41 @@ const COVER_POSITIONS = [
 function Field({ label, children }) {
   return <div className="block text-xs font-semibold text-sub">{label}<div className="mt-1 text-sm font-normal text-ink">{children}</div></div>;
 }
-const inp = "h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-sm outline-none";
+const inp = "h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-sm text-ink placeholder:text-sub/75 outline-none";
+
+function safeProfileScalar(val) {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") return String(val);
+  if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString().slice(0, 10);
+  if (typeof val === "object") {
+    const candidate = val.name ?? val.label ?? val.title ?? val.text ?? val.value;
+    if (typeof candidate === "string" || typeof candidate === "number") return String(candidate);
+  }
+  return "";
+}
+
+function normalizeSkillsList(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((s) => safeProfileScalar(s).trim()).filter(Boolean);
+  }
+  if (typeof raw === "string") {
+    return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+}
 
 function CustomInput({ f, value, onChange }) {
-  if (f.type === "long_text") return <textarea value={value || ""} onChange={(e) => onChange(e.target.value)} className={`${inp} h-20 py-2`} />;
-  if (f.type === "boolean") return <Switch checked={!!value} onCheckedChange={onChange} />;
-  if (f.type === "dropdown") return <AppSelect value={value || ""} onChange={(e) => onChange(e.target.value)} placeholder="Pilih opsi" className={inp}><option value="">—</option>{f.options.map((o) => <option key={o}>{o}</option>)}</AppSelect>;
-  if (f.type === "multi_select") return <div className="flex flex-wrap gap-1">{f.options.map((o) => { const on = (value || []).includes(o); return <button type="button" key={o} onClick={() => onChange(on ? value.filter((x) => x !== o) : [...(value || []), o])} className={`rounded-full border px-2.5 py-1 text-xs ${on ? "bg-soft-red border-[var(--c-accent)]" : ""}`}>{o}</button>; })}</div>;
-  if (f.type === "date") return <DatePicker showQuickPresets={false} value={value || ""} onChange={onChange} className={inp} />;
-  const type = { email: "email", phone: "tel", url: "url" }[f.type] || "text";
-  return <input type={type} value={value || ""} onChange={(e) => onChange(e.target.value)} className={inp} />;
+  const opts = Array.isArray(f?.options) ? f.options.map((o) => safeProfileScalar(o)).filter(Boolean) : [];
+  if (f?.type === "long_text") return <textarea value={safeProfileScalar(value)} onChange={(e) => onChange(e.target.value)} className={`${inp} h-20 py-2`} />;
+  if (f?.type === "boolean") return <Switch checked={!!value} onCheckedChange={onChange} />;
+  if (f?.type === "dropdown") return <AppSelect value={safeProfileScalar(value)} onChange={(e) => onChange(e.target.value)} placeholder="Pilih opsi" className={inp}><option value="">—</option>{opts.map((o) => <option key={o}>{o}</option>)}</AppSelect>;
+  if (f?.type === "multi_select") {
+    const arrVal = Array.isArray(value) ? value.map((v) => safeProfileScalar(v)).filter(Boolean) : (value ? [safeProfileScalar(value)].filter(Boolean) : []);
+    return <div className="flex flex-wrap gap-1">{opts.map((o) => { const on = arrVal.includes(o); return <button type="button" key={o} onClick={() => onChange(on ? arrVal.filter((x) => x !== o) : [...arrVal, o])} className={`rounded-full border px-2.5 py-1 text-xs ${on ? "bg-soft-red border-[var(--c-accent)]" : ""}`}>{o}</button>; })}</div>;
+  }
+  if (f?.type === "date") return <DatePicker showQuickPresets={false} value={safeProfileScalar(value)} onChange={onChange} className={inp} />;
+  const type = { email: "email", phone: "tel", url: "url" }[f?.type] || "text";
+  return <input type={type} value={safeProfileScalar(value)} onChange={(e) => onChange(e.target.value)} className={inp} />;
 }
 
 function EditProfile({ open, onOpenChange, p, onSaved }) {
@@ -70,7 +93,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       ...p,
       org_level: inferUserOrgLevel(p, orgLevels),
       custom: { ...(p?.custom_fields || {}), ...(p?.custom || {}) },
-      skillsText: (p?.skills || []).join(", "),
+      skillsText: normalizeSkillsList(p?.skills).join(", "),
     }),
     [p]
   );
@@ -101,6 +124,22 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       toast.error(contractErr);
       return;
     }
+    if (!String(f.job_title || "").trim()) {
+      toast.error("Jabatan wajib diisi.");
+      return;
+    }
+    if (!String(f.department || f.division || "").trim()) {
+      toast.error("Divisi wajib diisi.");
+      return;
+    }
+    if (!String(f.birth_date || "").trim()) {
+      toast.error("Tanggal Lahir wajib diisi.");
+      return;
+    }
+    if (!String(f.join_date || "").trim()) {
+      toast.error("Tanggal Masuk wajib diisi.");
+      return;
+    }
     const keys = [
       "name",
       "picture",
@@ -113,7 +152,11 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       "employment_status",
       "contract_start",
       "contract_end",
+      "birth_date",
       "join_date",
+      "job_title",
+      "department",
+      "division",
       "bio",
       "work_mode",
       "city",
@@ -121,9 +164,11 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       "custom_location",
       "share_location",
       "custom",
-      ...(isAdmin ? ["job_title", "org_level", "department", "division", "team", "manager_id"] : []),
+      ...(isAdmin ? ["org_level", "team", "manager_id"] : []),
     ];
     const body = Object.fromEntries(keys.filter((k) => f[k] !== undefined).map((k) => [k, f[k]]));
+    if (body.department !== undefined && body.division === undefined) body.division = body.department;
+    if (body.division !== undefined && body.department === undefined) body.department = body.division;
     if (!isContractOrProbation(body.employment_status)) {
       body.contract_start = null;
       body.contract_end = null;
@@ -231,26 +276,27 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
               </Field>
             </>
           )}
-          <Field label={tr("profile_field_join", "Tanggal Bergabung")}><DatePicker showQuickPresets={false} value={f.join_date || ""} onChange={(val) => setF({ ...f, join_date: val })} placeholder="Pilih tanggal bergabung" className={inp} data-testid="profile-join-date-input" /></Field>
+          <Field label={`${tr("profile_field_birth", "Tanggal Lahir")} *`}><DatePicker showQuickPresets={false} value={f.birth_date || ""} onChange={(val) => setF({ ...f, birth_date: val })} placeholder="Pilih tanggal lahir" className={inp} data-testid="profile-birth-date-input" /></Field>
+          <Field label={`${tr("profile_field_join", "Tanggal Masuk")} *`}><DatePicker showQuickPresets={false} value={f.join_date || ""} onChange={(val) => setF({ ...f, join_date: val })} placeholder="Pilih tanggal masuk" className={inp} data-testid="profile-join-date-input" /></Field>
+          <Field label={`${tr("profile_field_job", "Jabatan")} *`}><input value={f.job_title || ""} onChange={set("job_title")} placeholder="mis. Product Designer" className={inp} data-testid="profile-title-input" /></Field>
+          <Field label={`${tr("profile_field_division", "Divisi")} *`}>
+            {Array.isArray(ws?.divisions) && ws.divisions.length > 0 ? (
+              <AppSelect value={f.department || ""} onChange={set("department")} placeholder="Pilih divisi" className={inp} data-testid="profile-division-select">
+                {Array.from(new Set([...ws.divisions.map((d) => String(d || "").trim()), String(f.department || "").trim()].filter(Boolean))).map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </AppSelect>
+            ) : (
+              <input value={f.department || ""} onChange={set("department")} placeholder="mis. Product & Design" className={inp} data-testid="profile-division-input" />
+            )}
+          </Field>
           {isAdmin && <>
-            <Field label={tr("profile_field_job", "Jabatan")}><input value={f.job_title || ""} onChange={set("job_title")} className={inp} data-testid="profile-title-input" /></Field>
             <Field label={tr("profile_field_level", "Level")}>
               <AppSelect value={f.org_level || inferUserOrgLevel(f, orgLevels)} onChange={set("org_level")} placeholder="Pilih level" className={inp} data-testid="profile-org-level-select">
                 {orgLevels.map((lvl) => (
                   <option key={lvl} value={lvl}>{lvl}</option>
                 ))}
               </AppSelect>
-            </Field>
-            <Field label={tr("profile_field_division", "Divisi")}>
-              {Array.isArray(ws?.divisions) && ws.divisions.length > 0 ? (
-                <AppSelect value={f.department || ""} onChange={set("department")} placeholder="Pilih divisi" className={inp}>
-                  {Array.from(new Set([...ws.divisions.map((d) => String(d || "").trim()), String(f.department || "").trim()].filter(Boolean))).map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </AppSelect>
-              ) : (
-                <input value={f.department || ""} onChange={set("department")} className={inp} />
-              )}
             </Field>
             <Field label={tr("profile_field_team", "Tim")}><input value={f.team || ""} onChange={set("team")} className={inp} /></Field>
             <Field label={tr("profile_field_manager", "Reporting Line")}><AppSelect value={f.manager_id || ""} onChange={set("manager_id")} placeholder={tr("profile_field_no_manager", "Tidak ada")} className={inp}><option value="">{tr("profile_field_no_manager", "Tidak ada")}</option>{users.filter((u) => u.user_id !== p.user_id).map((u) => <option key={u.user_id} value={u.user_id}>{u.name}</option>)}</AppSelect></Field>
@@ -263,7 +309,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
         <label className="flex items-center justify-between rounded-xl bg-surface2 p-3 text-sm">{tr("profile_share_location", "Bagikan lokasi kerja saya dengan rekan tim")}<Switch checked={f.share_location !== false} onCheckedChange={set("share_location")} data-testid="profile-share-location" /></label>
         <Field label={tr("profile_field_skills", "Keahlian")}><input value={f.skillsText || ""} onChange={set("skillsText")} placeholder={tr("profile_field_skills_ph", "Pisahkan dengan koma")} className={inp} data-testid="profile-skills-input" /></Field>
         <Field label={tr("profile_field_bio", "Biodata")}><textarea value={f.bio || ""} onChange={set("bio")} className={`${inp} h-20 py-2`} data-testid="profile-bio-input" /></Field>
-        {(ws.profile_fields || []).length > 0 && <div className="grid gap-3 sm:grid-cols-2">{ws.profile_fields.map((cf) => <Field key={cf.key} label={cf.name}><CustomInput f={cf} value={f.custom?.[cf.key]} onChange={(v) => setF({ ...f, custom: { ...(f.custom || {}), [cf.key]: v } })} /></Field>)}</div>}
+        {(ws?.profile_fields || []).length > 0 && <div className="grid gap-3 sm:grid-cols-2">{(ws?.profile_fields || []).map((cf) => <Field key={cf.key} label={cf.name}><CustomInput f={cf} value={f.custom?.[cf.key]} onChange={(v) => setF({ ...f, custom: { ...(f.custom || {}), [cf.key]: v } })} /></Field>)}</div>}
         <AccentButton onClick={save} disabled={saving} data-testid="profile-save-btn">{saving ? "Menyimpan…" : tr("profile_save_btn", "Simpan Profil")}</AccentButton>
       </DialogContent>
     </Dialog>
@@ -530,8 +576,9 @@ function readCachedUserFeedHistory(uid, userMap) {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        USER_FEED_CACHE.set(memKey, parsed);
-        return parsed;
+        const clean = parsed.filter((item) => item && typeof item === "object");
+        USER_FEED_CACHE.set(memKey, clean);
+        return clean;
       }
     }
   } catch {}
@@ -545,26 +592,27 @@ function readCachedUserFeedHistory(uid, userMap) {
       if (Array.isArray(posts)) {
         const extracted = [];
         for (const post of posts) {
-          if (post?.author_id === uid) extracted.push(post);
-          if (Array.isArray(post?.replies_preview)) {
+          if (!post || typeof post !== "object") continue;
+          if (post.author_id === uid) extracted.push(post);
+          if (Array.isArray(post.replies_preview)) {
             for (const rep of post.replies_preview) {
-              if (rep?.author_id === uid) {
+              if (rep && typeof rep === "object" && rep.author_id === uid) {
                 extracted.push({
                   ...rep,
                   parent_id: post.id,
                   parent_post: {
                     id: post.id,
-                    text: post.text || "",
-                    topic: post.topic || null,
+                    text: safeProfileScalar(post.text),
+                    topic: safeProfileScalar(post.topic) || null,
                     author_id: post.author_id,
-                    author_name: userMap?.[post.author_id]?.name || "Rekan Kerja",
+                    author_name: safeProfileScalar(userMap?.[post.author_id]?.name) || "Rekan Kerja",
                   },
                 });
               }
             }
           }
         }
-        extracted.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+        extracted.sort((a, b) => (new Date(b.created_at).getTime() || 0) - (new Date(a.created_at).getTime() || 0));
         return extracted;
       }
     }
@@ -575,8 +623,10 @@ function readCachedUserFeedHistory(uid, userMap) {
 export default function Profile() {
   const { uid } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { me, userMap, ws, reloadUsers, setSession, hasDeadlineToday, subscribe, t: tr } = useApp();
+  const { me, userMap, ws, reloadUsers, setSession, hasDeadlineToday, subscribe, currentRoomSlug, t: tr } = useApp();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_profile_wide_layout");
+  const roomPrefix = `/w/${currentRoomSlug || getActiveRoomSlug() || "asli-workspace"}`;
+  const withRoom = useCallback((path) => (path === "/" ? roomPrefix : `${roomPrefix}${path}`), [roomPrefix]);
   const [rawP, setP] = useState(() => userMap?.[uid] || (uid === me?.user_id ? me : null));
   const [edit, setEdit] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
@@ -609,6 +659,26 @@ export default function Profile() {
   const [profileMeetings, setProfileMeetings] = useState([]);
   const [statsPeriod, setStatsPeriod] = useState("week"); // "week" | "month"
   const [setMeetingOpen, setSetMeetingOpen] = useState(false);
+  const [quizBadges, setQuizBadges] = useState(null);
+
+  useEffect(() => {
+    if (!uid) {
+      setQuizBadges(null);
+      return undefined;
+    }
+    let cancelled = false;
+    api
+      .get(`/live-quiz/badges/${encodeURIComponent(uid)}`, { noCache: true })
+      .then((r) => {
+        if (!cancelled && r?.data) setQuizBadges(r.data);
+      })
+      .catch(() => {
+        if (!cancelled) setQuizBadges(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [uid]);
 
   const loadProfileMeetings = useCallback(() => {
     if (!uid) return;
@@ -632,8 +702,14 @@ export default function Profile() {
     setFeedTab("all");
     const cachedUser = userMap?.[uid] || (uid === me?.user_id ? me : null);
     if (cachedUser) setP(cachedUser);
-    api.get(`/users/${uid}`).then((r) => setP(r.data)).catch(() => {
-      if (!cachedUser) navigate("/people");
+    api.get(`/users/${uid}`).then((r) => {
+      if (r?.data && typeof r.data === "object" && r.data.user_id) {
+        setP(r.data);
+      } else if (!cachedUser) {
+        navigate(withRoom("/people"));
+      }
+    }).catch(() => {
+      if (!cachedUser) navigate(withRoom("/people"));
     });
     loadFeedHistory();
     loadProfileMeetings();
@@ -721,7 +797,7 @@ export default function Profile() {
       const { data } = await api.post("/conversations/dm", { user_id: uid });
       if (data?.id) {
         upsertConversationInCache(data, me?.user_id);
-        navigate(`/messages/${data.id}`);
+        navigate(withRoom(`/messages/${data.id}`));
       }
     } catch (e) {
       toast.error(errMsg(e, "Gagal membuka pesan"));
@@ -729,7 +805,7 @@ export default function Profile() {
       setDmBusy(false);
     }
   };
-  const mgr = userMap[p.manager_id];
+  const mgr = p?.manager_id ? userMap?.[p.manager_id] : null;
   const isDeletedProfile = Boolean(p?.is_deleted || p?.status === "deleted");
   const isDeadlineToday = Boolean(!isDeletedProfile && hasDeadlineToday?.(p.user_id));
   const canEdit = Boolean(!isDeletedProfile && uid && me?.user_id && uid === me.user_id);
@@ -876,13 +952,19 @@ export default function Profile() {
     }
   }, [searchParams, canEdit, setSearchParams]);
 
-  const postItems = useMemo(() => feedHistory.filter((item) => !item.parent_id), [feedHistory]);
-  const replyItems = useMemo(() => feedHistory.filter((item) => Boolean(item.parent_id)), [feedHistory]);
+  const safeFeedHistory = useMemo(
+    () => (Array.isArray(feedHistory) ? feedHistory.filter((item) => item && typeof item === "object") : []),
+    [feedHistory]
+  );
+  const postItems = useMemo(() => safeFeedHistory.filter((item) => !item.parent_id), [safeFeedHistory]);
+  const replyItems = useMemo(() => safeFeedHistory.filter((item) => Boolean(item.parent_id)), [safeFeedHistory]);
   const filteredFeed = useMemo(() => {
     if (feedTab === "posts") return postItems;
     if (feedTab === "replies") return replyItems;
-    return feedHistory;
-  }, [feedHistory, postItems, replyItems, feedTab]);
+    return safeFeedHistory;
+  }, [safeFeedHistory, postItems, replyItems, feedTab]);
+
+  const safeScalar = safeProfileScalar;
 
   const canSeeField = (vis) => {
     if (!vis || vis === "everyone") return true;
@@ -892,22 +974,23 @@ export default function Profile() {
   };
   const fv = ws?.field_visibility || {};
   const info = [
-    [Mail, tr("profile_info_email", "Email"), p.email, "email"],
-    [Phone, tr("profile_info_phone", "Telepon"), p.phone, "phone"],
-    [IdCard, tr("profile_info_empid", "ID Employee"), p.employee_id, "employee_id"],
-    [Briefcase, tr("profile_info_employment", "Kepegawaian"), EMPLOYMENT_LABELS[p.employment_status] || p.employment_status, "employment_status"],
+    [Mail, tr("profile_info_email", "Email"), safeScalar(p.email), "email"],
+    [Phone, tr("profile_info_phone", "Telepon"), safeScalar(p.phone), "phone"],
+    [IdCard, tr("profile_info_empid", "ID Employee"), safeScalar(p.employee_id), "employee_id"],
+    [Briefcase, tr("profile_info_employment", "Kepegawaian"), safeScalar(EMPLOYMENT_LABELS[p.employment_status] || p.employment_status), "employment_status"],
     ...(isContractOrProbation(p.employment_status) && (p.contract_start || p.contract_end)
       ? [[Calendar, `Periode ${getContractPeriodLabel(p.employment_status)}`, `${formatShortDateId(p.contract_start)} – ${formatShortDateId(p.contract_end)}`, "employment_status"]]
       : []),
-    [Calendar, tr("profile_info_join", "Bergabung"), p.join_date, "join_date"],
-    [MapPin, tr("profile_info_location", "Lokasi"), [p.office, p.city, (p.work_mode === "Custom" || p.work_mode === "Kustom") ? p.custom_location : p.work_mode].filter(Boolean).join(" · ")],
-    [Users2, tr("profile_info_division", "Divisi / Tim"), [p.division, p.team].filter(Boolean).join(" / ")],
+    [Calendar, tr("profile_info_birth", "Tanggal Lahir"), p.birth_date ? formatShortDateId(p.birth_date) : "", "birth_date"],
+    [Calendar, tr("profile_info_join", "Tanggal Masuk"), p.join_date ? formatShortDateId(p.join_date) : "", "join_date"],
+    [MapPin, tr("profile_info_location", "Lokasi"), [safeScalar(p.office), safeScalar(p.city), safeScalar((p.work_mode === "Custom" || p.work_mode === "Kustom") ? p.custom_location : p.work_mode)].filter(Boolean).join(" · ")],
+    [Users2, tr("profile_info_division", "Divisi / Tim"), [safeScalar(p.division), safeScalar(p.team)].filter(Boolean).join(" / ")],
   ].filter((x) => x[2] && canSeeField(x[3] ? fv[x[3]] : "everyone"));
   return (
     <div
       ref={containerRef}
       data-wide={wideLayout ? "true" : "false"}
-      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-subpage-enter"
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10"
       data-testid="profile-page"
     >
       <div className="card overflow-hidden">
@@ -951,19 +1034,19 @@ export default function Profile() {
               </div>
               <div className="min-w-0 flex-1">
                 <h1 className="flex flex-wrap items-center gap-2 text-2xl sm:text-3xl font-bold tracking-tight leading-snug text-ink" data-testid="profile-name">
-                  <span>{p.name}</span>
+                  <span>{safeScalar(p.name) || "Employee"}</span>
                   <VerifiedBadge user={p} size={22} />
                 </h1>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2">
                   {(() => {
                     const lvl = inferUserOrgLevel(p, DEFAULT_ORG_LEVELS);
                     const meta = getOrgLevelMeta(lvl, DEFAULT_ORG_LEVELS);
-                    const rawTitle = String(p.job_title || "").trim();
+                    const rawTitle = safeScalar(p.job_title).trim();
                     const isGenericTitle =
                       !rawTitle ||
                       /^(anggota tim|staff member|employee|user|belum ada jabatan)$/i.test(rawTitle);
                     const primaryRole = isGenericTitle ? meta.label : rawTitle;
-                    const roleDivision = [primaryRole, p.department].filter(Boolean).join(" - ");
+                    const roleDivision = [primaryRole, safeScalar(p.department)].filter(Boolean).join(" - ");
                     const showLevelBadge =
                       !isGenericTitle && rawTitle.toLowerCase() !== meta.label.toLowerCase();
                     return (
@@ -1011,7 +1094,7 @@ export default function Profile() {
               </div>
             </div>
             <div className="flex w-full lg:w-auto flex-wrap items-center gap-2 shrink-0 lg:pt-0.5">
-              {!isDeletedProfile && uid !== me.user_id && <>
+              {!isDeletedProfile && uid !== me?.user_id && <>
                 <AccentButton className="flex-1 lg:flex-initial justify-center" onClick={openDm} disabled={dmBusy} data-testid="profile-message-btn"><MessageCircle size={16} />{tr("profile_msg_btn", "Pesan")}</AccentButton>
               </>}
               {canEdit && <GhostButton className="flex-1 lg:flex-initial justify-center" onClick={() => setEdit(true)} data-testid="profile-edit-btn"><Pencil size={15} />{tr("profile_edit_btn", "Ubah")}</GhostButton>}
@@ -1052,26 +1135,118 @@ export default function Profile() {
               </button>
             </section>
           )}
-          <section className="card min-w-0 overflow-hidden p-4 sm:p-5"><h3 className="mb-3 text-sm font-bold">{tr("profile_about_title", "Tentang")}</h3><p className="text-sm text-sub break-words">{p.bio || tr("profile_no_bio", "Belum ada biodata.")}</p>
-            {p.skills?.length > 0 && <div className="mt-4 flex flex-wrap gap-1.5">{p.skills.map((s) => <span key={s} className="rounded-full bg-soft-purple px-2.5 py-1 text-xs font-medium">{s}</span>)}</div>}</section>
+          <section className="card min-w-0 overflow-hidden p-4 sm:p-5"><h3 className="mb-3 text-sm font-bold">{tr("profile_about_title", "Tentang")}</h3><p className="text-sm text-sub break-words">{safeScalar(p.bio) || tr("profile_no_bio", "Belum ada biodata.")}</p>
+            {(() => {
+              const skillsList = normalizeSkillsList(p.skills);
+              return skillsList.length > 0 ? <div className="mt-4 flex flex-wrap gap-1.5">{skillsList.map((s, idx) => <span key={`${s}_${idx}`} className="rounded-full bg-soft-purple px-2.5 py-1 text-xs font-medium">{s}</span>)}</div> : null;
+            })()}</section>
 
           <section className="card min-w-0 overflow-hidden space-y-3 p-4 sm:p-5" data-testid="profile-contact-info">
             {info.map(([I, l, v]) => <div key={l} className="flex items-center gap-2.5 sm:gap-3 text-sm min-w-0"><I size={15} className="text-sub shrink-0" /><span className="w-24 sm:w-28 shrink-0 text-sub">{l}</span><span className="min-w-0 flex-1 truncate font-medium">{v}</span></div>)}
-            {mgr && <button onClick={() => navigate(`/people/${mgr.user_id}`)} className="flex w-full min-w-0 items-center gap-3 rounded-xl bg-surface2 p-2 text-left text-sm"><Avatar user={mgr} size={28} showStatus={false} /><span className="min-w-0"><span className="block text-[11px] text-sub">{tr("profile_reports_to", "Melapor ke")}</span><span className="block truncate font-semibold">{mgr.name}</span></span></button>}
-            {(ws.profile_fields || [])
-              .filter((cf) => canSeeField(cf.visibility) && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== undefined && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== "")
+            {mgr && <button onClick={() => navigate(withRoom(`/people/${mgr.user_id}`))} className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl bg-surface2 p-2 text-left text-sm"><Avatar user={mgr} size={28} showStatus={false} /><span className="min-w-0"><span className="block text-[11px] text-sub">{tr("profile_reports_to", "Melapor ke")}</span><span className="block truncate font-semibold">{safeScalar(mgr.name) || "Manajer"}</span></span></button>}
+            {(Array.isArray(ws?.profile_fields) ? ws.profile_fields : [])
+              .filter((cf) => cf && cf.key && canSeeField(cf.visibility) && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== undefined && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== "")
               .map((cf) => {
                 const rawVal = p.custom?.[cf.key] ?? p.custom_fields?.[cf.key];
-                const displayVal = typeof rawVal === "boolean" ? (rawVal ? "Ya" : "Tidak") : Array.isArray(rawVal) ? rawVal.join(", ") : String(rawVal);
+                const displayVal = typeof rawVal === "boolean" ? (rawVal ? "Ya" : "Tidak") : Array.isArray(rawVal) ? rawVal.map((x) => safeScalar(x)).filter(Boolean).join(", ") : safeScalar(rawVal);
                 return (
                   <div key={cf.key} className="flex items-center gap-2.5 sm:gap-3 text-sm min-w-0">
                     <Link2 size={15} className="text-sub shrink-0" />
-                    <span className="w-24 sm:w-28 shrink-0 text-sub">{cf.name}</span>
+                    <span className="w-24 sm:w-28 shrink-0 text-sub">{safeScalar(cf.name) || cf.key}</span>
                     <span className="min-w-0 flex-1 truncate font-medium">{displayVal}</span>
                   </div>
                 );
               })}
           </section>
+
+          {/* Badge Juara Live Quiz */}
+          {quizBadges && (quizBadges.badges?.length > 0 || quizBadges.total_sessions > 0) && (
+            <section
+              className="card min-w-0 overflow-hidden p-4 sm:p-5"
+              data-testid="profile-live-quiz-badges"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                    <Trophy size={14} />
+                  </div>
+                  <h3 className="truncate text-sm font-bold text-ink">Pencapaian Live Quiz</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate(withRoom("/games"))}
+                  className="text-[11px] font-bold text-brand hover:underline cursor-pointer shrink-0"
+                >
+                  Klasemen
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface2/70 p-2.5 text-center">
+                <div>
+                  <p className="text-[10px] font-semibold text-sub">Juara #1</p>
+                  <p className="text-sm font-black tabular-nums text-amber-600 dark:text-amber-300">
+                    {quizBadges.total_wins || 0}×
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold text-sub">Podium</p>
+                  <p className="text-sm font-black tabular-nums text-ink">
+                    {quizBadges.total_podiums || 0}×
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold text-sub">Skor</p>
+                  <p className="text-sm font-black tabular-nums text-brand">
+                    {Number(quizBadges.total_score || 0).toLocaleString("id-ID")}
+                  </p>
+                </div>
+              </div>
+
+              {Array.isArray(quizBadges.badges) && quizBadges.badges.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {quizBadges.badges.map((b) => {
+                    const meta =
+                      b.id === "champion"
+                        ? { Icon: Crown, cls: "border-amber-400/50 bg-amber-500/12 text-amber-700 dark:text-amber-300" }
+                        : b.id === "podium"
+                        ? { Icon: Medal, cls: "border-sky-400/50 bg-sky-500/12 text-sky-700 dark:text-sky-300" }
+                        : b.id === "sharpshooter"
+                        ? { Icon: Target, cls: "border-emerald-400/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" }
+                        : b.id === "streak_master"
+                        ? { Icon: Flame, cls: "border-rose-400/50 bg-rose-500/12 text-rose-700 dark:text-rose-300" }
+                        : { Icon: Zap, cls: "border-violet-400/50 bg-violet-500/12 text-violet-700 dark:text-violet-300" };
+                    const BIcon = meta.Icon;
+                    return (
+                      <span
+                        key={b.id}
+                        title={b.description}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold ${meta.cls}`}
+                      >
+                        <BIcon size={12} />
+                        <span>{b.label}</span>
+                        {b.count > 1 && <span className="opacity-75 tabular-nums">×{b.count}</span>}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              {Array.isArray(quizBadges.recent_wins) && quizBadges.recent_wins.length > 0 && (
+                <div className="mt-3 space-y-1.5 border-t border-border/70 pt-2.5">
+                  {quizBadges.recent_wins.slice(0, 2).map((w) => (
+                    <div key={w.session_id} className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate font-semibold text-ink">
+                        #{w.rank} · {w.quiz_title}
+                      </span>
+                      <span className="shrink-0 font-bold tabular-nums text-sub">
+                        {Number(w.score || 0).toLocaleString("id-ID")} pt
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Statistik & Jadwal Meeting Card */}
           <section
@@ -1241,7 +1416,7 @@ export default function Profile() {
               className="mt-3.5 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-ink dark:bg-white text-white dark:text-slate-900 hover:opacity-95 px-3.5 py-2.5 text-xs font-bold shadow-xs transition-all cursor-pointer"
             >
               <CalendarPlus size={15} className="text-brand dark:text-rose-600 shrink-0" />
-              <span className="truncate">Set Meeting dengan {p.name}</span>
+              <span className="truncate">Set Meeting dengan {safeScalar(p.name) || "Rekan"}</span>
             </button>
             <p className="mt-1.5 text-center text-[10.5px] text-sub flex items-center justify-center gap-1">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 inline-block" />
@@ -1287,29 +1462,35 @@ export default function Profile() {
             </div>
           ) : filteredFeed.length > 0 ? (
             <div className="space-y-2.5">
-              {filteredFeed.map((item) => {
+              {filteredFeed.map((item, idx) => {
                 const isReply = Boolean(item.parent_id);
                 const targetPostId = item.parent_id || item.id;
                 const attachmentCount = Array.isArray(item.attachments) ? item.attachments.length : 0;
-                const reactionTotal = Object.values(item.reactions || {}).reduce(
-                  (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+                const reactionsObj = item.reactions && typeof item.reactions === "object" && !Array.isArray(item.reactions) ? item.reactions : {};
+                const reactionTotal = Object.values(reactionsObj).reduce(
+                  (sum, list) => sum + (Array.isArray(list) ? list.length : typeof list === "number" ? list : 0),
                   0
                 );
-                const totalLikes = (item.like_count || 0) + reactionTotal;
+                const totalLikes = (Number(item.like_count) || 0) + reactionTotal;
+                const topicLabel = safeScalar(item.topic);
+                const itemText = safeScalar(item.text);
+                const pollQuestion = safeScalar(item.poll?.question);
+                const parentAuthorName = safeScalar(item.parent_post?.author_name) || "Rekan Kerja";
+                const parentText = safeScalar(item.parent_post?.text);
 
                 return (
                   <div
-                    key={item.id}
+                    key={item.id || `feed_${idx}`}
                     role="button"
                     tabIndex={0}
-                    onClick={() => navigate(`/beranda/${targetPostId}`)}
+                    onClick={() => targetPostId && navigate(withRoom(`/beranda/${targetPostId}`))}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
+                      if ((e.key === "Enter" || e.key === " ") && targetPostId) {
                         e.preventDefault();
-                        navigate(`/beranda/${targetPostId}`);
+                        navigate(withRoom(`/beranda/${targetPostId}`));
                       }
                     }}
-                    data-testid={`profile-feed-item-${item.id}`}
+                    data-testid={`profile-feed-item-${item.id || idx}`}
                     className="group block w-full cursor-pointer rounded-2xl border border-slate-200/80 dark:border-slate-800/90 bg-surface2/40 hover:bg-surface2/80 p-3.5 text-left transition-all"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1324,10 +1505,10 @@ export default function Profile() {
                           {isReply ? <CornerDownRight size={11} /> : <Newspaper size={11} />}
                           {isReply ? tr("profile_feed_tab_replies", "Balasan") : tr("profile_feed_tab_posts", "Postingan")}
                         </span>
-                        {item.topic && (
+                        {topicLabel && (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-surface px-2 py-0.5 text-[10.5px] font-semibold text-sub border border-slate-200/70 dark:border-slate-700/70">
                             <Hash size={10} />
-                            {item.topic}
+                            {topicLabel}
                           </span>
                         )}
                       </div>
@@ -1343,30 +1524,30 @@ export default function Profile() {
                           {tr("profile_feed_reply_prefix", "Membalas")}{" "}
                           {item.parent_post.author_id ? (
                             <Link
-                              to={`/people/${item.parent_post.author_id}`}
+                              to={withRoom(`/people/${item.parent_post.author_id}`)}
                               onClick={(e) => e.stopPropagation()}
                               className="text-ink font-semibold hover:underline"
                             >
-                              {item.parent_post.author_name}
+                              {parentAuthorName}
                             </Link>
                           ) : (
-                            <strong className="text-ink font-semibold">{item.parent_post.author_name}</strong>
+                            <strong className="text-ink font-semibold">{parentAuthorName}</strong>
                           )}
-                          {item.parent_post.text ? `: "${item.parent_post.text}"` : ""}
+                          {parentText ? `: "${parentText}"` : ""}
                         </span>
                       </div>
                     )}
 
-                    {item.text && (
+                    {itemText && (
                       <p className="mt-2 text-sm text-ink whitespace-pre-wrap break-words line-clamp-4 leading-relaxed">
-                        <MentionText text={item.text} mentionIds={item.mention_ids} />
+                        <MentionText text={itemText} mentionIds={Array.isArray(item.mention_ids) ? item.mention_ids : undefined} />
                       </p>
                     )}
 
-                    {item.poll?.question && (
+                    {pollQuestion && (
                       <div className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-soft-purple px-2.5 py-1 text-xs font-medium text-ink">
                         <BarChart3 size={13} className="text-purple-600 dark:text-purple-300 shrink-0" />
-                        <span className="truncate max-w-xs">{tr("profile_feed_poll_prefix", "Polling:")} {item.poll.question}</span>
+                        <span className="truncate max-w-xs">{tr("profile_feed_poll_prefix", "Polling:")} {pollQuestion}</span>
                       </div>
                     )}
 
@@ -1408,27 +1589,33 @@ export default function Profile() {
           )}
         </section>
       </div>
-      <EditProfile
-        open={edit}
-        onOpenChange={setEdit}
-        p={p}
-        onSaved={syncSavedProfile}
-      />
-      <CustomizeCoverDialog
-        open={coverOpen}
-        onOpenChange={setCoverOpen}
-        p={p}
-        onSaved={syncSavedProfile}
-      />
-      <SetProfileMeetingDialog
-        open={setMeetingOpen}
-        onOpenChange={setSetMeetingOpen}
-        profileUser={p}
-        me={me}
-        onCreated={() => {
-          loadProfileMeetings();
-        }}
-      />
+      {edit && (
+        <EditProfile
+          open={edit}
+          onOpenChange={setEdit}
+          p={p}
+          onSaved={syncSavedProfile}
+        />
+      )}
+      {coverOpen && (
+        <CustomizeCoverDialog
+          open={coverOpen}
+          onOpenChange={setCoverOpen}
+          p={p}
+          onSaved={syncSavedProfile}
+        />
+      )}
+      {setMeetingOpen && (
+        <SetProfileMeetingDialog
+          open={setMeetingOpen}
+          onOpenChange={setSetMeetingOpen}
+          profileUser={p}
+          me={me}
+          onCreated={() => {
+            loadProfileMeetings();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1461,8 +1648,8 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
   }, []);
 
   const defaultTitle = useMemo(() => {
-    const myFirst = me?.name?.split(" ")[0] || "Tim";
-    const targetFirst = profileUser?.name?.split(" ")[0] || "Rekan";
+    const myFirst = safeProfileScalar(me?.name).split(" ")[0] || "Tim";
+    const targetFirst = safeProfileScalar(profileUser?.name).split(" ")[0] || "Rekan";
     return me?.user_id === profileUser?.user_id
       ? `Focus / Jadwal Meeting — ${targetFirst}`
       : `Sync Meeting: ${myFirst} & ${targetFirst}`;
@@ -1535,7 +1722,21 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
       : `${mins} menit`;
   }, [start, end]);
 
-  const connectedEmail = getConnectedCalendarEmail();
+  const [connectedEmail, setConnectedEmail] = useState("");
+  useEffect(() => {
+    if (!open) return undefined;
+    let alive = true;
+    import("../lib/auth")
+      .then((mod) => {
+        if (alive && typeof mod.getConnectedCalendarEmail === "function") {
+          setConnectedEmail(mod.getConnectedCalendarEmail() || "");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open]);
 
   const handleSubmit = async (e) => {
     e?.preventDefault();
@@ -1558,10 +1759,14 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
 
       if (autoGcal) {
         try {
-          let token = await getAccessToken();
+          const [authMod, calMod] = await Promise.all([
+            import("../lib/auth"),
+            import("../lib/calendar"),
+          ]);
+          let token = await authMod.getAccessToken();
           if (!token) {
             try {
-              const authRes = await googleCalendarOAuthSignIn();
+              const authRes = await authMod.googleCalendarOAuthSignIn();
               token = authRes?.accessToken || null;
             } catch {
               token = null;
@@ -1581,7 +1786,7 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
                 .filter((em) => em && em.includes("@"))
                 .map((email) => ({ email })),
             };
-            const createdGcal = await createEvent(gcalPayload);
+            const createdGcal = await calMod.createEvent(gcalPayload);
             if (createdGcal?.id) {
               gcalEventId = createdGcal.id;
               gcalHtmlLink = createdGcal.htmlLink || null;
@@ -1656,7 +1861,7 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-bold">
             <CalendarPlus size={18} className="text-brand" />
-            <span>Set Meeting dengan {profileUser?.name}</span>
+            <span>Set Meeting dengan {safeProfileScalar(profileUser?.name) || "Rekan"}</span>
           </DialogTitle>
         </DialogHeader>
 
@@ -1666,9 +1871,9 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
             <div className="flex items-center gap-2.5 min-w-0">
               <Avatar user={profileUser} size={34} showStatus={false} />
               <div className="min-w-0">
-                <p className="text-xs font-bold text-ink truncate">{profileUser?.name}</p>
+                <p className="text-xs font-bold text-ink truncate">{safeProfileScalar(profileUser?.name) || "Rekan"}</p>
                 <p className="text-[11px] text-sub truncate">
-                  {profileUser?.email || profileUser?.job_title || "Peserta Meeting"}
+                  {safeProfileScalar(profileUser?.email) || safeProfileScalar(profileUser?.job_title) || "Peserta Meeting"}
                 </p>
               </div>
             </div>

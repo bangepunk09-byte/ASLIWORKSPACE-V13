@@ -34,7 +34,8 @@ import {
   Instagram,
   ArrowUp,
   ArrowDown,
-  Briefcase
+  Briefcase,
+  Sparkles
 } from "lucide-react";
 import StickyNotesWidget from "../components/StickyNotesWidget";
 import InstagramTrackerWidget from "../components/InstagramTrackerWidget";
@@ -52,14 +53,17 @@ import { sanitizeMeetUrl } from "../lib/meetUrl";
 import { dedupeMeetingsList } from "../lib/meetingDedupe";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../components/ui/sheet";
 import {
+  BOOKING_DASHBOARD_WIDGET_META,
   DEFAULT_SALES_DASHBOARD_LAYOUT,
   SALES_DASHBOARD_WIDGET_META,
   SALES_WIDGET_KEYS,
 } from "./dashboard/salesDashboardConfig";
-import { playSound } from "../lib/sound";
+import { playQrappedSound, playSound } from "../lib/sound";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 import MonthlyStats from "./dashboard/MonthlyStats";
 import SalesDashboardOverview from "./dashboard/SalesDashboardOverview";
+import QuarterlyWrappedModal from "./dashboard/QuarterlyWrappedModal";
+import { getCachedWrapped, prefetchWrapped } from "../lib/wrappedCache";
 import { lazyWithRetry } from "../lib/lazyWithRetry";
 
 const BackgroundEditor = lazyWithRetry(() => import("./settings/BackgroundEditor"), "bg_editor");
@@ -68,6 +72,42 @@ const TaskDetail = lazyWithRetry(() => import("./tasks/TaskDetail"), "task_detai
 const DriveShortcutDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.DriveShortcutDialog })), "drive_shortcut");
 const DriveAccessDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.DriveAccessDialog })), "drive_access");
 const GoogleDriveBrowserDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.GoogleDriveBrowserDialog })), "drive_browser");
+
+function getLatestCompletedQuarterKeyWib() {
+  const shifted = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const year = shifted.getUTCFullYear();
+  const q = Math.floor(shifted.getUTCMonth() / 3) + 1;
+  const prevYear = q <= 1 ? year - 1 : year;
+  const prevQ = q <= 1 ? 4 : q - 1;
+  // Data starts from Q4 2026; never auto-prompt for quarters earlier than 2026-Q4
+  if (prevYear * 4 + prevQ < 2026 * 4 + 4) return null;
+  return `${prevYear}-Q${prevQ}`;
+}
+
+function getTodayYmdWib() {
+  const shifted = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Q-Recap menu & auto-popup are ONLY visible during the first 10 calendar days
+ * of a new quarter in WIB (Jan 1–10, Apr 1–10, Jul 1–10, Oct 1–10),
+ * starting once Q4 2026 has completed (Jan 1–10, 2027 onward).
+ */
+function isQRecapWindowOpenWib() {
+  const shifted = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const month = shifted.getUTCMonth() + 1; // 1..12
+  const day = shifted.getUTCDate(); // 1..31
+  const isFirst10DaysOfQuarter = (month - 1) % 3 === 0 && day >= 1 && day <= 10;
+  return isFirst10DaysOfQuarter && Boolean(getLatestCompletedQuarterKeyWib());
+}
+
+const VALID_DASH_COLUMNS = ["meetings", "tasks", "messages"];
+const VALID_DASH_DENSITIES = new Set(["spacious", "normal", "compact"]);
+const VALID_DASH_GRIDS = new Set(["3col", "2col", "focus"]);
 
 const DEFAULT_WIDGET_CONFIG = {
   columns: ["meetings", "tasks", "messages"],
@@ -85,6 +125,35 @@ const DEFAULT_WIDGET_CONFIG = {
   density: "spacious", // 'spacious' | 'normal' | 'compact'
   _igDefaultHiddenV1: true
 };
+
+function normalizeDashboardLayout(parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return DEFAULT_WIDGET_CONFIG;
+  }
+  const rawCols = Array.isArray(parsed.columns) ? parsed.columns : DEFAULT_WIDGET_CONFIG.columns;
+  const cleanCols = [];
+  for (const col of rawCols) {
+    if (VALID_DASH_COLUMNS.includes(col) && !cleanCols.includes(col)) {
+      cleanCols.push(col);
+    }
+  }
+  for (const col of VALID_DASH_COLUMNS) {
+    if (!cleanCols.includes(col)) cleanCols.push(col);
+  }
+  const rawVisible = parsed.visible && typeof parsed.visible === "object" && !Array.isArray(parsed.visible) ? parsed.visible : {};
+  const mergedVisible = { ...DEFAULT_WIDGET_CONFIG.visible, ...rawVisible };
+  if (!parsed._igDefaultHiddenV1) {
+    mergedVisible.instagram_tracker = false;
+  }
+  return {
+    ...DEFAULT_WIDGET_CONFIG,
+    columns: cleanCols,
+    visible: mergedVisible,
+    gridStyle: VALID_DASH_GRIDS.has(parsed.gridStyle) ? parsed.gridStyle : DEFAULT_WIDGET_CONFIG.gridStyle,
+    density: VALID_DASH_DENSITIES.has(parsed.density) ? parsed.density : DEFAULT_WIDGET_CONFIG.density,
+    _igDefaultHiddenV1: true,
+  };
+}
 
 const getWidgetLabels = (tr) => ({
   meetings: {
@@ -116,7 +185,17 @@ import {
 import { DriveIcon } from "../components/DriveIcon";
 
 export default function Dashboard() {
-  const { me, ws, prefs, users, t: tr, subscribe, tasks: ctxTasks, canAccessSales } = useApp();
+  const {
+    me,
+    ws,
+    prefs,
+    users,
+    t: tr,
+    subscribe,
+    tasks: ctxTasks,
+    canAccessSales,
+    accessibleSalesPipelines = [],
+  } = useApp();
   const seasonalTheme = useSeasonalTheme(me?.join_date);
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_dashboard_wide_layout");
   const hasSalesAccess = Boolean(ws?.sales_enabled !== false && (canAccessSales || canAccessSalesPipeline(me)));
@@ -215,6 +294,52 @@ export default function Dashboard() {
       clearTimeout(mountTimer);
     };
   }, [hasSalesAccess]);
+  const salesPipelinePrefKey = roomStorageKey(`circle_dashboard_sales_pipeline_v1_${me?.user_id || "default"}`);
+  const [selectedSalesPipelineId, setSelectedSalesPipelineId] = useState(() => {
+    try {
+      const saved = localStorage.getItem(salesPipelinePrefKey);
+      if (saved) return saved;
+    } catch {}
+    return (Array.isArray(accessibleSalesPipelines) && accessibleSalesPipelines[0]?.id) || "default";
+  });
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(salesPipelinePrefKey);
+      if (saved) setSelectedSalesPipelineId(saved);
+    } catch {}
+  }, [salesPipelinePrefKey]);
+
+  const activeSalesPipelineMeta = useMemo(() => {
+    const list = Array.isArray(accessibleSalesPipelines) ? accessibleSalesPipelines : [];
+    return (
+      list.find((p) => p && p.id === selectedSalesPipelineId) ||
+      list[0] || { id: "default", pipeline_mode: "b2b" }
+    );
+  }, [accessibleSalesPipelines, selectedSalesPipelineId]);
+
+  const activeSalesPipelineId = activeSalesPipelineMeta?.id || "default";
+  const isB2cSalesMode = activeSalesPipelineMeta?.pipeline_mode === "b2c";
+
+  const handleSelectSalesPipeline = useCallback(
+    (nextId) => {
+      if (!nextId) return;
+      setSelectedSalesPipelineId(nextId);
+      setNewDealOpen(false);
+      try {
+        localStorage.setItem(salesPipelinePrefKey, nextId);
+      } catch {}
+    },
+    [salesPipelinePrefKey]
+  );
+
+  const activeSalesPipelineUrl = useMemo(() => {
+    if (activeSalesPipelineId && activeSalesPipelineId !== "default") {
+      return `/sales?pipeline=${encodeURIComponent(activeSalesPipelineId)}`;
+    }
+    return "/sales";
+  }, [activeSalesPipelineId]);
+
   const salesLayoutStorageKey = roomStorageKey(`circle_sales_dashboard_layout_v1_${me?.user_id || "default"}`);
 
   const [salesWidgetLayout, setSalesWidgetLayout] = useState(() => {
@@ -318,27 +443,13 @@ export default function Dashboard() {
       const saved = localStorage.getItem(storageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
-        const mergedVisible = { ...DEFAULT_WIDGET_CONFIG.visible, ...(parsed.visible || {}) };
-        // One-time migration: hide Instagram Tracker by default unless user explicitly enables it after this update
-        if (!parsed._igDefaultHiddenV1) {
-          mergedVisible.instagram_tracker = false;
-          const migrated = {
-            ...DEFAULT_WIDGET_CONFIG,
-            ...parsed,
-            visible: mergedVisible,
-            _igDefaultHiddenV1: true,
-          };
-          scheduleJsonStorageWrite(storageKey, migrated);
-          return migrated;
+        const normalized = normalizeDashboardLayout(parsed);
+        if (!parsed?._igDefaultHiddenV1) {
+          scheduleJsonStorageWrite(storageKey, normalized);
         }
-        return {
-          ...DEFAULT_WIDGET_CONFIG,
-          ...parsed,
-          visible: mergedVisible,
-          _igDefaultHiddenV1: true,
-        };
+        return normalized;
       }
-    } catch (e) {
+    } catch {
       // ignore
     }
     return DEFAULT_WIDGET_CONFIG;
@@ -389,6 +500,110 @@ export default function Dashboard() {
   ctxTasksRef.current = ctxTasks;
   const driveShortcutsRef = useRef(driveShortcuts);
   driveShortcutsRef.current = driveShortcuts;
+
+  const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [wrappedPrefetchedData, setWrappedPrefetchedData] = useState(() =>
+    me?.user_id ? getCachedWrapped(me.user_id, "") : null
+  );
+  const wrappedAutoCheckedUserRef = useRef(null);
+
+  const markWrappedSeenLocal = useCallback(
+    (quarterKey) => {
+      if (!quarterKey || !me?.user_id) return;
+      try {
+        const storageKey = roomStorageKey(`circle_wrapped_seen_v1_${me.user_id}`);
+        const prev = JSON.parse(localStorage.getItem(storageKey) || "[]");
+        const arr = Array.isArray(prev) ? prev.map(String) : [];
+        if (!arr.includes(quarterKey)) {
+          arr.push(quarterKey);
+          localStorage.setItem(storageKey, JSON.stringify(arr.slice(-24)));
+        }
+      } catch {}
+    },
+    [me?.user_id]
+  );
+
+  const showQRecapMenu = isQRecapWindowOpenWib();
+
+  // Warm background prefetch strictly scoped to `me.user_id` only during the 10-day quarter-start window
+  useEffect(() => {
+    const uid = me?.user_id ? String(me.user_id) : "";
+    if (!uid || !showQRecapMenu) {
+      setWrappedPrefetchedData(null);
+      wrappedAutoCheckedUserRef.current = null;
+      return;
+    }
+
+    const existing = getCachedWrapped(uid, "");
+    if (existing) {
+      setWrappedPrefetchedData(existing);
+    } else {
+      setWrappedPrefetchedData(null);
+    }
+
+    let cancelled = false;
+    const latestKey = getLatestCompletedQuarterKeyWib();
+    const serverSeen = Array.isArray(me.seen_wrapped_quarters)
+      ? me.seen_wrapped_quarters.map(String)
+      : [];
+    let localSeen = [];
+    try {
+      const parsed = JSON.parse(
+        localStorage.getItem(roomStorageKey(`circle_wrapped_seen_v1_${uid}`)) || "[]"
+      );
+      if (Array.isArray(parsed)) localSeen = parsed.map(String);
+    } catch {}
+    const alreadySeenLatest = Boolean(
+      latestKey && (serverSeen.includes(latestKey) || localSeen.includes(latestKey))
+    );
+
+    // Prefetch quickly (250ms) so clicking Q-Recap has zero delay
+    const prefetchTimer = setTimeout(async () => {
+      const data = await prefetchWrapped(uid, "");
+      if (cancelled || !data) return;
+      setWrappedPrefetchedData(data);
+
+      // Start-of-quarter auto-popup: triggers max 1x/day (WIB) in both General & Sales modes
+      // until the user finishes exploring through the final Summary Card slide (Slide 10).
+      const targetSeenKey = data?.quarter_meta?.latest_completed_key || latestKey;
+      const isCompletedAlready = Boolean(
+        !targetSeenKey ||
+          alreadySeenLatest ||
+          serverSeen.includes(targetSeenKey) ||
+          localSeen.includes(targetSeenKey)
+      );
+
+      if (
+        !isCompletedAlready &&
+        data?.should_auto_open &&
+        wrappedAutoCheckedUserRef.current !== uid
+      ) {
+        wrappedAutoCheckedUserRef.current = uid;
+        const todayYmd = getTodayYmdWib();
+        const dailyPromptKey = roomStorageKey(`circle_wrapped_daily_prompt_v1_${uid}_${targetSeenKey}`);
+        let lastPromptedDay = "";
+        try {
+          lastPromptedDay = String(localStorage.getItem(dailyPromptKey) || "");
+        } catch {}
+
+        if (lastPromptedDay !== todayYmd) {
+          setTimeout(() => {
+            if (!cancelled) {
+              try {
+                localStorage.setItem(dailyPromptKey, todayYmd);
+              } catch {}
+              setWrappedOpen(true);
+            }
+          }, 900);
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(prefetchTimer);
+    };
+  }, [me?.user_id, me?.seen_wrapped_quarters, markWrappedSeenLocal, showQRecapMenu]);
 
   const loadData = useCallback(async (force = false) => {
     try {
@@ -588,8 +803,8 @@ export default function Dashboard() {
   // Strictly filter shortcuts on Dashboard so ONLY shortcuts the current user has access to are shown
   const accessibleDashboardShortcuts = useMemo(
     () =>
-      driveShortcuts
-        .filter((s) => s.show_on_dashboard !== false && hasShortcutAccess(s, me))
+      (Array.isArray(driveShortcuts) ? driveShortcuts : [])
+        .filter((s) => s && s.show_on_dashboard !== false && hasShortcutAccess(s, me))
         .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)),
     [driveShortcuts, me]
   );
@@ -966,7 +1181,7 @@ export default function Dashboard() {
                 <div className="mt-3.5 flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400 pt-2.5 border-t border-slate-200/50 dark:border-slate-800/60">
                   <span className="flex items-center gap-1.5">
                     <Clock size={12} />
-                    <span>Deadline: {t.deadline ? t.deadline.slice(0, 10) : tr("dash_tasks_no_deadline", "Tanpa deadline")}</span>
+                    <span>Deadline: {t.deadline ? String(t.deadline).slice(0, 10) : tr("dash_tasks_no_deadline", "Tanpa deadline")}</span>
                   </span>
                   <span>
                     {checkpointDone}/{checkpointTotal} Checklist
@@ -1011,9 +1226,12 @@ export default function Dashboard() {
               {format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId })}
             </p>
             <h1 className="mt-0.5 text-2xl sm:text-4xl font-extrabold tracking-tight text-ink leading-[1.3] pb-0.5 break-words" data-testid="dashboard-greeting">
-              {seasonalTheme?.id === "work_anniversary"
-                ? `Happy Work Anniversary${me?.name?.split(" ")[0] ? `, ${me.name.split(" ")[0]}` : ""}`
-                : `${greet}${me?.name?.split(" ")[0] ? `, ${me.name.split(" ")[0]}` : ""}`}{" "}
+              {(() => {
+                const firstName = typeof me?.name === "string" ? me.name.split(" ")[0] : "";
+                return seasonalTheme?.id === "work_anniversary"
+                  ? `Happy Work Anniversary${firstName ? `, ${firstName}` : ""}`
+                  : `${greet}${firstName ? `, ${firstName}` : ""}`;
+              })()}{" "}
               <span aria-hidden="true" title={seasonalTheme?.name || undefined}>
                 {seasonalTheme?.emoji || "👋"}
               </span>
@@ -1030,7 +1248,7 @@ export default function Dashboard() {
                     setMountedModes((prev) => (prev.sales ? prev : { ...prev, sales: true }));
                     setDashboardMode("sales");
                   }}
-                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] cursor-pointer ${
                     isSalesMode
                       ? "bg-brand text-white shadow-2xs"
                       : "text-sub hover:text-ink"
@@ -1050,7 +1268,7 @@ export default function Dashboard() {
                     setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }));
                     setDashboardMode("general");
                   }}
-                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] cursor-pointer ${
                     !isSalesMode
                       ? "bg-brand text-white shadow-2xs"
                       : "text-sub hover:text-ink"
@@ -1064,8 +1282,8 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* Action Buttons in Top Right: 2-Col Mobile, 3-Col Tablet, Flex on Desktop */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-center gap-2 sm:gap-2.5 lg:gap-3 w-full lg:w-auto min-w-0">
+          {/* Action Buttons in Top Right: 2-Col Mobile, 3/4-Col Tablet, Flex on Desktop */}
+          <div className={`grid grid-cols-2 ${showQRecapMenu ? "sm:grid-cols-4" : "sm:grid-cols-3"} lg:flex lg:flex-wrap items-center gap-2 sm:gap-2.5 lg:gap-3 w-full lg:w-auto min-w-0`}>
             {isSalesMode ? (
               <>
                 <AccentButton
@@ -1073,16 +1291,23 @@ export default function Dashboard() {
                   data-testid="dashboard-new-deal-btn"
                   className="col-span-2 sm:col-span-1 h-10 w-full lg:w-auto justify-center"
                 >
-                  <Plus size={16} /> {tr("sales_btn_add_deal", "Tambah Deal")}
+                  <Plus size={16} />{" "}
+                  {isB2cSalesMode
+                    ? tr("booking_btn_add", "Tambah Booking")
+                    : tr("sales_btn_add_deal", "Tambah Deal")}
                 </AccentButton>
 
                 <GhostButton
-                  onClick={() => navigate("/sales")}
+                  onClick={() => navigate(activeSalesPipelineUrl)}
                   data-testid="dashboard-open-sales-btn"
                   className="h-10 w-full min-w-0 lg:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
                 >
                   <TrendingUp size={15} className="text-brand shrink-0" />
-                  <span className="truncate">{tr("sales_btn_open_pipeline", "Buka Pipeline")}</span>
+                  <span className="truncate">
+                    {isB2cSalesMode
+                      ? tr("booking_btn_open", "Buka Booking")
+                      : tr("sales_btn_open_pipeline", "Buka Pipeline")}
+                  </span>
                 </GhostButton>
 
                 <GhostButton
@@ -1096,6 +1321,28 @@ export default function Dashboard() {
                   <SlidersHorizontal size={15} className="text-rose-500 shrink-0" />
                   <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
                 </GhostButton>
+
+                {showQRecapMenu && (
+                  <GhostButton
+                    onClick={() => {
+                      const muted = (() => {
+                        try {
+                          return localStorage.getItem("qrapped_sfx_muted") === "1";
+                        } catch {
+                          return false;
+                        }
+                      })();
+                      playQrappedSound("open", { muted });
+                      setWrappedOpen(true);
+                    }}
+                    title="Q-Recap — Kilas Balik Kuartal Personal"
+                    data-testid="dashboard-quarterly-wrapped-btn"
+                    className="h-10 w-full min-w-0 lg:w-auto justify-center border-brand/30 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-brand/60 whitespace-nowrap"
+                  >
+                    <Sparkles size={15} className="text-brand shrink-0" />
+                    <span className="truncate">{tr("dash_q_recap", "Q-Recap")}</span>
+                  </GhostButton>
+                )}
               </>
             ) : (
               <>
@@ -1126,6 +1373,28 @@ export default function Dashboard() {
                   <SlidersHorizontal size={15} className="text-rose-500 shrink-0" />
                   <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
                 </GhostButton>
+
+                {showQRecapMenu && (
+                  <GhostButton
+                    onClick={() => {
+                      const muted = (() => {
+                        try {
+                          return localStorage.getItem("qrapped_sfx_muted") === "1";
+                        } catch {
+                          return false;
+                        }
+                      })();
+                      playQrappedSound("open", { muted });
+                      setWrappedOpen(true);
+                    }}
+                    title="Q-Recap — Kilas Balik Kuartal Personal"
+                    data-testid="dashboard-quarterly-wrapped-btn"
+                    className="h-10 w-full min-w-0 lg:w-auto justify-center border-brand/30 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-brand/60 whitespace-nowrap"
+                  >
+                    <Sparkles size={15} className="text-brand shrink-0" />
+                    <span className="truncate">{tr("dash_q_recap", "Q-Recap")}</span>
+                  </GhostButton>
+                )}
               </>
             )}
             <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
@@ -1133,18 +1402,20 @@ export default function Dashboard() {
         </div>
 
         {hasSalesAccess && mountedModes.sales && (
-          <div className={isSalesMode ? "block" : "hidden"} aria-hidden={!isSalesMode}>
+          <div className={isSalesMode ? "block animate-mode-switch" : "hidden"} aria-hidden={!isSalesMode}>
             <SalesDashboardOverview
               layout={salesWidgetLayout}
               createOpen={newDealOpen}
               onCreateOpenChange={setNewDealOpen}
               onResetLayout={resetSalesLayout}
+              activePipelineId={activeSalesPipelineId}
+              onSelectPipeline={handleSelectSalesPipeline}
             />
           </div>
         )}
 
         {mountedModes.general && (
-        <div className={!isSalesMode ? "space-y-4 sm:space-y-6" : "hidden"} aria-hidden={isSalesMode}>
+        <div className={!isSalesMode ? "space-y-4 sm:space-y-6 animate-mode-switch" : "hidden"} aria-hidden={isSalesMode}>
         {/* ============================================================ */}
         {/* TEAM WORKLOAD & MONTHLY PERFORMANCE SECTION (MOVED TO TOP)   */}
         {/* ============================================================ */}
@@ -1458,13 +1729,15 @@ export default function Dashboard() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-bold uppercase tracking-wider text-sub">
-                    Widget Overview Sales Pipeline
+                    {isB2cSalesMode ? "Widget Overview Booking F&B" : "Widget Overview Sales Pipeline"}
                   </label>
                   <span className="text-[11px] text-sub">Urutkan & pilih tampil</span>
                 </div>
                 <div className="space-y-2.5">
                   {(salesWidgetLayout.order || SALES_WIDGET_KEYS).map((wKey, index, arr) => {
-                    const meta = SALES_DASHBOARD_WIDGET_META[wKey];
+                    const meta = isB2cSalesMode
+                      ? BOOKING_DASHBOARD_WIDGET_META[wKey] || SALES_DASHBOARD_WIDGET_META[wKey]
+                      : SALES_DASHBOARD_WIDGET_META[wKey];
                     if (!meta) return null;
                     const Icon = meta.icon;
                     const isVisible = salesWidgetLayout.visible?.[wKey] !== false;
@@ -1629,8 +1902,9 @@ export default function Dashboard() {
             </div>
 
             <div className="space-y-2.5">
-              {widgetLayout.columns.map((colKey, index) => {
+              {(Array.isArray(widgetLayout.columns) ? widgetLayout.columns : DEFAULT_WIDGET_CONFIG.columns).map((colKey, index) => {
                 const meta = getWidgetLabels(tr)[colKey];
+                if (!meta) return null;
                 const Icon = meta.icon;
                 const isVisible = widgetLayout.visible[colKey] !== false;
                 const isFirst = index === 0;
@@ -1884,6 +2158,15 @@ export default function Dashboard() {
             }}
           />
         </Suspense>
+      )}
+      {wrappedOpen && (
+        <QuarterlyWrappedModal
+          open={wrappedOpen}
+          onOpenChange={setWrappedOpen}
+          onMarkedSeen={markWrappedSeenLocal}
+          userId={me?.user_id || null}
+          initialData={wrappedPrefetchedData}
+        />
       )}
     </div>
   );

@@ -1,5 +1,3 @@
-import { GoogleGenAI, Type } from "@google/genai";
-
 export type SocialPlatform = "instagram" | "tiktok" | "youtube" | "linkedin" | "facebook";
 
 export const SUPPORTED_SOCIAL_PLATFORMS: readonly SocialPlatform[] = [
@@ -88,19 +86,6 @@ export function normalizeSocialPlatform(raw: any): SocialPlatform {
   if (clean === "linkedin" || clean === "li") return "linkedin";
   if (clean === "facebook" || clean === "fb" || clean === "facebook_page") return "facebook";
   return "instagram";
-}
-
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || !apiKey.trim()) return null;
-  return new GoogleGenAI({
-    apiKey: apiKey.trim(),
-    httpOptions: {
-      headers: {
-        "User-Agent": "aistudio-build",
-      },
-    },
-  });
 }
 
 function isAllowedHostForPlatform(platform: SocialPlatform, hostname: string): boolean {
@@ -515,132 +500,6 @@ function sanitizeSourceUrl(rawUri: any): string {
   return "";
 }
 
-async function tryGeminiSearchLookup(
-  platform: SocialPlatform,
-  handle: string,
-  canonicalUrl: string
-): Promise<{
-  found: boolean;
-  name: string | null;
-  bio: string | null;
-  followers: number | null;
-  following: number | null;
-  posts_count: number | null;
-  engagement_rate: number | null;
-  profile_url: string | null;
-  note: string;
-  sources: DataSourceRef[];
-}> {
-  const fallback = {
-    found: false,
-    name: null,
-    bio: null,
-    followers: null,
-    following: null,
-    posts_count: null,
-    engagement_rate: null,
-    profile_url: null,
-    note: "",
-    sources: [] as DataSourceRef[],
-  };
-
-  const ai = getGeminiClient();
-  if (!ai) {
-    return {
-      ...fallback,
-      note: "Pencarian publik otomatis memerlukan konfigurasi GEMINI_API_KEY di server.",
-    };
-  }
-
-  const platformLabel = PLATFORM_DISPLAY_LABELS[platform];
-  const prompt = [
-    `Cari data profil PUBLIK terbaru untuk akun ${platformLabel} dengan handle "${handle}" (URL profil: ${canonicalUrl}) menggunakan Google Search.`,
-    `Aturan ketat:`,
-    `1. Hanya laporkan angka yang BENAR-BENAR ditemukan di hasil pencarian publik. JANGAN PERNAH mengarang, menebak, atau mengestimasi angka.`,
-    `2. Jika metrik tidak ditemukan secara publik, isi dengan null.`,
-    `3. Konversi singkatan seperti 12.5K menjadi 12500 atau 1.2M menjadi 1200000 (bilangan bulat).`,
-    `4. Kembalikan HANYA objek JSON valid tanpa teks tambahan dengan kunci persis berikut:`,
-    `{`,
-    `  "found": boolean,`,
-    `  "display_name": string | null,`,
-    `  "followers": number | null,`,
-    `  "following": number | null,`,
-    `  "posts_count": number | null,`,
-    `  "public_engagement_rate": number | null,`,
-    `  "bio": string | null,`,
-    `  "profile_url": string | null,`,
-    `  "note": string (1 kalimat singkat Bahasa Indonesia tentang data publik yang ditemukan atau kendala visibilitas)`,
-    `}`,
-  ].join("\n");
-
-  try {
-    const response: any = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-      },
-    });
-
-    const text = typeof response?.text === "string" ? response.text : "";
-    const parsed = extractFirstJsonObject(text) || {};
-
-    const chunks = response?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-    const sources: DataSourceRef[] = [];
-    const seen = new Set<string>();
-    for (const chunk of chunks) {
-      const uri = sanitizeSourceUrl(chunk?.web?.uri);
-      if (!uri || seen.has(uri)) continue;
-      seen.add(uri);
-      sources.push({
-        title: String(chunk?.web?.title || new URL(uri).hostname).trim().slice(0, 100),
-        uri,
-      });
-      if (sources.length >= 5) break;
-    }
-
-    let safeProfileUrl: string | null = null;
-    if (typeof parsed.profile_url === "string" && parsed.profile_url.trim()) {
-      try {
-        const u = new URL(parsed.profile_url.trim());
-        if (u.protocol === "https:" && isAllowedHostForPlatform(platform, u.hostname)) {
-          safeProfileUrl = u.toString();
-        }
-      } catch {
-        safeProfileUrl = null;
-      }
-    }
-
-    const followers = parseCompactSocialNumber(parsed.followers);
-    const following = parseCompactSocialNumber(parsed.following);
-    const postsCount = parseCompactSocialNumber(parsed.posts_count);
-    const er = parseNullableFloat(parsed.public_engagement_rate);
-
-    return {
-      found: Boolean(parsed.found || parsed.display_name || followers !== null),
-      name: typeof parsed.display_name === "string" && parsed.display_name.trim()
-        ? parsed.display_name.trim().slice(0, 120)
-        : null,
-      bio: typeof parsed.bio === "string" && parsed.bio.trim()
-        ? parsed.bio.trim().slice(0, 260)
-        : null,
-      followers,
-      following,
-      posts_count: postsCount,
-      engagement_rate: er !== null && er >= 0 && er <= 100 ? er : null,
-      profile_url: safeProfileUrl,
-      note: typeof parsed.note === "string" ? parsed.note.trim().slice(0, 240) : "",
-      sources,
-    };
-  } catch (err: any) {
-    console.warn("[socialPublicSync] Gemini search lookup failed:", err?.message || err);
-    return {
-      ...fallback,
-      note: "Pencarian publik sementara tidak dapat diakses; silakan coba lagi atau isi manual.",
-    };
-  }
-}
-
 export async function lookupPublicSocialProfile(
   rawPlatform: any,
   rawHandle: string
@@ -662,54 +521,31 @@ export async function lookupPublicSocialProfile(
 
   const { handle, slug, profileUrl } = sanitized;
 
-  // Run Layer 1 (direct public fetch) first; if incomplete, run Layer 2 (Gemini Search Grounding)
+  // Direct public profile fetch (zero external AI calls)
   const direct = await tryDirectPublicFetch(platform, profileUrl);
-  const needsEnrichment =
-    direct.followers === null || !direct.name || direct.posts_count === null;
 
-  const searchRes = needsEnrichment
-    ? await tryGeminiSearchLookup(platform, handle, profileUrl)
-    : null;
+  const name = direct.name || handle.replace(/^@/, "");
+  const bio = direct.bio || "";
+  const followers = direct.followers;
+  const following = direct.following;
+  const postsCount = direct.posts_count;
+  const engagementRate = null;
+  const finalProfileUrl = profileUrl;
 
-  const name = direct.name || searchRes?.name || handle.replace(/^@/, "");
-  const bio = direct.bio || searchRes?.bio || "";
-  const followers = direct.followers !== null ? direct.followers : (searchRes?.followers ?? null);
-  const following = direct.following !== null ? direct.following : (searchRes?.following ?? null);
-  const postsCount = direct.posts_count !== null ? direct.posts_count : (searchRes?.posts_count ?? null);
-  const engagementRate = searchRes?.engagement_rate ?? null;
-  const finalProfileUrl = searchRes?.profile_url || profileUrl;
-
-  const sources: DataSourceRef[] = [];
-  const seenUris = new Set<string>();
-  if (direct.source) {
-    seenUris.add(direct.source.uri);
-    sources.push(direct.source);
-  }
-  for (const s of searchRes?.sources || []) {
-    if (!seenUris.has(s.uri)) {
-      seenUris.add(s.uri);
-      sources.push(s);
-    }
-  }
+  const sources: DataSourceRef[] = direct.source ? [direct.source] : [];
 
   let syncStatus: "ok" | "partial" | "error" = "partial";
   let syncNote = "";
 
   if (followers !== null) {
     syncStatus = "ok";
-    syncNote =
-      searchRes?.note ||
-      `Data publik ${PLATFORM_DISPLAY_LABELS[platform]} berhasil ditemukan. Metrik privat (Reach, Saves, Klik Link) dikosongkan hingga Insight diunggah.`;
-  } else if (direct.name || searchRes?.found) {
+    syncNote = `Data publik ${PLATFORM_DISPLAY_LABELS[platform]} berhasil ditemukan. Metrik privat (Reach, Saves, Klik Link) dapat dilengkapi lewat unggah CSV Insights.`;
+  } else if (direct.name) {
     syncStatus = "partial";
-    syncNote =
-      searchRes?.note ||
-      `Profil ditemukan, namun angka followers publik tidak terbuka di indeks pencarian. Anda dapat melengkapinya manual atau lewat upload Insight.`;
+    syncNote = `Profil ditemukan, namun angka followers publik tidak terbuka tanpa login. Anda dapat melengkapinya manual atau lewat unggah CSV Insights.`;
   } else {
     syncStatus = "partial";
-    syncNote =
-      searchRes?.note ||
-      `Platform membatasi akses publik untuk akun ini tanpa login. Anda tetap dapat menyimpan akun lalu mengunggah CSV/screenshot Insights kapan saja.`;
+    syncNote = `Platform membatasi akses publik untuk akun ini tanpa login. Anda tetap dapat menyimpan akun lalu mengunggah CSV Insights kapan saja.`;
   }
 
   return {
@@ -984,95 +820,6 @@ export function extractInsightsFromCsv(
             extractedPosts.length > 0 ? ` dan ${extractedPosts.length} data postingan` : ""
           }. Periksa angka di bawah sebelum menerapkan.`
         : "Kolom metrik standar tidak terdeteksi otomatis di CSV ini. Anda dapat mengisi angkanya secara manual di bawah.",
-  };
-}
-
-export async function extractInsightsFromScreenshot(
-  imageBuffer: Buffer,
-  mimeType: string,
-  platformHint?: string
-): Promise<InsightExtractionResult> {
-  const allowedMimes = ["image/png", "image/jpeg", "image/webp"];
-  if (!allowedMimes.includes(mimeType)) {
-    throw new Error("Format gambar harus PNG, JPG, atau WebP.");
-  }
-
-  const ai = getGeminiClient();
-  if (!ai) {
-    throw new Error("Ekstraksi screenshot memerlukan konfigurasi GEMINI_API_KEY di server.");
-  }
-
-  const prompt = [
-    `Anda adalah asisten analitik media sosial. Baca tangkapan layar (screenshot) halaman Insights / Analytics berikut${
-      platformHint ? ` (perkiraan platform: ${platformHint})` : ""
-    }.`,
-    `Aturan ketat:`,
-    `1. Ekstrak HANYA angka yang benar-benar terlihat jelas di gambar.`,
-    `2. Konversi angka ringkas (misal 12,4 rb / 12.4K -> 12400, 1,2 jt / 1.2M -> 1200000) menjadi bilangan bulat.`,
-    `3. Jika suatu metrik tidak ada di screenshot, WAJIB kembalikan null (JANGAN menebak atau mengestimasi).`,
-    `4. Tulis summary_note singkat 1 kalimat dalam Bahasa Indonesia menjelaskan metrik apa saja yang terbaca.`,
-  ].join("\n");
-
-  const response: any = await ai.models.generateContent({
-    model: "gemini-4-hydrogen",
-    contents: [
-      {
-        inlineData: {
-          mimeType,
-          data: imageBuffer.toString("base64"),
-        },
-      },
-      prompt,
-    ],
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          detected_platform: { type: Type.STRING, nullable: true },
-          detected_handle: { type: Type.STRING, nullable: true },
-          period_label: { type: Type.STRING, nullable: true },
-          followers: { type: Type.NUMBER, nullable: true },
-          reach: { type: Type.NUMBER, nullable: true },
-          impressions: { type: Type.NUMBER, nullable: true },
-          profile_visits: { type: Type.NUMBER, nullable: true },
-          website_clicks: { type: Type.NUMBER, nullable: true },
-          saves: { type: Type.NUMBER, nullable: true },
-          shares: { type: Type.NUMBER, nullable: true },
-          engagement_rate: { type: Type.NUMBER, nullable: true },
-          posts_count: { type: Type.NUMBER, nullable: true },
-          summary_note: { type: Type.STRING },
-        },
-        required: ["summary_note"],
-      },
-    },
-  });
-
-  const text = typeof response?.text === "string" ? response.text : "";
-  const parsed = extractFirstJsonObject(text);
-  if (!parsed || typeof parsed !== "object") {
-    throw new Error("Gagal membaca angka dari screenshot. Pastikan gambar cukup tajam dan menampilkan metrik Insights.");
-  }
-
-  return {
-    source_type: "screenshot",
-    detected_platform: typeof parsed.detected_platform === "string" ? parsed.detected_platform : (platformHint || null),
-    detected_handle: typeof parsed.detected_handle === "string" ? parsed.detected_handle : null,
-    period_label: typeof parsed.period_label === "string" ? parsed.period_label : null,
-    followers: parseCompactSocialNumber(parsed.followers),
-    reach: parseCompactSocialNumber(parsed.reach),
-    impressions: parseCompactSocialNumber(parsed.impressions),
-    profile_visits: parseCompactSocialNumber(parsed.profile_visits),
-    website_clicks: parseCompactSocialNumber(parsed.website_clicks),
-    saves: parseCompactSocialNumber(parsed.saves),
-    shares: parseCompactSocialNumber(parsed.shares),
-    engagement_rate: parseNullableFloat(parsed.engagement_rate),
-    posts_count: parseCompactSocialNumber(parsed.posts_count),
-    extracted_posts: [],
-    summary_note:
-      typeof parsed.summary_note === "string" && parsed.summary_note.trim()
-        ? parsed.summary_note.trim().slice(0, 260)
-        : "Ekstraksi screenshot selesai. Silakan periksa angka sebelum disimpan.",
   };
 }
 

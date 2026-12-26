@@ -74,21 +74,23 @@ const SelectScrollDownButton = React.forwardRef(({ className, ...props }, ref) =
 SelectScrollDownButton.displayName =
   SelectPrimitive.ScrollDownButton.displayName
 
-const SelectContent = React.forwardRef(({ className, children, position = "popper", sideOffset = 6, ...props }, ref) => (
+const SelectContent = React.forwardRef(({ className, children, position = "popper", sideOffset = 6, collisionPadding = 12, ...props }, ref) => (
   <SelectPrimitive.Portal>
     <SelectPrimitive.Content
       ref={ref}
       sideOffset={sideOffset}
+      collisionPadding={collisionPadding}
+      avoidCollisions
       className={cn(
-        "pointer-events-auto relative z-[300] min-w-[10rem] overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-xl shadow-slate-900/12 dark:shadow-black/45 animate-popover-enter",
+        "pointer-events-auto relative z-[300] min-w-[10rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-xl shadow-slate-900/12 dark:shadow-black/45 animate-popover-enter",
         className
       )}
       position={position}
       {...props}>
       <SelectPrimitive.Viewport
         className={cn(
-          "max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5 space-y-0.5",
-          position === "popper" && "w-full min-w-[var(--radix-select-trigger-width)]"
+          "max-h-[min(18rem,calc(var(--radix-select-content-available-height,18rem)-8px))] overflow-y-auto overflow-x-hidden overscroll-contain p-1.5 space-y-0.5",
+          position === "popper" && "w-full min-w-[min(var(--radix-select-trigger-width),calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)]"
         )}>
         {children}
       </SelectPrimitive.Viewport>
@@ -318,7 +320,7 @@ const AppSelect = React.forwardRef(
           aria-label={ariaLabel}
           data-testid={testId}
           style={style}
-          className={cn(!/(?:^|[\s:])w-/.test(cleanClassName) && "w-44 shrink-0", cleanClassName)}
+          className={cn("min-w-0 max-w-full", !/(?:^|[\s:])w-/.test(cleanClassName) && "w-44 shrink-0", cleanClassName)}
         >
           <SelectValue placeholder={placeholder || "Pilih..."} />
         </SelectTrigger>

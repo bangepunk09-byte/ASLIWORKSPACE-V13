@@ -31,6 +31,7 @@ export function invalidateProfileHeaderCache() {
 }
 
 const CACHEABLE_GET_PREFIXES = [
+  "/tasks",
   "/groups/browse",
   "/projects",
   "/boards",
@@ -60,8 +61,10 @@ const CACHEABLE_GET_PREFIXES = [
   "/sales/deals",
   "/sales/reminder-settings",
   "/marketing/overview",
+  "/marketing/social-dashboard",
   "/bookings/overview",
   "/employee-archives",
+  "/document-vault/overview",
 ];
 const GET_CACHE_TTL_MS = 45000;
 const GET_CACHE_MAX_ENTRIES = 180;
@@ -134,13 +137,19 @@ function invalidateAffectedGetCache(reqUrl = "") {
     invalidateApiGetCache("/stats/team");
     invalidateApiGetCache("/projects");
     invalidateApiGetCache("/sales");
+    invalidateApiGetCache("/document-vault");
     return;
   }
   if (clean.startsWith("/sales")) {
     invalidateApiGetCache("/sales");
+    invalidateApiGetCache("/document-vault");
     invalidateApiGetCache("/marketing");
     invalidateApiGetCache("/tasks");
     invalidateApiGetCache("/conversations");
+    return;
+  }
+  if (clean.startsWith("/document-vault")) {
+    invalidateApiGetCache("/document-vault");
     return;
   }
   if (clean.startsWith("/marketing")) {

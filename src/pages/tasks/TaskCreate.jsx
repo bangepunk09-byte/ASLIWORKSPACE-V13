@@ -8,7 +8,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/u
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker, TimePicker } from "../../components/ui/date-picker";
 import RichEditor from "../../components/RichEditor";
-import { inp, UserSelect, MultiUserSelect, PrioritySelect, StatusSelect, LabelPicker, ItemPicker, ColorPicker, AttachmentList, useUploader, ListEditor } from "./fields";
+import { inp, UserSelect, MultiUserSelect, PrioritySelect, StatusSelect, LabelPicker, ItemPicker, ColorPicker, AttachmentList, useUploader, ListEditor, getItemTypesForDivision } from "./fields";
 import { getBoardAssigneeScope, getHumanUsers, isBoardCollaborative } from "./boardScope";
 import { CheckpointPresetBar } from "./Checkpoints";
 import { playSound } from "../../lib/sound";
@@ -56,11 +56,14 @@ const blank = (me, d = {}) => {
   };
 };
 
-function Row({ label, children, hint }) {
+function Row({ label, children, hint, required = false }) {
   return (
     <div className="grid w-full min-w-0 items-start gap-1 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-3">
       <div className="pt-2 min-w-0">
-        <span className="block text-xs font-semibold text-sub">{label}</span>
+        <span className="block text-xs font-semibold text-sub">
+          {label}
+          {required && <span className="ml-0.5 text-[#FF5364]" aria-hidden="true">*</span>}
+        </span>
         {hint && <span className="block text-[10px] text-slate-400 leading-tight">{hint}</span>}
       </div>
       <div className="min-w-0 w-full max-w-full">{children}</div>
@@ -283,6 +286,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
   const [link, setLink] = useState("");
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({ label_ids: false, item_type: false });
   const taskDraftScope = preset?.conversation_id
     ? `task:create:conv:${preset.conversation_id}`
     : preset?.project_id
@@ -332,8 +336,16 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
           list.find((b) => isBoardCollaborative(b));
         resolvedBoardId = linkedProjectBoard?.id || "";
       } else {
-        const myDivBoard = me?.department
-          ? list.find((b) => b.department && b.department.toLowerCase() === String(me.department).toLowerCase() && !isBoardCollaborative(b))
+        const deptLower = String(me?.department || "").trim().toLowerCase();
+        const myDivBoard = deptLower
+          ? list.find(
+              (b) =>
+                b.department &&
+                b.department.toLowerCase() === deptLower &&
+                !isBoardCollaborative(b) &&
+                (String(b.id || "").startsWith("brd_div_") || b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+            ) ||
+            list.find((b) => b.department && b.department.toLowerCase() === deptLower && !isBoardCollaborative(b))
           : null;
         resolvedBoardId = myDivBoard?.id || list[0]?.id || "";
       }
@@ -397,6 +409,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
         ? { ...next, ...savedDraft.value }
         : next;
       setF(mergedDraft);
+      setFieldErrors({ label_ids: false, item_type: false });
       setLink("");
       setMore(false);
       api.get("/boards").then((r) => {
@@ -444,6 +457,19 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
   const submit = async (e) => {
     e?.preventDefault();
     if (!f.title.trim()) return toast.error(tr("task_title_required_err", "Judul tugas wajib diisi"));
+    const missingBrand = !Array.isArray(f.label_ids) || f.label_ids.length === 0;
+    const missingItemType = !String(f.item_type || "").trim();
+    if (missingBrand || missingItemType) {
+      setFieldErrors({ label_ids: missingBrand, item_type: missingItemType });
+      if (missingBrand && missingItemType) {
+        return toast.error(tr("task_brand_item_required_err", "IP / Brand dan Jenis Item wajib diisi"));
+      }
+      if (missingBrand) {
+        return toast.error(tr("task_brand_required_err", "IP / Brand wajib diisi"));
+      }
+      return toast.error(tr("task_item_type_required_err", "Jenis Item wajib diisi"));
+    }
+    setFieldErrors({ label_ids: false, item_type: false });
     setBusy(true);
     try {
       const cpPics = (f.checkpoints || []).map((c) => c?.assignee_id).filter(Boolean);
@@ -489,6 +515,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
       clearTaskCreateDraft();
       clearDraft(taskDraftScope, { userId: me?.user_id });
       setF(applyBoardDefaults(blank(me, defaults), boards));
+      setFieldErrors({ label_ids: false, item_type: false });
       setLink("");
       setMore(false);
       setBusy(false);
@@ -511,6 +538,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                 onClick={() => {
                   clearTaskCreateDraft();
                   setF(applyBoardDefaults(blank(me, defaults), boards));
+                  setFieldErrors({ label_ids: false, item_type: false });
                 }}
                 className="btn-ghost h-8 rounded-full px-3 text-xs font-semibold text-sub hover:text-[#FF5364] transition-colors cursor-pointer"
                 data-testid="task-create-clear-draft-btn"
@@ -581,17 +609,25 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                         ? { ...c, assignee_id: null }
                         : c
                     );
+                    const nextDivItems = getItemTypesForDivision(ws, nextDept);
+                    const currentItemStillValid =
+                      prev.item_type &&
+                      nextDivItems.some(
+                        (it) => String(it?.name || "").trim().toLowerCase() === String(prev.item_type || "").trim().toLowerCase()
+                      );
                     return {
                       ...prev,
                       board_id: bid,
                       project_id: nextProjectId || (isBoardCollaborative(b) ? prev.project_id : ""),
                       department: nextDept,
+                      item_type: currentItemStillValid ? prev.item_type : null,
                       requestor_ids: nextRequestors,
                       assignee_ids: filteredAssignees,
                       assignee_id: filteredAssignees[0] || null,
                       checkpoints: filteredCps
                     };
                   });
+                  setFieldErrors((er) => ({ ...er, item_type: false }));
                 }}
                 className={inp}
                 data-testid="task-board-select"
@@ -601,11 +637,21 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                 )}
                 {boards.filter((b) => !isBoardCollaborative(b)).length > 0 && (
                   <optgroup label={tr("board_group_divisi", "Board Divisi")}>
-                    {boards.filter((b) => !isBoardCollaborative(b)).map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
+                    {boards.filter((b) => !isBoardCollaborative(b)).map((b) => {
+                      const isPrimary =
+                        String(b.id || "").startsWith("brd_div_") ||
+                        b.id === "board_sales_pipeline" ||
+                        b.system_key === "sales_pipeline";
+                      const showDept =
+                        !isPrimary &&
+                        b.department &&
+                        !String(b.name || "").toLowerCase().includes(String(b.department || "").toLowerCase());
+                      return (
+                        <option key={b.id} value={b.id}>
+                          {b.name}{showDept ? ` (${b.department})` : ""}
+                        </option>
+                      );
+                    })}
                   </optgroup>
                 )}
                 {boards.filter((b) => isBoardCollaborative(b)).length > 0 && (
@@ -693,8 +739,48 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
               />
             </Row>
 
-            <Row label={tr("task_field_brand", "IP / Brand")}><LabelPicker value={f.label_ids} onChange={set("label_ids")} department={f.department || activeTargetBoard?.department || ""} testid="task-label-picker" /></Row>
-            <Row label={tr("task_field_item_type", "Jenis Item")}><ItemPicker value={f.item_type} onChange={set("item_type")} department={f.department || activeTargetBoard?.department || ""} testid="task-item-picker" /></Row>
+            <Row label={tr("task_field_brand", "IP / Brand")} required>
+              <div className="space-y-1">
+                <LabelPicker
+                  value={f.label_ids}
+                  onChange={(nextIds) => {
+                    set("label_ids")(nextIds);
+                    if (Array.isArray(nextIds) && nextIds.length > 0) {
+                      setFieldErrors((er) => (er.label_ids ? { ...er, label_ids: false } : er));
+                    }
+                  }}
+                  department={f.department || activeTargetBoard?.department || ""}
+                  error={fieldErrors.label_ids}
+                  testid="task-label-picker"
+                />
+                {fieldErrors.label_ids && (
+                  <p className="px-0.5 text-[11px] font-medium text-[#FF5364]" data-testid="task-label-error">
+                    {tr("task_brand_required_err", "IP / Brand wajib diisi")}
+                  </p>
+                )}
+              </div>
+            </Row>
+            <Row label={tr("task_field_item_type", "Jenis Item")} required>
+              <div className="space-y-1">
+                <ItemPicker
+                  value={f.item_type}
+                  onChange={(nextType) => {
+                    set("item_type")(nextType);
+                    if (String(nextType || "").trim()) {
+                      setFieldErrors((er) => (er.item_type ? { ...er, item_type: false } : er));
+                    }
+                  }}
+                  department={f.department || activeTargetBoard?.department || ""}
+                  error={fieldErrors.item_type}
+                  testid="task-item-picker"
+                />
+                {fieldErrors.item_type && (
+                  <p className="px-0.5 text-[11px] font-medium text-[#FF5364]" data-testid="task-item-error">
+                    {tr("task_item_type_required_err", "Jenis Item wajib diisi")}
+                  </p>
+                )}
+              </div>
+            </Row>
             <Row label={tr("task_field_link_url", "Preview")}>
               <div className="space-y-1.5">
                 <input value={f.link_url} onChange={set("link_url")} placeholder="https://…" className={inp} data-testid="task-link-input" />

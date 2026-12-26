@@ -4,11 +4,12 @@ import { prewarmImages } from "./imagePreloader";
 import { OWNER_CONSOLE_PATH } from "./roomContext";
 import { writeCachedSalesOverview } from "./salesCache";
 import { writeCachedBookingOverview } from "./bookingCache";
-import { writeCachedMarketingOverview } from "./marketingCache";
+import { writeCachedMarketingSocial } from "./marketingCache";
+import { writeCachedLibraryOverview } from "./libraryCache";
+import { writeCachedMiniStudioOverview } from "./miniStudioCache";
 
 // Shared dynamic import loaders so React.lazy routes and hover-prefetching share identical chunks.
 export const routeLoaders = {
-  "__shell__": () => import("../components/Shell"),
   "/login": () => import("../pages/Login"),
   "/": () => import("../pages/Dashboard"),
   "/beranda": () => import("../pages/Beranda"),
@@ -22,11 +23,19 @@ export const routeLoaders = {
   "/schedule": () => import("../pages/Schedule"),
   "/projects": () => import("../pages/Projects"),
   "/marketplace": () => import("../pages/Marketplace"),
+  "/games": () => import("../pages/games/GamesHub"),
+  "/live-quiz": () => import("../pages/games/LiveQuizApp"),
+  "/live-quiz/host": () => import("../pages/games/LiveQuizHost"),
+  "/quiz/join": () => import("../pages/games/LiveQuizJoin"),
   "/archives": () => import("../pages/EmployeeArchives"),
   "/hr": () => import("../pages/hr/HRHub"),
   "/sales": () => import("../pages/sales/SalesPipeline"),
+  "/doc-vault": () => import("../pages/documents/DocumentVault"),
   "/bookings": () => import("../pages/booking/BookingHub"),
   "/marketing": () => import("../pages/marketing/MarketingHub"),
+  "/mini-studio": () => import("../pages/studio/MiniStudioPage"),
+  "/aslistudio": () => import("../pages/asli-studio/AsliStudioConsole"),
+  "/asli-studio": () => import("../pages/asli-studio/AsliStudioConsole"),
   "/settings": () => import("../pages/Settings"),
   "/onboarding": () => import("../pages/Onboarding"),
   "/setup": () => import("../pages/RoomSetupWizard"),
@@ -70,16 +79,6 @@ export function preloadRoute(path) {
 export function preloadInitialRoute(pathname) {
   if (!pathname || typeof pathname !== "string") return;
   const normalized = normalizeRoutePath(pathname);
-  const standaloneRoutes = new Set(["/login", "/setup", "/onboarding", OWNER_CONSOLE_PATH]);
-  const isPublicStandalone =
-    pathname.startsWith("/offer/") ||
-    pathname === "/book" ||
-    pathname.startsWith("/book/") ||
-    pathname === "/formbooking" ||
-    pathname.startsWith("/formbooking/");
-  if (!isPublicStandalone && !standaloneRoutes.has(normalized)) {
-    preloadRoute("__shell__");
-  }
   if (normalized && routeLoaders[normalized]) {
     preloadRoute(normalized);
   }
@@ -152,6 +151,9 @@ export function prefetchRouteData(path) {
     case "/marketplace":
       warm("/marketplace/state");
       break;
+    case "/games":
+      warm("/live-quiz/overview");
+      break;
     case "/archives":
       warm("/employee-archives");
       break;
@@ -177,16 +179,35 @@ export function prefetchRouteData(path) {
         })
         .catch(() => {});
       break;
+    case "/doc-vault":
+      api
+        .get("/document-vault/overview")
+        .then((r) => {
+          if (r?.data) writeCachedLibraryOverview(r.data, null);
+        })
+        .catch(() => {});
+      break;
     case "/marketing":
       api
         .get("/marketing/social-dashboard")
         .then((r) => {
           if (r?.data) {
-            writeCachedMarketingOverview(r.data, null);
+            writeCachedMarketingSocial(r.data, null);
           }
         })
         .catch(() => {});
       break;
+    case "/mini-studio": {
+      const now = new Date();
+      const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      api
+        .get("/mini-studio/overview", { params: { month: monthKey } })
+        .then((r) => {
+          if (r?.data) writeCachedMiniStudioOverview(r.data, null, monthKey);
+        })
+        .catch(() => {});
+      break;
+    }
     case "/bookings":
       api
         .get("/bookings/overview")
@@ -218,7 +239,6 @@ export function preloadWorkspaceEntryRoutes() {
       return;
     }
   }
-  preloadRoute("__shell__");
   preloadRoute("/");
   preloadRoute("/setup");
 }
@@ -239,7 +259,7 @@ export function preloadAllRoutes() {
   // Gently warm only the 3 highest-frequency routes during true browser idle
   // so initial load bandwidth and CPU remain dedicated to the active view.
   // All other routes preload on hover/pointerdown via Sidebar navigation.
-  const coreTargets = ["/", "/messages", "/tasks"];
+  const coreTargets = ["/", "/messages", "/tasks", "/people"];
   const scheduleIdleStart = () => {
     const warmCore = () => {
       coreTargets.forEach((route, idx) => {
