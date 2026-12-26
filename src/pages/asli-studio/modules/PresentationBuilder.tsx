@@ -987,18 +987,7 @@ export default function PresentationBuilder({
           </div>
 
           <div className="flex flex-1 items-center justify-center p-6 overflow-hidden">
-            <div className="relative aspect-video w-full max-w-5xl overflow-hidden rounded-xl shadow-2xl">
-              <div className="h-full w-full">
-                {/* Scaled 1280x720 via CSS container aspect */}
-                <svg viewBox="0 0 1280 720" className="h-full w-full">
-                  <foreignObject x="0" y="0" width="1280" height="720">
-                    <div style={{ width: 1280, height: 720 }}>
-                      {renderSlideElements(data.slides[presenterIdx], false)}
-                    </div>
-                  </foreignObject>
-                </svg>
-              </div>
-            </div>
+            <PresenterScaledStage slide={data.slides[presenterIdx]} renderSlideElements={renderSlideElements} />
           </div>
 
           <div className="flex items-center justify-between border-t border-slate-800 bg-[#101624] px-6 py-3">
@@ -1092,3 +1081,41 @@ export default function PresentationBuilder({
     </div>
   );
 }
+
+function PresenterScaledStage({
+  slide,
+  renderSlideElements,
+}: {
+  slide: PresentationSlide;
+  renderSlideElements: (slide: PresentationSlide, interactive: boolean) => React.ReactNode;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.75);
+
+  useEffect(() => {
+    const update = () => {
+      const el = containerRef.current;
+      if (!el) return;
+      const s = Math.min(el.clientWidth / 1280, el.clientHeight / 720);
+      setScale(Math.max(0.25, s));
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  return (
+    <div ref={containerRef} className="flex h-full w-full items-center justify-center">
+      <div
+        key={slide.id}
+        className="relative overflow-hidden rounded-xl shadow-2xl animate-crossfade"
+        style={{ width: 1280 * scale, height: 720 * scale }}
+      >
+        <div className="origin-top-left" style={{ width: 1280, height: 720, transform: `scale(${scale})` }}>
+          {renderSlideElements(slide, false)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
