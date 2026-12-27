@@ -248,9 +248,11 @@ export default defineConfig(() => {
         'jszip',
         'mammoth',
         'pdfjs-dist',
+        'framer-motion',
       ],
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, 'src'),
         sonner: path.resolve(__dirname, 'src/lib/sonnerCompat.jsx'),
