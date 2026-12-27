@@ -650,7 +650,7 @@ export default function BackupRestorePanel() {
   const metrics = summary
     ? [
         { label: t("backup_metric_chat", "Pesan & Ruang Obrolan"), value: `${summary.conversations || 0} ${t("backup_unit_rooms", "ruang")} · ${summary.messages || 0} ${t("backup_unit_messages", "pesan")}`, icon: MessageCircle, tone: "bg-soft-blue text-blue-700 dark:text-blue-300" },
-        { label: t("backup_metric_tasks", "Tugas & Proyek"), value: `${summary.tasks || 0} ${t("backup_unit_tasks", "tugas")} · ${summary.projects || 0} ${t("backup_unit_projects", "proyek")}`, icon: CheckSquare, tone: "bg-soft-red text-rose-700 dark:text-rose-300" },
+        { label: t("backup_metric_tasks", "Tugas & Project"), value: `${summary.tasks || 0} ${t("backup_unit_tasks", "tugas")} · ${summary.projects || 0} ${t("backup_unit_projects", "project")}`, icon: CheckSquare, tone: "bg-soft-red text-rose-700 dark:text-rose-300" },
         { label: t("backup_metric_users", "Employee & Divisi"), value: `${summary.users || 0} ${t("backup_unit_employees", "employee")} · ${summary.org_units || 0} ${t("backup_unit_units", "unit")}`, icon: Users, tone: "bg-soft-green text-emerald-700 dark:text-emerald-300" },
         { label: t("backup_metric_feed", "Beranda & Polling"), value: `${summary.posts || 0} ${t("backup_unit_posts", "postingan")} · ${summary.polls || 0} ${t("backup_unit_polls", "polling")}`, icon: Newspaper, tone: "bg-soft-purple text-violet-700 dark:text-violet-300" },
         { label: t("backup_metric_boards", "Board & Label"), value: `${summary.boards || 0} ${t("backup_unit_boards", "board")} · ${summary.labels || 0} ${t("backup_unit_labels", "label")}`, icon: FolderKanban, tone: "bg-soft-yellow text-amber-700 dark:text-amber-300" },
@@ -666,7 +666,7 @@ export default function BackupRestorePanel() {
       <Card title={t("backup_summary_card_title", "Data Workspace Saat Ini")} testid="backup-summary-card">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
           <p className="text-xs text-sub">
-            {t("backup_summary_card_desc", "Seluruh data pesan, tugas, proyek, anggota, feed Beranda, struktur divisi, pengaturan branding, dan file terunggah ikut dicadangkan.")}
+            {t("backup_summary_card_desc", "Seluruh data pesan, tugas, project, anggota, feed Beranda, struktur divisi, pengaturan branding, dan file terunggah ikut dicadangkan.")}
           </p>
           <button
             type="button"
@@ -944,7 +944,7 @@ export default function BackupRestorePanel() {
               <div><span className="text-sub">{t("backup_dialog_rooms", "Ruang Obrolan:")}</span> <strong className="text-ink">{pendingRestore.summary.conversations || 0}</strong></div>
               <div><span className="text-sub">{t("backup_dialog_messages", "Pesan:")}</span> <strong className="text-ink">{pendingRestore.summary.messages || 0}</strong></div>
               <div><span className="text-sub">{t("backup_dialog_posts", "Postingan Beranda:")}</span> <strong className="text-ink">{pendingRestore.summary.posts || 0}</strong></div>
-              <div><span className="text-sub">{t("backup_dialog_proj_board", "Proyek / Board:")}</span> <strong className="text-ink">{pendingRestore.summary.projects || 0} / {pendingRestore.summary.boards || 0}</strong></div>
+              <div><span className="text-sub">{t("backup_dialog_proj_board", "Project / Board:")}</span> <strong className="text-ink">{pendingRestore.summary.projects || 0} / {pendingRestore.summary.boards || 0}</strong></div>
             </div>
           )}
 

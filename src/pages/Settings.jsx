@@ -513,7 +513,7 @@ function NotificationPrefs() {
       payload = {
         id: `test_notif_${Date.now()}`,
         title: "Pesan Baru dari Budi Santoso",
-        body: "Halo! Apakah dokumen spesifikasi proyek sudah siap di-review?",
+        body: "Halo! Apakah dokumen spesifikasi project sudah siap di-review?",
         type: "dm",
         category: "messages",
         conversation_id: "conv_circle_user_admin1"

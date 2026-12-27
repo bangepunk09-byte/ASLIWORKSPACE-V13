@@ -18,7 +18,7 @@ export const CIRCLE_FEATURE_CATEGORIES = [
   "Meeting & Jadwal",
   "Fokus & Catatan Kerja",
   "Komunikasi & Beranda",
-  "Proyek, Brand & Konten",
+  "Project, Brand & Konten",
   "Produktivitas & Template",
   "Admin, Drive & Audit"
 ] as const;
@@ -299,7 +299,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
     command: "/meeting-prep",
     category: "Meeting & Jadwal",
     title: "Siapkan Agenda & Brief Meeting",
-    description: "Buat poin agenda rapat otomatis berdasarkan tugas aktif, overdue, dan blocker divisi/proyek.",
+    description: "Buat poin agenda rapat otomatis berdasarkan tugas aktif, overdue, dan blocker divisi/project.",
     template: "/meeting-prep ",
     example: "/meeting-prep Marketing",
     instant: true
@@ -489,13 +489,13 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
     instant: true
   },
 
-  // === 6. PROYEK, BRAND & KONTEN (7 fitur) ===
+  // === 6. PROJECT, BRAND & KONTEN (7 fitur) ===
   {
     id: "proj_create",
     command: "/project-create",
-    category: "Proyek, Brand & Konten",
-    title: "Buat Proyek Baru Langsung",
-    description: "Daftarkan proyek baru ke workspace langsung dari jendela asisten.",
+    category: "Project, Brand & Konten",
+    title: "Buat Project Baru Langsung",
+    description: "Daftarkan project baru ke workspace langsung dari jendela asisten.",
     template: "/project-create ",
     example: "/project-create Campaign Ramadan ASLI RI 2027",
     mutates: true
@@ -503,10 +503,10 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
   {
     id: "proj_health",
     command: "/project-health",
-    aliases: ["kesehatan proyek"],
-    category: "Proyek, Brand & Konten",
-    title: "Monitor Kesehatan Proyek (RAG)",
-    description: "Evaluasi status Sehat/Waspada/Kritis tiap proyek berdasarkan progress vs keterlambatan.",
+    aliases: ["kesehatan project", "kesehatan proyek"],
+    category: "Project, Brand & Konten",
+    title: "Monitor Kesehatan Project (RAG)",
+    description: "Evaluasi status Sehat/Waspada/Kritis tiap project berdasarkan progress vs keterlambatan.",
     template: "/project-health",
     example: "/project-health",
     instant: true
@@ -514,7 +514,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
   {
     id: "proj_brand_report",
     command: "/brand-report",
-    category: "Proyek, Brand & Konten",
+    category: "Project, Brand & Konten",
     title: "Laporan Performa Brand / IP",
     description: "Statistik lengkap tugas aktif, selesai, dan terlambat per brand (ASLI RI, TIXFLY, BANK ABDI, dll).",
     template: "/brand-report",
@@ -525,7 +525,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
     id: "proj_content_matrix",
     command: "/content-matrix",
     aliases: ["jenis item"],
-    category: "Proyek, Brand & Konten",
+    category: "Project, Brand & Konten",
     title: "Matriks Produksi Jenis Item Konten",
     description: "Sebaran volume produksi Feed Post, Reels, Story, Ads, Deck, Proposal, hingga Research.",
     template: "/content-matrix",
@@ -535,7 +535,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
   {
     id: "proj_content_brief",
     command: "/content-brief",
-    category: "Proyek, Brand & Konten",
+    category: "Project, Brand & Konten",
     title: "Generator Brief Kreatif Lengkap",
     description: "Buat kerangka Hook, Key Message, Visual Direction, CTA, dan spesifikasi deliverable konten.",
     template: "/content-brief Reels | ",
@@ -544,7 +544,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
   {
     id: "proj_caption",
     command: "/caption",
-    category: "Proyek, Brand & Konten",
+    category: "Project, Brand & Konten",
     title: "Generator Copywriting & Caption",
     description: "Hasilkan 3 variasi caption kekinian siap posting untuk Instagram, TikTok, dan LinkedIn.",
     template: "/caption ",
@@ -553,7 +553,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
   {
     id: "proj_checklist",
     command: "/checklist",
-    category: "Proyek, Brand & Konten",
+    category: "Project, Brand & Konten",
     title: "Generator Checklist SOP Aktivitas",
     description: "Buat template checklist eksekusi standar untuk launch campaign, event, onboarding, atau QA.",
     template: "/checklist ",
@@ -665,7 +665,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
     command: "/search",
     category: "Admin, Drive & Audit",
     title: "Pencarian Global Lintas Modul",
-    description: "Cari sekaligus di Task, Employee, Proyek, Meeting, Grup Chat, Beranda, dan Drive!",
+    description: "Cari sekaligus di Task, Employee, Project, Meeting, Grup Chat, Beranda, dan Drive!",
     template: "/search ",
     example: "/search Marketing"
   },

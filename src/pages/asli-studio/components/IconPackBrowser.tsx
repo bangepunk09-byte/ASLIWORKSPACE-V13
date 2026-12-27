@@ -285,7 +285,7 @@ const ID_TO_EN_ICON_MAP: Record<string, string> = {
 };
 
 // Built-in offline fallback vector icons so the icon browser NEVER crashes or shows broken boxes
-const OFFLINE_FALLBACK_ICONS: ResolvedVectorIcon[] = [
+export const OFFLINE_FALLBACK_ICONS: ResolvedVectorIcon[] = [
   {
     id: "lucide:scan-face",
     prefix: "lucide",
@@ -409,7 +409,7 @@ const ICONIFY_HOSTS = [
 const ICON_CACHE_STORAGE_KEY = "aslistudio_icon_vec_cache_v1";
 const ICON_CACHE_MAX_ITEMS = 120;
 
-const searchResultCache = new Map<string, string[]>();
+export const searchResultCache = new Map<string, string[]>();
 const iconVectorCache = new Map<string, ResolvedVectorIcon>();
 
 // Seed offline fallbacks into cache only as a fallback reference map
@@ -457,7 +457,7 @@ function schedulePersistIconCache(): void {
   }, 400);
 }
 
-function getCachedVectorsForIds(iconIds: string[]): {
+export function getCachedVectorsForIds(iconIds: string[]): {
   cached: ResolvedVectorIcon[];
   missingCount: number;
 } {
@@ -476,7 +476,7 @@ function getCachedVectorsForIds(iconIds: string[]): {
 
 hydrateIconCacheFromStorage();
 
-function sanitizeSvgFragment(rawBody: string): string {
+export function sanitizeSvgFragment(rawBody: string): string {
   const wrapped = `<svg xmlns="http://www.w3.org/2000/svg">${rawBody || ""}</svg>`;
   const clean = DOMPurify.sanitize(wrapped, {
     USE_PROFILES: { svg: true, svgFilters: true },
@@ -497,7 +497,7 @@ function normalizeIconSearchQuery(raw: string): string {
   return clean;
 }
 
-async function fetchJsonWithFailover(path: string, signal?: AbortSignal): Promise<any> {
+export async function fetchJsonWithFailover(path: string, signal?: AbortSignal): Promise<any> {
   let lastErr: unknown = null;
   for (const host of ICONIFY_HOSTS) {
     try {
@@ -512,7 +512,7 @@ async function fetchJsonWithFailover(path: string, signal?: AbortSignal): Promis
   throw lastErr || new Error("Iconify unavailable");
 }
 
-async function fetchIconVectorsBatch(
+export async function fetchIconVectorsBatch(
   iconIds: string[],
   signal?: AbortSignal
 ): Promise<ResolvedVectorIcon[]> {

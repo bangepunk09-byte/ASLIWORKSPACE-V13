@@ -458,7 +458,7 @@ function buildStarterTemplateQuiz(tenantId: string): LiveQuiz {
     questions: [
       {
         id: "q_starter_1",
-        question_text: "Apa kunci utama kolaborasi tim yang efektif dalam proyek lintas divisi?",
+        question_text: "Apa kunci utama kolaborasi tim yang efektif dalam project lintas divisi?",
         question_type: "multiple_choice",
         points: 1000,
         timer_duration: 20,
@@ -469,7 +469,7 @@ function buildStarterTemplateQuiz(tenantId: string): LiveQuiz {
           { id: "q1_a", answer_text: "Komunikasi transparan & target jelas", is_correct: true, answer_order: 0 },
           { id: "q1_b", answer_text: "Bekerja sendiri tanpa update progres", is_correct: false, answer_order: 1 },
           { id: "q1_c", answer_text: "Menunda feedback hingga akhir tahun", is_correct: false, answer_order: 2 },
-          { id: "q1_d", answer_text: "Menghindari dokumentasi proyek", is_correct: false, answer_order: 3 },
+          { id: "q1_d", answer_text: "Menghindari dokumentasi project", is_correct: false, answer_order: 3 },
         ],
         accepted_answers: [],
         case_sensitive: false,

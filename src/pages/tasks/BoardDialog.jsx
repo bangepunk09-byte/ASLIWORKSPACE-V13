@@ -218,7 +218,7 @@ export default function BoardDialog({ board, onClose, onSaved }) {
           ? "Nama & pengaturan board divisi berhasil disimpan"
           : isDepartmentBoard
           ? t("board_div_saved_toast", `Board divisi ${f.department} berhasil disimpan`)
-          : t("board_saved_toast", "Board proyek kolaborasi berhasil disimpan")
+          : t("board_saved_toast", "Board project kolaborasi berhasil disimpan")
       );
       onSaved(data);
       onClose();
@@ -265,8 +265,8 @@ export default function BoardDialog({ board, onClose, onSaved }) {
               {isOfficialDiv
                 ? `Board utama divisi ${board.department || ""} — ubah nama tampilan, deskripsi, atau warna tema board.`
                 : isDepartmentBoard
-                ? "Board khusus divisi tertentu — seluruh anggota divisi otomatis tergabung dan tidak masuk daftar Proyek."
-                : "Board kolaborasi lintas divisi & otomatis masuk ke daftar Proyek."}
+                ? "Board khusus divisi tertentu — seluruh anggota divisi otomatis tergabung dan tidak masuk daftar Project."
+                : "Board kolaborasi lintas divisi & otomatis masuk ke daftar Project."}
             </span>
           </p>
         </DialogHeader>
@@ -311,10 +311,10 @@ export default function BoardDialog({ board, onClose, onSaved }) {
                   <FolderKanban size={16} className={`mt-0.5 shrink-0 ${!isDepartmentBoard ? "text-brand" : "text-sub"}`} />
                   <span className="min-w-0">
                     <span className="block text-xs font-bold text-ink">
-                      {t("board_type_collab_title", "Kolaborasi / Proyek")}
+                      {t("board_type_collab_title", "Kolaborasi / Project")}
                     </span>
                     <span className="block text-[11px] leading-snug text-sub mt-0.5">
-                      Lintas divisi &amp; masuk menu Proyek
+                      Lintas divisi &amp; masuk menu Project
                     </span>
                   </span>
                 </button>
@@ -342,7 +342,7 @@ export default function BoardDialog({ board, onClose, onSaved }) {
             <label className="mb-1 block text-xs font-semibold text-sub">
               {isDepartmentBoard
                 ? t("board_div_name_label", "Nama Board Divisi *")
-                : t("board_name_label", "Nama Board / Proyek *")}
+                : t("board_name_label", "Nama Board / Project *")}
             </label>
             <input
               value={f.name}

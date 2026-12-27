@@ -165,6 +165,58 @@ export function registerAsliStudioRoutes(
       process.env.ASLI_STUDIO_AI_IMAGE_ENDPOINT && process.env.ASLI_STUDIO_AI_IMAGE_KEY
     );
 
+    const buildProjectMiniPreview = (p: any) => {
+      if (p?.thumbnail_meta?.preview_url) return null;
+      const artboards = Array.isArray(p?.data?.artboards) ? p.data.artboards : [];
+      const firstAb = artboards[0];
+      if (!firstAb || !firstAb.width || !firstAb.height) return null;
+      const rawNodes = Array.isArray(p?.data?.nodes) ? p.data.nodes : [];
+      const nodes = rawNodes
+        .filter((n: any) => n && n.artboardId === firstAb.id && !n.hidden)
+        .slice(0, 40)
+        .map((n: any) => {
+          const safeSrc =
+            typeof n.src === "string" && n.src.length <= 280000 ? n.src : undefined;
+          return {
+            id: n.id,
+            type: n.type,
+            x: n.x || 0,
+            y: n.y || 0,
+            width: n.width || 0,
+            height: n.height || 0,
+            rotation: n.rotation || 0,
+            opacity: n.opacity ?? 1,
+            fill: n.fill,
+            strokeColor: n.strokeColor,
+            strokeWidth: n.strokeWidth,
+            cornerRadius: n.cornerRadius,
+            text: typeof n.text === "string" ? n.text.slice(0, 220) : undefined,
+            fontSize: n.fontSize,
+            fontWeight: n.fontWeight,
+            fontFamily: n.fontFamily,
+            fontStyle: n.fontStyle,
+            textAlign: n.textAlign,
+            lineHeight: n.lineHeight,
+            letterSpacing: n.letterSpacing,
+            textTransform: n.textTransform,
+            textBgColor: n.textBgColor,
+            src: safeSrc,
+            svgBody: typeof n.svgBody === "string" && n.svgBody.length <= 8000 ? n.svgBody : undefined,
+            svgViewBox: n.svgViewBox,
+            flipX: Boolean(n.flipX),
+            flipY: Boolean(n.flipY),
+          };
+        });
+      return {
+        artboard: {
+          width: firstAb.width,
+          height: firstAb.height,
+          background: firstAb.background,
+        },
+        nodes,
+      };
+    };
+
     const projects = (db.asli_studio_projects || []).map((p: any) => ({
       id: p.id,
       name: p.name,
@@ -174,6 +226,7 @@ export function registerAsliStudioRoutes(
       trashed: Boolean(p.trashed),
       trashed_at: p.trashed_at || null,
       thumbnail_meta: p.thumbnail_meta || null,
+      mini_preview: buildProjectMiniPreview(p),
       share_settings: p.share_settings || { visibility: "workspace", allow_comments: true },
       versions_count: Array.isArray(p.versions) ? p.versions.length : 0,
       comments_count: Array.isArray(p.comments) ? p.comments.length : 0,
@@ -354,7 +407,7 @@ export function registerAsliStudioRoutes(
 
     const project = (db.asli_studio_projects || []).find((p: any) => p.id === req.params.id);
     if (!project) {
-      return res.status(404).json({ detail: "Proyek tidak ditemukan." });
+      return res.status(404).json({ detail: "Project tidak ditemukan." });
     }
     res.json(project);
   });
@@ -367,12 +420,12 @@ export function registerAsliStudioRoutes(
     if (!VALID_MODULES.has(moduleType)) {
       return res.status(400).json({ detail: "Modul studio tidak valid." });
     }
-    const name = cleanStr(req.body?.name, 140, "Proyek Tanpa Judul");
+    const name = cleanStr(req.body?.name, 140, "Project Tanpa Judul");
     const folderId = req.body?.folder_id ? cleanStr(req.body.folder_id, 80) : null;
     const rawData = req.body?.data ?? {};
     const serializedSize = JSON.stringify(rawData).length;
     if (serializedSize > 8 * 1024 * 1024) {
-      return res.status(413).json({ detail: "Ukuran data proyek melebihi batas 8MB." });
+      return res.status(413).json({ detail: "Ukuran data project melebihi batas 8MB." });
     }
 
     const now = new Date().toISOString();
@@ -422,7 +475,7 @@ export function registerAsliStudioRoutes(
 
     const idx = (db.asli_studio_projects || []).findIndex((p: any) => p.id === req.params.id);
     if (idx === -1) {
-      return res.status(404).json({ detail: "Proyek tidak ditemukan." });
+      return res.status(404).json({ detail: "Project tidak ditemukan." });
     }
     const proj = db.asli_studio_projects[idx];
 
@@ -455,7 +508,7 @@ export function registerAsliStudioRoutes(
     if (req.body?.data !== undefined) {
       const serializedSize = JSON.stringify(req.body.data).length;
       if (serializedSize > 8 * 1024 * 1024) {
-        return res.status(413).json({ detail: "Ukuran data proyek melebihi batas 8MB." });
+        return res.status(413).json({ detail: "Ukuran data project melebihi batas 8MB." });
       }
       proj.data = req.body.data;
     }
@@ -472,7 +525,7 @@ export function registerAsliStudioRoutes(
 
     const source = (db.asli_studio_projects || []).find((p: any) => p.id === req.params.id);
     if (!source) {
-      return res.status(404).json({ detail: "Proyek tidak ditemukan." });
+      return res.status(404).json({ detail: "Project tidak ditemukan." });
     }
     const now = new Date().toISOString();
     const copy = {
@@ -499,7 +552,7 @@ export function registerAsliStudioRoutes(
     const permanent = String(req.query.permanent || "") === "true";
     const idx = (db.asli_studio_projects || []).findIndex((p: any) => p.id === req.params.id);
     if (idx === -1) {
-      return res.status(404).json({ detail: "Proyek tidak ditemukan." });
+      return res.status(404).json({ detail: "Project tidak ditemukan." });
     }
     if (permanent || db.asli_studio_projects[idx].trashed) {
       db.asli_studio_projects.splice(idx, 1);
@@ -516,7 +569,7 @@ export function registerAsliStudioRoutes(
     if (!reqUser) return;
 
     const proj = (db.asli_studio_projects || []).find((p: any) => p.id === req.params.id);
-    if (!proj) return res.status(404).json({ detail: "Proyek tidak ditemukan." });
+    if (!proj) return res.status(404).json({ detail: "Project tidak ditemukan." });
 
     const label = cleanStr(req.body?.label, 80, `Snapshot ${new Date().toLocaleTimeString("id-ID")}`);
     const snap = {
@@ -538,7 +591,7 @@ export function registerAsliStudioRoutes(
     if (!reqUser) return;
 
     const proj = (db.asli_studio_projects || []).find((p: any) => p.id === req.params.id);
-    if (!proj) return res.status(404).json({ detail: "Proyek tidak ditemukan." });
+    if (!proj) return res.status(404).json({ detail: "Project tidak ditemukan." });
 
     const text = cleanStr(req.body?.text, 800);
     if (!text) return res.status(400).json({ detail: "Isi komentar tidak boleh kosong." });
@@ -572,7 +625,7 @@ export function registerAsliStudioRoutes(
       name: cleanStr(req.body?.name, 120, "Template Kustom"),
       module: moduleType,
       category: cleanStr(req.body?.category, 64, "Kustom"),
-      description: cleanStr(req.body?.description, 240, "Template tersimpan dari proyek ASLI Studio"),
+      description: cleanStr(req.body?.description, 240, "Template tersimpan dari project ASLI Studio"),
       accent: cleanStr(req.body?.accent, 24, "#0F172A"),
       data: req.body?.data ?? {},
       is_custom: true,

@@ -52,6 +52,7 @@ import { readCachedLibraryOverview, writeCachedLibraryOverview } from "../../lib
 import { useSmoothExpandWidth } from "../../lib/useSmoothExpandWidth";
 import { Avatar, ExpandWidthButton, PageHeader } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
+import { SortableTh, compareSortValues } from "../../components/SortableTh";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 
 const DIVISION_TABS = [
@@ -1137,6 +1138,7 @@ export default function DocumentVault() {
   const [pipelineFilter, setPipelineFilter] = useState("all");
   const [clientStatusFilter, setClientStatusFilter] = useState("all");
   const [clientSort, setClientSort] = useState("value_desc");
+  const [docTableSort, setDocTableSort] = useState({ key: "date", dir: "desc" });
   const [docCategoryFilter, setDocCategoryFilter] = useState("all");
   const [docStatusFilter, setDocStatusFilter] = useState("all");
   const [docViewMode, setDocViewMode] = useState("table"); // "table" | "grid"
@@ -1146,10 +1148,23 @@ export default function DocumentVault() {
   const [deletingId, setDeletingId] = useState("");
   const [exportingExcel, setExportingExcel] = useState(false);
 
+  // Sync clickable header sort state with the existing clientSort dropdown
+  const clientHeaderSort = useMemo(() => {
+    const [rawKey, rawDir] = String(clientSort || "value_desc").split("_");
+    if (rawKey === "first" && clientSort.startsWith("first_deal_")) {
+      return { key: "first_deal", dir: clientSort.endsWith("_asc") ? "asc" : "desc" };
+    }
+    return { key: rawKey, dir: rawDir === "asc" ? "asc" : "desc" };
+  }, [clientSort]);
+
+  const handleClientHeaderSort = useCallback((nextSort) => {
+    setClientSort(`${nextSort.key}_${nextSort.dir}`);
+  }, []);
+
   // Reset progressive render window whenever active tab/filters/sort change
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_ROWS);
-  }, [activeTab, pipelineFilter, clientStatusFilter, clientSort, docCategoryFilter, docStatusFilter, deferredQuery]);
+  }, [activeTab, pipelineFilter, clientStatusFilter, clientSort, docTableSort, docCategoryFilter, docStatusFilter, deferredQuery]);
 
   // Sync URL query param when tab changes
   const handleTabChange = useCallback((nextTab) => {
@@ -1288,18 +1303,44 @@ export default function DocumentVault() {
     list = [...list].sort((a, b) => {
       switch (clientSort) {
         case "tenure_desc":
-          return (b.tenure_days || 0) - (a.tenure_days || 0);
+          return compareSortValues(a.tenure_days, b.tenure_days, "desc", "number");
         case "tenure_asc":
-          return (a.tenure_days || 0) - (b.tenure_days || 0);
+          return compareSortValues(a.tenure_days, b.tenure_days, "asc", "number");
         case "first_deal_asc":
-          return String(a.first_deal_date || "9999").localeCompare(String(b.first_deal_date || "9999"));
+          return compareSortValues(a.first_deal_date, b.first_deal_date, "asc", "date");
         case "first_deal_desc":
-          return String(b.first_deal_date || "").localeCompare(String(a.first_deal_date || ""));
+          return compareSortValues(a.first_deal_date, b.first_deal_date, "desc", "date");
         case "name_asc":
-          return (a.company_name || "").localeCompare(b.company_name || "");
+          return compareSortValues(a.company_name, b.company_name, "asc");
+        case "name_desc":
+          return compareSortValues(a.company_name, b.company_name, "desc");
+        case "status_asc":
+          return compareSortValues(a.latest_stage_label || a.status_group, b.latest_stage_label || b.status_group, "asc");
+        case "status_desc":
+          return compareSortValues(a.latest_stage_label || a.status_group, b.latest_stage_label || b.status_group, "desc");
+        case "owner_asc":
+          return compareSortValues(a.owner_name, b.owner_name, "asc");
+        case "owner_desc":
+          return compareSortValues(a.owner_name, b.owner_name, "desc");
+        case "docs_asc":
+          return compareSortValues(
+            (a.legal_doc_count || 0) + (a.finance_doc_count || 0),
+            (b.legal_doc_count || 0) + (b.finance_doc_count || 0),
+            "asc",
+            "number"
+          );
+        case "docs_desc":
+          return compareSortValues(
+            (a.legal_doc_count || 0) + (a.finance_doc_count || 0),
+            (b.legal_doc_count || 0) + (b.finance_doc_count || 0),
+            "desc",
+            "number"
+          );
+        case "value_asc":
+          return compareSortValues(a.total_deal_value, b.total_deal_value, "asc", "number");
         case "value_desc":
         default:
-          return (b.total_deal_value || 0) - (a.total_deal_value || 0);
+          return compareSortValues(a.total_deal_value, b.total_deal_value, "desc", "number");
       }
     });
     return list;
@@ -1331,7 +1372,7 @@ export default function DocumentVault() {
 
   const filteredDocs = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
-    return activeRawDocs.filter((d) => {
+    const list = activeRawDocs.filter((d) => {
       if (pipelineFilter !== "all" && d.pipeline_id && d.pipeline_id !== pipelineFilter) {
         return false;
       }
@@ -1351,7 +1392,17 @@ export default function DocumentVault() {
         (d.note || "").toLowerCase().includes(q)
       );
     });
-  }, [activeRawDocs, pipelineFilter, docCategoryFilter, docStatusFilter, deferredQuery]);
+    return [...list].sort((a, b) => {
+      const { key, dir } = docTableSort;
+      if (key === "name") return compareSortValues(a.name, b.name, dir);
+      if (key === "category") return compareSortValues(a.doc_category, b.doc_category, dir);
+      if (key === "client") return compareSortValues(a.company_name || a.deal_title, b.company_name || b.deal_title, dir);
+      if (key === "amount") return compareSortValues(a.amount ?? a.invoice_amount ?? a.deal_value, b.amount ?? b.invoice_amount ?? b.deal_value, dir, "number");
+      if (key === "status") return compareSortValues(a.status_label || a.status, b.status_label || b.status, dir);
+      if (key === "uploader") return compareSortValues(a.uploaded_by_name, b.uploaded_by_name, dir);
+      return compareSortValues(a.uploaded_at || a.created_at, b.uploaded_at || b.created_at, dir, "date");
+    });
+  }, [activeRawDocs, pipelineFilter, docCategoryFilter, docStatusFilter, deferredQuery, docTableSort]);
 
   const visibleDocs = useMemo(
     () => filteredDocs.slice(0, visibleCount),
@@ -1867,11 +1918,13 @@ export default function DocumentVault() {
                 className="w-48"
               >
                 <option value="value_desc">Nilai Deal Tertinggi</option>
+                <option value="value_asc">Nilai Deal Terendah</option>
                 <option value="tenure_desc">Kerja Sama Terlama</option>
                 <option value="tenure_asc">Kerja Sama Terbaru</option>
                 <option value="first_deal_asc">Deal Pertama Terlama</option>
                 <option value="first_deal_desc">Deal Pertama Terbaru</option>
                 <option value="name_asc">Nama Klien (A–Z)</option>
+                <option value="name_desc">Nama Klien (Z–A)</option>
               </AppSelect>
             </>
           ) : (
@@ -2011,13 +2064,13 @@ export default function DocumentVault() {
                 <table className="w-full min-w-[920px] border-collapse text-left">
                   <thead>
                     <tr className="border-b border-border bg-surface2/45 text-[11px] font-semibold text-sub">
-                      <th className="py-3 pl-5 pr-3">Klien & Kontak</th>
-                      <th className="px-3 py-3">Status & Stage</th>
-                      <th className="px-3 py-3">Pertama Deal</th>
-                      <th className="px-3 py-3">Lama Kerja Sama</th>
-                      <th className="px-3 py-3 text-right">Nilai Deal</th>
-                      <th className="px-3 py-3">PIC Sales</th>
-                      <th className="px-3 py-3 text-right">Berkas</th>
+                      <SortableTh label="Klien & Kontak" sortKey="name" sort={clientHeaderSort} onSort={handleClientHeaderSort} className="py-3 pl-5 pr-3" />
+                      <SortableTh label="Status & Stage" sortKey="status" sort={clientHeaderSort} onSort={handleClientHeaderSort} className="px-3 py-3" />
+                      <SortableTh label="Pertama Deal" sortKey="first_deal" sort={clientHeaderSort} onSort={handleClientHeaderSort} defaultDir="asc" className="px-3 py-3" />
+                      <SortableTh label="Lama Kerja Sama" sortKey="tenure" sort={clientHeaderSort} onSort={handleClientHeaderSort} defaultDir="desc" className="px-3 py-3" />
+                      <SortableTh label="Nilai Deal" sortKey="value" sort={clientHeaderSort} onSort={handleClientHeaderSort} defaultDir="desc" align="right" className="px-3 py-3" />
+                      <SortableTh label="PIC Sales" sortKey="owner" sort={clientHeaderSort} onSort={handleClientHeaderSort} className="px-3 py-3" />
+                      <SortableTh label="Berkas" sortKey="docs" sort={clientHeaderSort} onSort={handleClientHeaderSort} defaultDir="desc" align="right" className="px-3 py-3" />
                       <th className="py-3 pl-3 pr-5 text-right">Aksi</th>
                     </tr>
                   </thead>
@@ -2197,14 +2250,14 @@ export default function DocumentVault() {
               <table className="w-full min-w-[920px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-border bg-surface2/45 text-[11px] font-semibold text-sub">
-                    <th className="py-3 pl-5 pr-3">Nama Dokumen</th>
-                    <th className="px-3 py-3">Kategori & Versi</th>
-                    <th className="px-3 py-3">Klien & Deal</th>
+                    <SortableTh label="Nama Dokumen" sortKey="name" sort={docTableSort} onSort={setDocTableSort} className="py-3 pl-5 pr-3" />
+                    <SortableTh label="Kategori & Versi" sortKey="category" sort={docTableSort} onSort={setDocTableSort} className="px-3 py-3" />
+                    <SortableTh label="Klien & Deal" sortKey="client" sort={docTableSort} onSort={setDocTableSort} className="px-3 py-3" />
                     {activeTab === "finance" && (
-                      <th className="px-3 py-3 text-right">Nilai / Tagihan</th>
+                      <SortableTh label="Nilai / Tagihan" sortKey="amount" sort={docTableSort} onSort={setDocTableSort} defaultDir="desc" align="right" className="px-3 py-3" />
                     )}
-                    <th className="px-3 py-3">Status</th>
-                    <th className="px-3 py-3">Disubmit Oleh</th>
+                    <SortableTh label="Status" sortKey="status" sort={docTableSort} onSort={setDocTableSort} className="px-3 py-3" />
+                    <SortableTh label="Disubmit Oleh" sortKey="uploader" sort={docTableSort} onSort={setDocTableSort} className="px-3 py-3" />
                     <th className="py-3 pl-3 pr-5 text-right">Aksi</th>
                   </tr>
                 </thead>

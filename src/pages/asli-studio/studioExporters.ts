@@ -69,8 +69,10 @@ function buildVectorIconSvgMarkup(
     paintValue = `url(#${gradId})`;
   }
 
+  const isPattern = /<pattern\b/i.test(safeBody);
+  const aspectAttr = isPattern ? ' preserveAspectRatio="xMidYMid slice"' : "";
   const coloredBody = safeBody.replace(/currentColor/gi, paintValue);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(1, Math.round(widthPx))}" height="${Math.max(1, Math.round(heightPx))}" viewBox="${viewBox}" fill="${paintValue}" color="${solidColor}">${defs}${coloredBody}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(1, Math.round(widthPx))}" height="${Math.max(1, Math.round(heightPx))}" viewBox="${viewBox}"${aspectAttr} fill="${paintValue}" color="${solidColor}">${defs}${coloredBody}</svg>`;
 }
 
 function resolveStudioSrc(raw?: string): string {
@@ -443,18 +445,37 @@ export async function renderArtboardToCanvas(
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(artboard.width * scale);
   canvas.height = Math.round(artboard.height * scale);
-  const ctx = canvas.getContext("2d")!;
-  ctx.scale(scale, scale);
+  const mainCtx = canvas.getContext("2d")!;
+  mainCtx.scale(scale, scale);
 
   if (!options.transparentBg) {
-    ctx.fillStyle = applyCanvasFill(ctx, artboard.background, artboard.width, artboard.height);
-    ctx.fillRect(0, 0, artboard.width, artboard.height);
+    mainCtx.fillStyle = applyCanvasFill(mainCtx, artboard.background, artboard.width, artboard.height);
+    mainCtx.fillRect(0, 0, artboard.width, artboard.height);
   }
 
+  const usedMaskIds = new Set(artNodes.map((n) => n.clippedToId).filter(Boolean) as string[]);
+
   for (const node of artNodes) {
+    if (node.isMask && usedMaskIds.has(node.id)) continue;
+
+    const iconMaskNode =
+      node.clippedToId
+        ? nodes.find((n) => n.id === node.clippedToId && n.artboardId === artboard.id && n.type === "icon" && Boolean(n.svgBody))
+        : undefined;
+
+    let offCanvas: HTMLCanvasElement | null = null;
+    let ctx: CanvasRenderingContext2D = mainCtx;
+    if (iconMaskNode) {
+      offCanvas = document.createElement("canvas");
+      offCanvas.width = canvas.width;
+      offCanvas.height = canvas.height;
+      ctx = offCanvas.getContext("2d")!;
+      ctx.scale(scale, scale);
+    }
+
     ctx.save();
 
-    if (node.clippedToId) {
+    if (node.clippedToId && !iconMaskNode) {
       const maskNode = nodes.find((n) => n.id === node.clippedToId && n.artboardId === artboard.id);
       if (maskNode) {
         ctx.translate(maskNode.x + maskNode.width / 2, maskNode.y + maskNode.height / 2);
@@ -467,8 +488,8 @@ export async function renderArtboardToCanvas(
       }
     }
 
-    ctx.globalAlpha = node.opacity ?? 1;
-    ctx.globalCompositeOperation = node.blendMode || "source-over";
+    ctx.globalAlpha = iconMaskNode ? (node.opacity ?? 1) : (node.opacity ?? 1);
+    ctx.globalCompositeOperation = iconMaskNode ? "source-over" : (node.blendMode || "source-over");
     ctx.translate(node.x + node.width / 2, node.y + node.height / 2);
     if (node.rotation) ctx.rotate((node.rotation * Math.PI) / 180);
     ctx.scale(node.flipX ? -1 : 1, node.flipY ? -1 : 1);
@@ -807,6 +828,32 @@ export async function renderArtboardToCanvas(
     }
 
     ctx.restore();
+
+    if (offCanvas && iconMaskNode) {
+      const maskSvg = buildVectorIconSvgMarkup(
+        { ...iconMaskNode, fill: { type: "solid", color: "#000000" } },
+        `ic_msk_${iconMaskNode.id}`,
+        Math.max(128, Math.round(iconMaskNode.width * scale * 2)),
+        Math.max(128, Math.round(iconMaskNode.height * scale * 2))
+      );
+      const maskImg = await loadImageSafe(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(maskSvg)}`);
+      if (maskImg) {
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-in";
+        ctx.globalAlpha = 1;
+        ctx.translate(iconMaskNode.x + iconMaskNode.width / 2, iconMaskNode.y + iconMaskNode.height / 2);
+        if (iconMaskNode.rotation) ctx.rotate((iconMaskNode.rotation * Math.PI) / 180);
+        ctx.scale(iconMaskNode.flipX ? -1 : 1, iconMaskNode.flipY ? -1 : 1);
+        ctx.translate(-iconMaskNode.width / 2, -iconMaskNode.height / 2);
+        ctx.drawImage(maskImg, 0, 0, iconMaskNode.width, iconMaskNode.height);
+        ctx.restore();
+      }
+      mainCtx.save();
+      mainCtx.setTransform(1, 0, 0, 1, 0, 0);
+      mainCtx.globalCompositeOperation = node.blendMode || "source-over";
+      mainCtx.drawImage(offCanvas, 0, 0);
+      mainCtx.restore();
+    }
   }
 
   return canvas;
@@ -818,7 +865,7 @@ function buildSvgMaskElement(mask: GraphicNode, clipId: string): string {
   const transform = `translate(${cx} ${cy}) rotate(${mask.rotation || 0}) scale(${mask.flipX ? -1 : 1} ${mask.flipY ? -1 : 1}) translate(${-mask.width / 2} ${-mask.height / 2})`;
   let shape = "";
   if (mask.type === "circle") {
-    shape = `<ellipse cx="${mask.width / 2}" cy="${mask.height / 2}" rx="${mask.width / 2}" ry="${mask.height / 2}" />`;
+    shape = `<ellipse cx="${mask.width / 2}" cy="${mask.height / 2}" rx="${mask.width / 2}" ry="${mask.height / 2}" transform="${transform}" />`;
   } else if (mask.type === "polygon") {
     const sides = Math.max(3, mask.polygonSides ?? 6);
     const pts = Array.from({ length: sides })
@@ -827,7 +874,7 @@ function buildSvgMaskElement(mask: GraphicNode, clipId: string): string {
         return `${(mask.width / 2 + (mask.width / 2) * Math.cos(a)).toFixed(1)},${(mask.height / 2 + (mask.height / 2) * Math.sin(a)).toFixed(1)}`;
       })
       .join(" ");
-    shape = `<polygon points="${pts}" />`;
+    shape = `<polygon points="${pts}" transform="${transform}" />`;
   } else if (mask.type === "star") {
     const outerR = Math.min(mask.width, mask.height) / 2;
     const innerR = outerR * 0.44;
@@ -838,18 +885,26 @@ function buildSvgMaskElement(mask: GraphicNode, clipId: string): string {
         return `${(mask.width / 2 + r * Math.cos(a)).toFixed(1)},${(mask.height / 2 + r * Math.sin(a)).toFixed(1)}`;
       })
       .join(" ");
-    shape = `<polygon points="${pts}" />`;
+    shape = `<polygon points="${pts}" transform="${transform}" />`;
   } else if (mask.type === "path" && mask.points && mask.points.length >= 3) {
     const d =
       mask.points
-        .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${(pt.x * mask.width).toFixed(1)} ${(pt.y * mask.height).toFixed(1)}`)
+        .map((pt, idx) => {
+          const px = (pt.x * mask.width).toFixed(1);
+          const py = (pt.y * mask.height).toFixed(1);
+          if (idx === 0) return `M ${px} ${py}`;
+          if (pt.cx !== undefined && pt.cy !== undefined) {
+            return `Q ${(pt.cx * mask.width).toFixed(1)} ${(pt.cy * mask.height).toFixed(1)} ${px} ${py}`;
+          }
+          return `L ${px} ${py}`;
+        })
         .join(" ") + " Z";
-    shape = `<path d="${d}" />`;
+    shape = `<path d="${d}" transform="${transform}" />`;
   } else {
     const r = Math.min(mask.cornerRadius ?? 0, mask.width / 2, mask.height / 2);
-    shape = `<rect x="0" y="0" width="${mask.width}" height="${mask.height}" rx="${r}" ry="${r}" />`;
+    shape = `<rect x="0" y="0" width="${mask.width}" height="${mask.height}" rx="${r}" ry="${r}" transform="${transform}" />`;
   }
-  return `<clipPath id="${clipId}" clipPathUnits="userSpaceOnUse"><g transform="${transform}">${shape}</g></clipPath>`;
+  return `<clipPath id="${clipId}" clipPathUnits="userSpaceOnUse">${shape}</clipPath>`;
 }
 
 export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[]): string {
@@ -885,14 +940,31 @@ export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[])
         : escapeXml(artboard.background.color || "#FFFFFF");
 
   const usedMaskIds = new Set(artNodes.map((n) => n.clippedToId).filter(Boolean) as string[]);
+  const iconMaskIds = new Set<string>();
   usedMaskIds.forEach((maskId) => {
     const maskNode = nodes.find((m) => m.id === maskId && m.artboardId === artboard.id);
-    if (maskNode) {
+    if (!maskNode) return;
+    if (maskNode.type === "icon" && maskNode.svgBody) {
+      iconMaskIds.add(maskId);
+      const cx = maskNode.x + maskNode.width / 2;
+      const cy = maskNode.y + maskNode.height / 2;
+      const transform = `translate(${cx} ${cy}) rotate(${maskNode.rotation || 0}) scale(${maskNode.flipX ? -1 : 1} ${maskNode.flipY ? -1 : 1}) translate(${-maskNode.width / 2} ${-maskNode.height / 2})`;
+      const whiteSvg = buildVectorIconSvgMarkup(
+        { ...maskNode, fill: { type: "solid", color: "#FFFFFF" } },
+        `svg_msk_ic_${escapeXml(maskId)}`,
+        maskNode.width,
+        maskNode.height
+      );
+      defs.push(
+        `<mask id="svg_alpha_mask_${escapeXml(maskId)}" maskUnits="userSpaceOnUse"><g transform="${transform}">${whiteSvg}</g></mask>`
+      );
+    } else {
       defs.push(buildSvgMaskElement(maskNode, `svg_mask_${escapeXml(maskId)}`));
     }
   });
 
   const body = artNodes
+    .filter((n) => !(n.isMask && usedMaskIds.has(n.id)))
     .map((n, idx) => {
       const transform = `translate(${n.x + n.width / 2}, ${n.y + n.height / 2}) rotate(${n.rotation || 0}) scale(${n.flipX ? -1 : 1}, ${n.flipY ? -1 : 1}) translate(${-n.width / 2}, ${-n.height / 2})`;
       let fillVal = escapeXml(n.fill?.color || "#0F172A");
@@ -1059,6 +1131,9 @@ export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[])
       }
 
       if (n.clippedToId && usedMaskIds.has(n.clippedToId)) {
+        if (iconMaskIds.has(n.clippedToId)) {
+          return `<g mask="url(#svg_alpha_mask_${escapeXml(n.clippedToId)})">${elSvg}</g>`;
+        }
         return `<g clip-path="url(#svg_mask_${escapeXml(n.clippedToId)})">${elSvg}</g>`;
       }
       return elSvg;

@@ -341,7 +341,7 @@ export function AdminOverview() {
     [tr("admin_stat_pending", "Menunggu Approval"), s.pending_employees],
     [tr("admin_stat_divisions", "Divisi"), s.departments],
     [tr("admin_stat_groups", "Grup"), s.groups],
-    [tr("admin_stat_projects", "Proyek Aktif"), s.active_projects],
+    [tr("admin_stat_projects", "Project Aktif"), s.active_projects],
     [tr("admin_stat_open_tasks", "Tugas Terbuka"), s.open_tasks],
     [tr("admin_stat_overdue", "Tugas Overdue"), s.overdue_tasks]
   ] : [];
@@ -2882,7 +2882,7 @@ export function BoardsNameAdmin() {
             </span>
           ) : (
             <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub">
-              {tr("admin_boards_project_badge", "Proyek & Kolaborasi")}
+              {tr("admin_boards_project_badge", "Project & Kolaborasi")}
             </span>
           )}
           {canReset && (
@@ -2921,7 +2921,7 @@ export function BoardsNameAdmin() {
     <Card title={tr("admin_boards_title", "Pengaturan Nama Board")} testid="boards-name-admin">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-sub">
-          {tr("admin_boards_desc", "Atur nama tampilan untuk setiap board divisi maupun board proyek/kolaborasi. Nama proyek yang terhubung otomatis ikut diperbarui.")}
+          {tr("admin_boards_desc", "Atur nama tampilan untuk setiap board divisi maupun board project/kolaborasi. Nama project yang terhubung otomatis ikut diperbarui.")}
         </p>
         <button
           type="button"
@@ -2952,13 +2952,13 @@ export function BoardsNameAdmin() {
 
           <div className="border-t border-border pt-4">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-sub">
-              {tr("admin_boards_proj_section", "Board Proyek & Kolaborasi")} ({projectBoards.length})
+              {tr("admin_boards_proj_section", "Board Project & Kolaborasi")} ({projectBoards.length})
             </p>
             <div className="space-y-2">
               {projectBoards.length > 0 ? (
                 projectBoards.map((b) => renderRow(b, false))
               ) : (
-                <p className="text-xs text-sub py-2">{tr("admin_boards_proj_empty", "Belum ada board proyek atau kolaborasi.")}</p>
+                <p className="text-xs text-sub py-2">{tr("admin_boards_proj_empty", "Belum ada board project atau kolaborasi.")}</p>
               )}
             </div>
           </div>

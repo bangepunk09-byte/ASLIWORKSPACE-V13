@@ -787,7 +787,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                     rows={2}
                     value={itemReason}
                     onChange={(e) => setItemReason(e.target.value)}
-                    placeholder={tr("chat_appr_item_reason_ph", "Jelaskan kebutuhan penggunaan barang ini untuk tim/proyek...")}
+                    placeholder={tr("chat_appr_item_reason_ph", "Jelaskan kebutuhan penggunaan barang ini untuk tim/project...")}
                     className="w-full rounded-xl border bg-surface p-2.5 text-sm text-ink outline-none focus:border-brand resize-none"
                     data-testid="item-reason-input"
                   />

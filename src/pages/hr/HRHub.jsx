@@ -31,6 +31,7 @@ import { useApp } from "../../context/AppContext";
 import { api, errMsg, fileUrl, invalidateApiGetCache } from "../../lib/api";
 import { openDocumentPreview } from "../../lib/docPreview";
 import { Avatar, ExpandWidthButton, PageHeader, SearchBar } from "../../components/common";
+import { SortableTh, compareSortValues } from "../../components/SortableTh";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../components/ui/dialog";
@@ -376,6 +377,7 @@ export default function HRHub() {
   const [onlyExpiring, setOnlyExpiring] = useState(false);
   const [empPage, setEmpPage] = useState(1);
   const [empPageSize, setEmpPageSize] = useState(50);
+  const [empSort, setEmpSort] = useState({ key: "karyawan", dir: "asc" });
 
   // Recruitment filters & pagination
   const [candSearch, setCandSearch] = useState("");
@@ -384,6 +386,7 @@ export default function HRHub() {
   const [candDiv, setCandDiv] = useState("all");
   const [candPage, setCandPage] = useState(1);
   const [candPageSize, setCandPageSize] = useState(50);
+  const [candSort, setCandSort] = useState({ key: "kandidat", dir: "asc" });
 
   // Adjustable / Resizable table column widths (in px)
   const DEFAULT_EMP_COLS = useMemo(
@@ -635,16 +638,58 @@ export default function HRHub() {
         if (!hay.includes(q)) return false;
       }
       return true;
-    }).sort((a, b) =>
-      String(a?.name || a?.email || "")
-        .trim()
-        .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
-    );
-  }, [overview.employees, deferredEmpSearch, empDiv, empStatus, empRole, onlyExpiring, t]);
+    }).sort((a, b) => {
+      const { key, dir } = empSort;
+      if (key === "jabatan") {
+        return compareSortValues(
+          `${a.job_title || ""} ${a.department || ""}`.trim(),
+          `${b.job_title || ""} ${b.department || ""}`.trim(),
+          dir
+        );
+      }
+      if (key === "status") {
+        return compareSortValues(
+          a.employment_status ? getLocalizedEmploymentLabel(a.employment_status, t) : "",
+          b.employment_status ? getLocalizedEmploymentLabel(b.employment_status, t) : "",
+          dir
+        );
+      }
+      if (key === "kantor") {
+        return compareSortValues(
+          [a.office, a.city, a.custom_location, a.work_mode].filter(Boolean).join(" "),
+          [b.office, b.city, b.custom_location, b.work_mode].filter(Boolean).join(" "),
+          dir
+        );
+      }
+      if (key === "cuti") {
+        const qa = Math.max(1, Number(a.leave_stats?.annual_leave_effective_quota ?? a.annual_leave_quota ?? 12));
+        const qb = Math.max(1, Number(b.leave_stats?.annual_leave_effective_quota ?? b.annual_leave_quota ?? 12));
+        return compareSortValues(
+          Number(a.leave_stats?.annual_leave_remaining ?? qa),
+          Number(b.leave_stats?.annual_leave_remaining ?? qb),
+          dir,
+          "number"
+        );
+      }
+      if (key === "izin") {
+        return compareSortValues(
+          Number(a.leave_stats?.yearly_permission_count ?? 0),
+          Number(b.leave_stats?.yearly_permission_count ?? 0),
+          dir,
+          "number"
+        );
+      }
+      return compareSortValues(
+        String(a?.name || a?.email || "").trim(),
+        String(b?.name || b?.email || "").trim(),
+        dir
+      );
+    });
+  }, [overview.employees, deferredEmpSearch, empDiv, empStatus, empRole, onlyExpiring, empSort, t]);
 
   useEffect(() => {
     setEmpPage(1);
-  }, [deferredEmpSearch, empDiv, empStatus, empRole, onlyExpiring, empPageSize]);
+  }, [deferredEmpSearch, empDiv, empStatus, empRole, onlyExpiring, empPageSize, empSort]);
 
   const empTotalPages = Math.max(1, Math.ceil(filteredEmployees.length / empPageSize));
   const safeEmpPage = Math.min(empPage, empTotalPages);
@@ -655,6 +700,7 @@ export default function HRHub() {
 
   const filteredCandidates = useMemo(() => {
     const q = deferredCandSearch.trim().toLowerCase();
+    const stageOrder = new Map(RECRUITMENT_STAGES.map((s, idx) => [s.id, idx]));
     return overview.candidates.filter((c) => {
       if (candStage !== "all" && c.stage !== candStage) return false;
       if (candDiv !== "all" && (c.department || "") !== candDiv) return false;
@@ -663,12 +709,55 @@ export default function HRHub() {
         if (!hay.includes(q)) return false;
       }
       return true;
+    }).sort((a, b) => {
+      const { key, dir } = candSort;
+      if (key === "posisi") {
+        return compareSortValues(
+          `${a.position || ""} ${a.department || ""}`.trim(),
+          `${b.position || ""} ${b.department || ""}`.trim(),
+          dir
+        );
+      }
+      if (key === "tahap") {
+        return compareSortValues(
+          stageOrder.has(a.stage) ? stageOrder.get(a.stage) : 999,
+          stageOrder.has(b.stage) ? stageOrder.get(b.stage) : 999,
+          dir,
+          "number"
+        );
+      }
+      if (key === "gaji") {
+        return compareSortValues(
+          a.expected_salary ? Number(a.expected_salary) : null,
+          b.expected_salary ? Number(b.expected_salary) : null,
+          dir,
+          "number"
+        );
+      }
+      if (key === "skor") {
+        return compareSortValues(
+          Number(a.scores?.average || 0) || null,
+          Number(b.scores?.average || 0) || null,
+          dir,
+          "number"
+        );
+      }
+      if (key === "offering") {
+        const va = Number(a.latest_offering?.total_monthly_salary || a.latest_offering?.offered_total_salary || a.latest_offering?.offered_base_salary || 0);
+        const vb = Number(b.latest_offering?.total_monthly_salary || b.latest_offering?.offered_total_salary || b.latest_offering?.offered_base_salary || 0);
+        return compareSortValues(va || null, vb || null, dir, "number");
+      }
+      return compareSortValues(
+        String(a?.name || a?.email || "").trim(),
+        String(b?.name || b?.email || "").trim(),
+        dir
+      );
     });
-  }, [overview.candidates, deferredCandSearch, candStage, candDiv]);
+  }, [overview.candidates, deferredCandSearch, candStage, candDiv, candSort]);
 
   useEffect(() => {
     setCandPage(1);
-  }, [deferredCandSearch, candStage, candDiv, candPageSize]);
+  }, [deferredCandSearch, candStage, candDiv, candPageSize, candSort]);
 
   const candTotalPages = Math.max(1, Math.ceil(filteredCandidates.length / candPageSize));
   const safeCandPage = Math.min(candPage, candTotalPages);
@@ -1323,21 +1412,16 @@ export default function HRHub() {
                     },
                     { key: "izin", label: t("hr_col_permission", "Izin"), align: "text-right", pad: "px-3", minW: 85 },
                     { key: "aksi", label: t("hr_col_actions", "Aksi"), align: "text-right", pad: "px-3.5", minW: 110 },
-                  ].map((col, idx, arr) => (
-                    <th
-                      key={col.key}
-                      title={col.title || t("hr_col_resize_tooltip", "Geser batas kanan untuk mengatur lebar kolom")}
-                      className={`relative py-2.5 ${col.pad} ${col.align} whitespace-nowrap`}
-                    >
-                      <span className="block truncate">{col.label}</span>
-                      {idx < arr.length - 1 && (
+                  ].map((col, idx, arr) => {
+                    const resizeHandle =
+                      idx < arr.length - 1 ? (
                         <div
                           role="separator"
                           aria-orientation="vertical"
                           onMouseDown={(e) => startColResize("emp", col.key, col.minW, e)}
                           onDoubleClick={() => resetColWidths("emp")}
                           title={t("hr_col_resize_dbl_tooltip", "Geser untuk atur lebar kolom (klik 2x untuk reset)")}
-                          className={`group/resizer absolute right-0 top-0 bottom-0 z-10 w-2.5 cursor-col-resize flex items-center justify-center`}
+                          className="group/resizer absolute right-0 top-0 bottom-0 z-10 w-2.5 cursor-col-resize flex items-center justify-center"
                         >
                           <span
                             className={`h-4 w-[2px] rounded-full transition-colors ${
@@ -1347,9 +1431,35 @@ export default function HRHub() {
                             }`}
                           />
                         </div>
-                      )}
-                    </th>
-                  ))}
+                      ) : null;
+                    if (col.key === "aksi") {
+                      return (
+                        <th
+                          key={col.key}
+                          title={col.title || t("hr_col_resize_tooltip", "Geser batas kanan untuk mengatur lebar kolom")}
+                          className={`relative py-2.5 ${col.pad} ${col.align} whitespace-nowrap`}
+                        >
+                          <span className="block truncate">{col.label}</span>
+                          {resizeHandle}
+                        </th>
+                      );
+                    }
+                    return (
+                      <SortableTh
+                        key={col.key}
+                        label={col.label}
+                        sortKey={col.key}
+                        sort={empSort}
+                        onSort={setEmpSort}
+                        defaultDir={col.key === "cuti" || col.key === "izin" ? "desc" : "asc"}
+                        align={col.align === "text-right" ? "right" : col.align === "text-center" ? "center" : "left"}
+                        title={col.title || t("hr_col_sort_tooltip", "Klik untuk mengurutkan kolom")}
+                        className={`py-2.5 ${col.pad} whitespace-nowrap`}
+                      >
+                        {resizeHandle}
+                      </SortableTh>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -1686,14 +1796,9 @@ export default function HRHub() {
                     { key: "skor", label: t("hr_col_mom_score", "Skor MOM"), align: "text-center", pad: "px-3", minW: 85 },
                     { key: "offering", label: t("hr_col_offering", "Offering"), align: "text-left", pad: "px-3", minW: 120 },
                     { key: "aksi", label: t("hr_col_actions", "Aksi"), align: "text-right", pad: "px-3.5", minW: 190 },
-                  ].map((col, idx, arr) => (
-                    <th
-                      key={col.key}
-                      title={t("hr_col_resize_tooltip", "Geser batas kanan untuk mengatur lebar kolom")}
-                      className={`relative py-2.5 ${col.pad} ${col.align} whitespace-nowrap`}
-                    >
-                      <span className="block truncate">{col.label}</span>
-                      {idx < arr.length - 1 && (
+                  ].map((col, idx, arr) => {
+                    const resizeHandle =
+                      idx < arr.length - 1 ? (
                         <div
                           role="separator"
                           aria-orientation="vertical"
@@ -1710,9 +1815,35 @@ export default function HRHub() {
                             }`}
                           />
                         </div>
-                      )}
-                    </th>
-                  ))}
+                      ) : null;
+                    if (col.key === "aksi") {
+                      return (
+                        <th
+                          key={col.key}
+                          title={t("hr_col_resize_tooltip", "Geser batas kanan untuk mengatur lebar kolom")}
+                          className={`relative py-2.5 ${col.pad} ${col.align} whitespace-nowrap`}
+                        >
+                          <span className="block truncate">{col.label}</span>
+                          {resizeHandle}
+                        </th>
+                      );
+                    }
+                    return (
+                      <SortableTh
+                        key={col.key}
+                        label={col.label}
+                        sortKey={col.key}
+                        sort={candSort}
+                        onSort={setCandSort}
+                        defaultDir={col.key === "gaji" || col.key === "skor" || col.key === "offering" ? "desc" : "asc"}
+                        align={col.align === "text-right" ? "right" : col.align === "text-center" ? "center" : "left"}
+                        title={t("hr_col_sort_tooltip", "Klik untuk mengurutkan kolom")}
+                        className={`py-2.5 ${col.pad} whitespace-nowrap`}
+                      >
+                        {resizeHandle}
+                      </SortableTh>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">

@@ -1987,8 +1987,8 @@ export default function Dashboard() {
                 },
                 {
                   key: "bottleneck",
-                  title: tr("dash_layout_bn_title", "Rekap Bottleneck Proyek"),
-                  desc: tr("dash_layout_bn_desc", "Ringkasan proyek tersendat, kendala aktif, dan PIC terkait"),
+                  title: tr("dash_layout_bn_title", "Rekap Bottleneck Project"),
+                  desc: tr("dash_layout_bn_desc", "Ringkasan project tersendat, kendala aktif, dan PIC terkait"),
                   icon: AlertTriangle
                 },
                 {

@@ -809,7 +809,7 @@ function formatFullOverview(
     `👥 **Employee:** **${intel.employees.total} orang** (${intel.employees.active} aktif, ${intel.employees.online} sedang online)`,
     `⚡ **Beban Kerja Employee:** ${intel.workload_summary.optimal_count} Optimal · ${intel.workload_summary.stabil_count} Stabil · ${intel.workload_summary.pressure_count} Under Pressure`,
     `📌 **Tugas (Task):** **${intel.tasks.total} total** (${intel.tasks.active} aktif, ${intel.tasks.done} selesai, **${intel.tasks.overdue_count} telat/overdue**, ${intel.tasks.under_6h_count} deadline <6 jam)`,
-    `🗂️ **Proyek & Board:** ${intel.projects.length} proyek · ${intel.boards.length} board divisi`,
+    `🗂️ **Project & Board:** ${intel.projects.length} project · ${intel.boards.length} board divisi`,
     `📰 **Beranda & Chat:** ${intel.feed.posts_count} postingan (${intel.feed.comments_count} komentar) · ${intel.chat.groups_count} grup chat · ${intel.polls.length} polling`,
     isSuperAdmin
       ? `📅 **Jadwal & Akses:** ${intel.meetings.upcoming.length} meeting mendatang · ${intel.access_requests.pending_count} permintaan akses pending · ${intel.drive.total} shortcut Drive`
@@ -1080,15 +1080,15 @@ export function answerWorkspaceQuestionDeterministically(
     if (targetProject) {
       const pTasks = intel.tasks.all_active.filter((t) => t.project_id === targetProject.id);
       answerBlocks.push([
-        `🗂️ **Detail Proyek: ${targetProject.name}** (Status: ${targetProject.status})`,
+        `🗂️ **Detail Project: ${targetProject.name}** (Status: ${targetProject.status})`,
         `• Progress: **${targetProject.progress_percent}%** (${targetProject.done_tasks}/${targetProject.total_tasks} tugas selesai, ${targetProject.active_tasks} aktif, ${targetProject.overdue_tasks} telat)`,
         pTasks.length > 0 ? `\n${formatTaskListLines(pTasks, 6)}` : ``
       ].filter(Boolean).join("\n"));
     } else {
       const pLines = intel.projects.length
         ? intel.projects.map((p) => `• **${p.name}** (${p.status}) — ${p.progress_percent}% (${p.done_tasks}/${p.total_tasks} tugas selesai, ${p.overdue_tasks} telat)`)
-        : ["• Belum ada proyek yang dibuat."];
-      answerBlocks.push(`🗂️ **Daftar Proyek (${intel.projects.length} proyek):**\n${pLines.join("\n")}`);
+        : ["• Belum ada project yang dibuat."];
+      answerBlocks.push(`🗂️ **Daftar Project (${intel.projects.length} project):**\n${pLines.join("\n")}`);
     }
   }
 
@@ -1260,7 +1260,7 @@ function buildFullOverviewReport(
       { label: `${intel.workload_summary.optimal_count} optimal`, tone: "good" },
       { label: `${intel.workload_summary.stabil_count} stabil`, tone: "warn" },
       { label: `${intel.workload_summary.pressure_count} under pressure`, tone: intel.workload_summary.pressure_count > 0 ? "danger" : "good" },
-      { label: `${intel.projects.length} proyek · ${intel.boards.length} board` }
+      { label: `${intel.projects.length} project · ${intel.boards.length} board` }
     ],
     rows: intel.divisions.map((d) => ({
       id: d.key || d.name,
@@ -1512,7 +1512,7 @@ function extractStructuredReport(
   if (targetProject) {
     const pTasks = intel.tasks.all_active.filter((t) => t.project_id === targetProject.id);
     return buildTaskReportPayload({
-      title: `Progres Proyek · ${targetProject.name}`,
+      title: `Progres Project · ${targetProject.name}`,
       subtitle: `Status: ${targetProject.status}`,
       stats: [
         { label: "Total Tugas", value: String(targetProject.total_tasks), tone: "strong" },
@@ -1523,8 +1523,8 @@ function extractStructuredReport(
       tasks: pTasks,
       doneCount: targetProject.done_tasks,
       totalCount: targetProject.total_tasks,
-      emptyNote: "Tidak ada tugas aktif tersisa pada proyek ini.",
-      ctaLabel: "Buka Proyek",
+      emptyNote: "Tidak ada tugas aktif tersisa pada project ini.",
+      ctaLabel: "Buka Project",
       ctaHref: "/projects"
     });
   }
@@ -1671,12 +1671,12 @@ function extractStructuredReport(
     const totalDoneProj = prjs.reduce((a, p) => a + (p.done_tasks || 0), 0);
     const totalOverdueProj = prjs.reduce((a, p) => a + (p.overdue_tasks || 0), 0);
     return buildSummaryReportPayload({
-      title: isSuperAdmin ? "Daftar Proyek Workspace" : `Daftar Proyek · ${scopeLabel}`,
-      subtitle: `${prjs.length} proyek terdaftar`,
+      title: isSuperAdmin ? "Daftar Project Workspace" : `Daftar Project · ${scopeLabel}`,
+      subtitle: `${prjs.length} project terdaftar`,
       progressPercent: avgProj,
       progressLabel: "Rata-rata progres",
       stats: [
-        { label: "Proyek", value: String(prjs.length), tone: "strong" },
+        { label: "Project", value: String(prjs.length), tone: "strong" },
         { label: "Rata-rata", value: `${avgProj}%`, tone: avgProj >= 75 ? "good" : "strong" },
         { label: "Tugas Selesai", value: String(totalDoneProj), tone: "good" },
         { label: "Terlambat", value: String(totalOverdueProj), tone: totalOverdueProj > 0 ? "danger" : "good" }
@@ -1690,8 +1690,8 @@ function extractStructuredReport(
         status_label: p.status,
         href: "/projects"
       })),
-      emptyNote: "Belum ada proyek yang dibuat.",
-      ctaLabel: "Buka Proyek",
+      emptyNote: "Belum ada project yang dibuat.",
+      ctaLabel: "Buka Project",
       ctaHref: "/projects"
     });
   }

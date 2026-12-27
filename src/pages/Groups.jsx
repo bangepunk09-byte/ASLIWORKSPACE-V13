@@ -240,7 +240,7 @@ export default function Groups() {
       )}
 
       <div className="mb-5 flex gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
-        {[["all", t("groups_filter_all", "Semua")], ["public", t("groups_filter_public", "Publik")], ["private", t("groups_filter_private", "Privat")], ["department", t("groups_filter_dept", "Divisi")], ["project", t("groups_filter_project", "Proyek")]].map(([f, lbl]) => <button key={f} onClick={() => { if (filter !== f) playSound("tab"); setFilter(f); }} className={`inline-flex h-9 sm:h-10 items-center whitespace-nowrap rounded-full px-3.5 sm:px-4 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${filter === f ? "bg-brand text-white shadow-xs" : "border bg-surface text-sub hover:bg-surface2"}`} data-testid={`group-filter-${f}`}>{lbl}</button>)}
+        {[["all", t("groups_filter_all", "Semua")], ["public", t("groups_filter_public", "Publik")], ["private", t("groups_filter_private", "Privat")], ["department", t("groups_filter_dept", "Divisi")], ["project", t("groups_filter_project", "Project")]].map(([f, lbl]) => <button key={f} onClick={() => { if (filter !== f) playSound("tab"); setFilter(f); }} className={`inline-flex h-9 sm:h-10 items-center whitespace-nowrap rounded-full px-3.5 sm:px-4 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${filter === f ? "bg-brand text-white shadow-xs" : "border bg-surface text-sub hover:bg-surface2"}`} data-testid={`group-filter-${f}`}>{lbl}</button>)}
       </div>
       {!myGroups.length ? (
         <Empty
@@ -252,7 +252,7 @@ export default function Groups() {
         <div className="grid grid-cols-1 gap-3.5 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
           {myGroups.map((g) => {
             const I = ICON[g.group_type] || Hash;
-            const typeLabel = { public: t("groups_filter_public", "Publik"), private: t("groups_filter_private", "Privat"), department: t("groups_filter_dept", "Divisi"), project: t("groups_filter_project", "Proyek") }[g.group_type] || g.group_type;
+            const typeLabel = { public: t("groups_filter_public", "Publik"), private: t("groups_filter_private", "Privat"), department: t("groups_filter_dept", "Divisi"), project: t("groups_filter_project", "Project") }[g.group_type] || g.group_type;
             const isCreator = g.created_by && me?.user_id === g.created_by;
             const isGroupAdmin = !isCreator && Array.isArray(g.admin_ids) && g.admin_ids.includes(me?.user_id);
             const pendingCount = Array.isArray(g.join_requests) ? g.join_requests.length : (g.pending_requests_count || 0);

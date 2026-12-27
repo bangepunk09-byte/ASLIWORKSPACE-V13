@@ -967,7 +967,7 @@ function buildPrimaryAwardDefinitions(): AwardDefinition[] {
         const evidence: string[] = [];
         if (types.length > 0) evidence.push(`Kategori job: ${types.slice(0, 5).join(", ")}`);
         if (brands.length > 0) evidence.push(`Brand ditangani: ${brands.slice(0, 5).join(", ")}`);
-        if (boards.length > 0) evidence.push(`Board / proyek: ${boards.slice(0, 4).join(", ")}`);
+        if (boards.length > 0) evidence.push(`Board / project: ${boards.slice(0, 4).join(", ")}`);
         return {
           headline_metric: parts.join(" · "),
           detail_summary: `Menangani spektrum pekerjaan paling luas di divisi sepanjang kuartal ini.`,
@@ -1014,17 +1014,17 @@ function buildPrimaryAwardDefinitions(): AwardDefinition[] {
       id: "penjelajah",
       category: "variety",
       title: "Penjelajah Lintas Divisi",
-      tagline: "Aktif menjembatani board & proyek berbeda paling banyak",
+      tagline: "Aktif menjembatani board & project berbeda paling banyak",
       qualifies: (st) => st.uniqueBoards.size >= 1,
       score: (st) => st.uniqueBoards.size * 10 + st.tasksTouched,
       buildPresentation: (st) => {
         const boards = Array.from(st.uniqueBoards);
         return {
           headline_metric: `${boards.length} Board Aktif`,
-          detail_summary: `Paling sering bergerak lintas board untuk menjaga alur proyek tetap tersambung.`,
+          detail_summary: `Paling sering bergerak lintas board untuk menjaga alur project tetap tersambung.`,
           evidence_items: [
             `Terlibat di: ${boards.slice(0, 5).join(", ")}`,
-            `${st.tasksTouched} tugas lintas proyek tersentuh`,
+            `${st.tasksTouched} tugas lintas project tersentuh`,
           ],
         };
       },
@@ -1198,7 +1198,7 @@ function buildPrimaryAwardDefinitions(): AwardDefinition[] {
       score: (st) => st.commentsWritten * 8,
       buildPresentation: (st) => ({
         headline_metric: `${st.commentsWritten} Komentar`,
-        detail_summary: `Menjaga komunikasi detail proyek tetap jelas lewat catatan dan masukan aktif.`,
+        detail_summary: `Menjaga komunikasi detail project tetap jelas lewat catatan dan masukan aktif.`,
         evidence_items: [
           `${st.commentsWritten} komentar ditulis pada kartu tugas`,
           `Mendukung kejelasan alur kerja di ${Math.max(1, st.uniqueBoards.size)} board`,
@@ -1565,7 +1565,7 @@ function buildDivisionSpotlight(
     headline:
       family === "creative"
         ? `Ragam karya, brand & eksekusi visual ${divisionName}`
-        : `Kecepatan eksekusi, ketelitian checkpoint & proyek ${divisionName}`,
+        : `Kecepatan eksekusi, ketelitian checkpoint & project ${divisionName}`,
     metrics: [
       { label: "Deliverable Selesai", value: String(divMetrics.tasksCompletedCount), sub: `${divMetrics.divOnTimeRate}% tepat waktu` },
       { label: "Brand Ditangani", value: String(divMetrics.brandCounts.size), sub: topBrands[0] ? `Terbanyak: ${topBrands[0][0]}` : "lintas brand" },

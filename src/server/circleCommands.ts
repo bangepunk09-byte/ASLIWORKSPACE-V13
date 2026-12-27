@@ -2399,11 +2399,11 @@ export async function tryExecuteCircleCommand(params: {
   }
 
   // =========================================================================
-  // 44. /project-create [nama proyek]
+  // 44. /project-create [nama project]
   // =========================================================================
   if (cmdToken === "/project-create") {
     const name = argRaw;
-    if (!name) return { handled: true, text: `⚠️ Format: \`/project-create Nama Proyek Baru\`` };
+    if (!name) return { handled: true, text: `⚠️ Format: \`/project-create Nama Project Baru\`` };
     mutDb.projects = Array.isArray(mutDb.projects) ? mutDb.projects : [];
     const prj = {
       id: `prj_${Date.now()}`,
@@ -2420,14 +2420,14 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       effects: { projectsChanged: true, needsSave: true },
-      text: `🗂️ Proyek baru **"${prj.name}"** berhasil dibuat dan siap digunakan di menu Proyek!`
+      text: `🗂️ Project baru **"${prj.name}"** berhasil dibuat dan siap digunakan di menu Project!`
     };
   }
 
   // =========================================================================
   // 45. /project-health
   // =========================================================================
-  if (cmdToken === "/project-health" || /(kesehatan proyek|status rag proyek)/i.test(lower)) {
+  if (cmdToken === "/project-health" || /(kesehatan (?:project|proyek)|status rag (?:project|proyek))/i.test(lower)) {
     const prjs = intel.projects || [];
     const avgProj = prjs.length > 0 ? Math.round(prjs.reduce((a: number, p: any) => a + (p.progress_percent || 0), 0) / prjs.length) : 0;
     const healthyCount = prjs.filter((p: any) => p.overdue_tasks === 0).length;
@@ -2435,15 +2435,15 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       report: buildSummaryReportPayload({
-        title: "Monitor Kesehatan Proyek",
-        subtitle: `${prjs.length} proyek terdaftar`,
+        title: "Monitor Kesehatan Project",
+        subtitle: `${prjs.length} project terdaftar`,
         progressPercent: avgProj,
         progressLabel: "Rata-rata progres",
         progressTone: criticalCount > 0 ? "warn" : "good",
         metrics: [
           { label: `${healthyCount} sehat`, tone: "good" },
           ...(criticalCount > 0 ? [{ label: `${criticalCount} kritis`, tone: "danger" as const }] : []),
-          { label: `${prjs.length} total proyek` }
+          { label: `${prjs.length} total project` }
         ],
         rows: prjs.map((p: any) => ({
           id: p.id,
@@ -2454,18 +2454,18 @@ export async function tryExecuteCircleCommand(params: {
           progress: p.progress_percent,
           href: "/projects"
         })),
-        emptyNote: "Belum ada proyek yang terdaftar di workspace.",
-        ctaLabel: "Buka Proyek",
+        emptyNote: "Belum ada project yang terdaftar di workspace.",
+        ctaLabel: "Buka Project",
         ctaHref: "/projects"
       }),
       text: [
-        `🩺 **Monitor Kesehatan Proyek (${prjs.length} Proyek):**`,
+        `🩺 **Monitor Kesehatan Project (${prjs.length} Project):**`,
         ...(prjs.length
           ? prjs.map((p: any) => {
               const rag = p.overdue_tasks >= 2 ? "🔴 KRITIS" : p.overdue_tasks === 1 ? "🟡 WASPADA" : "🟢 SEHAT";
               return `• **${p.name}** — ${rag} | Progress **${p.progress_percent}%** (${p.done_tasks}/${p.total_tasks} selesai, ${p.overdue_tasks} telat)`;
             })
-          : ["• Belum ada proyek yang terdaftar di workspace."])
+          : ["• Belum ada project yang terdaftar di workspace."])
       ].join("\n")
     };
   }
@@ -3022,7 +3022,7 @@ export async function tryExecuteCircleCommand(params: {
         id: p.id,
         code: "PRJ",
         title: p.name,
-        subtitle: `Proyek · ${p.status}`,
+        subtitle: `Project · ${p.status}`,
         href: "/projects"
       })),
       ...matchedMeetings.map((m: any) => ({
@@ -3051,7 +3051,7 @@ export async function tryExecuteCircleCommand(params: {
         metrics: [
           ...(matchedTasks.length ? [{ label: `${matchedTasks.length} tugas`, tone: "strong" as const }] : []),
           ...(matchedUsers.length ? [{ label: `${matchedUsers.length} employee` }] : []),
-          ...(matchedProjects.length ? [{ label: `${matchedProjects.length} proyek` }] : []),
+          ...(matchedProjects.length ? [{ label: `${matchedProjects.length} project` }] : []),
           ...(matchedMeetings.length ? [{ label: `${matchedMeetings.length} meeting` }] : []),
           ...(total === 0 ? [{ label: "0 temuan" }] : [])
         ],
@@ -3064,7 +3064,7 @@ export async function tryExecuteCircleCommand(params: {
         `🔎 **Hasil Pencarian (${effectiveScope.isSuperAdmin ? "Global" : scopeLabel}): "${argRaw}" (${total} temuan teratas)**`,
         ...(matchedTasks.length ? [`\n📌 **Tugas:**\n${matchedTasks.map((t: any) => `• **${t.number_str || t.id}** — ${t.title} [${t.status}]`).join("\n")}`] : []),
         ...(matchedUsers.length ? [`\n👥 **Employee:**\n${matchedUsers.map((u: any) => `• **${u.name}** — ${u.department} (${u.job_title || "Member"})`).join("\n")}`] : []),
-        ...(matchedProjects.length ? [`\n🗂️ **Proyek:**\n${matchedProjects.map((p: any) => `• **${p.name}** (${p.status})`).join("\n")}`] : []),
+        ...(matchedProjects.length ? [`\n🗂️ **Project:**\n${matchedProjects.map((p: any) => `• **${p.name}** (${p.status})`).join("\n")}`] : []),
         ...(matchedMeetings.length ? [`\n📅 **Meeting:**\n${matchedMeetings.map((m: any) => `• **${m.title}** (${m.date} ${m.start_time || ""})`).join("\n")}`] : []),
         ...(matchedPosts.length ? [`\n📰 **Beranda:**\n${matchedPosts.map((p: any) => `• "${String(p.text || p.content || "").slice(0, 80)}"`).join("\n")}`] : []),
         ...(matchedDrive.length ? [`\n📁 **Drive:**\n${matchedDrive.map((d: any) => `• **${d.title || d.name}**`).join("\n")}`] : []),

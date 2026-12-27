@@ -40,7 +40,7 @@ import ProfileCompletionReminderModal from "./ProfileCompletionReminderModal";
 import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
-import { DEFAULT_SIDEBAR_NAV, getOrderedSidebarNav } from "../lib/sidebarNav";
+import { DEFAULT_SIDEBAR_NAV, SIDEBAR_SECTIONS, getOrderedSidebarNav } from "../lib/sidebarNav";
 import { bgLayer, resolveMode } from "../lib/theme";
 import { api, fileUrl } from "../lib/api";
 import { readCachedSalesOverview } from "../lib/salesCache";
@@ -200,6 +200,84 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
     return accessibleSalesPipelines[0]?.id || "default";
   }, [loc.search, accessibleSalesPipelines]);
 
+  // Grouped sidebar structure: standalone top, collapsible middle (Kerja & Project open by default), pinned bottom
+  const SIDEBAR_GROUPS_STORAGE_KEY = "asli_sidebar_groups_v1";
+  const [openGroups, setOpenGroups] = useState(() => {
+    const defaults = {};
+    for (const g of SIDEBAR_SECTIONS.groups) {
+      defaults[g.id] = !!g.defaultOpen;
+    }
+    try {
+      const saved = JSON.parse(localStorage.getItem(SIDEBAR_GROUPS_STORAGE_KEY) || "null");
+      if (saved && typeof saved === "object") {
+        for (const g of SIDEBAR_SECTIONS.groups) {
+          if (typeof saved[g.id] === "boolean") defaults[g.id] = saved[g.id];
+        }
+      }
+    } catch {}
+    return defaults;
+  });
+
+  const { standaloneTopItems, groupedSections, pinnedBottomItems, activeGroupId } = useMemo(() => {
+    const byId = new Map(visibleNav.map((n) => [n.id, n]));
+    const indexMap = new Map(visibleNav.map((n, idx) => [n.id, idx]));
+    const sortByVisibleOrder = (ids) =>
+      ids
+        .map((id) => byId.get(id))
+        .filter(Boolean)
+        .sort((a, b) => (indexMap.get(a.id) ?? 999) - (indexMap.get(b.id) ?? 999));
+
+    const knownIds = new Set([
+      ...SIDEBAR_SECTIONS.standaloneTopIds,
+      ...SIDEBAR_SECTIONS.groups.flatMap((g) => g.itemIds),
+      ...SIDEBAR_SECTIONS.pinnedBottomIds,
+    ]);
+    const extraItems = visibleNav.filter((n) => !knownIds.has(n.id));
+    const top = [...sortByVisibleOrder(SIDEBAR_SECTIONS.standaloneTopIds), ...extraItems];
+    const bottom = sortByVisibleOrder(SIDEBAR_SECTIONS.pinnedBottomIds);
+    const sections = SIDEBAR_SECTIONS.groups
+      .map((g) => ({ ...g, items: sortByVisibleOrder(g.itemIds) }))
+      .filter((g) => g.items.length > 0);
+
+    let matchedGroup = null;
+    for (const sec of sections) {
+      if (
+        sec.items.some((n) =>
+          n.to === "/"
+            ? strippedPath === "/"
+            : strippedPath === n.to || strippedPath.startsWith(`${n.to}/`)
+        )
+      ) {
+        matchedGroup = sec.id;
+        break;
+      }
+    }
+    return { standaloneTopItems: top, groupedSections: sections, pinnedBottomItems: bottom, activeGroupId: matchedGroup };
+  }, [visibleNav, strippedPath]);
+
+  useEffect(() => {
+    if (!activeGroupId) return;
+    setOpenGroups((prev) => {
+      if (prev[activeGroupId]) return prev;
+      const next = { ...prev, [activeGroupId]: true };
+      try {
+        localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, [activeGroupId]);
+
+  const toggleSidebarGroup = (groupId) => {
+    playSound("click");
+    setOpenGroups((prev) => {
+      const next = { ...prev, [groupId]: !prev[groupId] };
+      try {
+        localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
   const handleSelectStatus = async (statusValue) => {
     setStatusMenuOpen(false);
     playSound("pop");
@@ -285,136 +363,213 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
           )}
         </button>
       </div>
-      <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-3 scroll-thin">
-        {visibleNav.map((n) => {
-          if (n.id === "sales") {
-            if (accessibleSalesPipelines.length <= 1) {
-              const singlePipe = accessibleSalesPipelines[0];
-              const singleTo =
-                singlePipe && singlePipe.id !== "default"
-                  ? `/sales?pipeline=${encodeURIComponent(singlePipe.id)}`
-                  : "/sales";
-              const singleLabel = t("nav_sales", n.label);
-              return (
-                <NavItem
-                  key={n.id}
-                  item={n}
-                  toPath={withRoom(singleTo)}
-                  labelOverride={singleLabel}
-                  compact={compact}
-                  unread={unread}
-                />
-              );
-            }
-            if (compact) {
-              const firstPipe = accessibleSalesPipelines[0];
-              const firstTo =
-                firstPipe && firstPipe.id !== "default"
-                  ? `/sales?pipeline=${encodeURIComponent(firstPipe.id)}`
-                  : "/sales";
-              return (
-                <NavItem
-                  key={n.id}
-                  item={n}
-                  toPath={withRoom(firstTo)}
-                  compact={true}
-                  unread={unread}
-                />
-              );
-            }
-            const SalesIcon = n.icon;
-            return (
-              <div key={n.id} className="space-y-0.5" data-testid="sidebar-sales-dropdown">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSound("click");
-                    setSalesMenuOpen((prev) => !prev);
-                  }}
-                  onMouseEnter={() => {
-                    preloadRoute(withRoom("/sales"));
-                    prefetchRouteData(withRoom(activeSalesPipeId === "default" ? "/sales" : `/sales?pipeline=${encodeURIComponent(activeSalesPipeId)}`));
-                  }}
-                  data-testid="sidebar-sales-dropdown-btn"
-                  aria-expanded={salesMenuOpen}
-                  className={`group relative flex h-10 w-full items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors cursor-pointer ${
-                    onSalesRoute
-                      ? "bg-surface2 text-ink font-semibold"
-                      : "text-sub hover:bg-surface2 hover:text-ink"
-                  }`}
-                >
-                  {onSalesRoute && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
-                  <SalesIcon size={18} className={`transition-colors duration-150 ${onSalesRoute ? "text-brand" : ""}`} />
-                  <span className="flex-1 truncate text-left">{t("nav_sales", n.label)}</span>
-                  <ChevronDown
-                    size={15}
-                    className={`shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                      salesMenuOpen ? "rotate-180 text-ink" : "text-sub"
-                    }`}
+      <nav className="mt-3 flex-1 overflow-y-auto px-3 pb-2 scroll-thin space-y-1">
+        {(() => {
+          const renderNavEntry = (n) => {
+            if (n.id === "sales") {
+              if (accessibleSalesPipelines.length <= 1) {
+                const singlePipe = accessibleSalesPipelines[0];
+                const singleTo =
+                  singlePipe && singlePipe.id !== "default"
+                    ? `/sales?pipeline=${encodeURIComponent(singlePipe.id)}`
+                    : "/sales";
+                const singleLabel = t("nav_sales", n.label);
+                return (
+                  <NavItem
+                    key={n.id}
+                    item={n}
+                    toPath={withRoom(singleTo)}
+                    labelOverride={singleLabel}
+                    compact={compact}
+                    unread={unread}
                   />
-                </button>
-                <div
-                  aria-hidden={!salesMenuOpen}
-                  className={`grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    salesMenuOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0 pointer-events-none"
-                  }`}
-                >
-                  <div className="overflow-hidden">
-                    <div className="ml-4 space-y-0.5 border-l border-border/80 pl-2.5 py-0.5">
-                      {accessibleSalesPipelines.map((pipe) => {
-                        const pipePath =
-                          pipe.id === "default"
-                            ? withRoom("/sales")
-                            : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
-                        const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
-                        return (
-                          <NavLink
-                            key={pipe.id}
-                            to={pipePath}
-                            end
-                            tabIndex={salesMenuOpen ? 0 : -1}
-                            onClick={() => playSound("tab")}
-                            onMouseEnter={() => warmNavTarget(pipePath)}
-                            onFocus={() => warmNavTarget(pipePath)}
-                            onPointerDown={() => warmNavTarget(pipePath)}
-                            onTouchStart={() => warmNavTarget(pipePath)}
-                            data-testid={`sidebar-sales-sub-${pipe.id}`}
-                            title={pipe.company_label ? `${pipe.name} · ${pipe.company_label}` : pipe.name}
-                            className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs transition-colors duration-150 ${
-                              isSubActive
-                                ? "bg-brand/12 text-brand font-bold"
-                                : "text-sub hover:bg-surface2 hover:text-ink font-medium"
-                            }`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-150 ${
-                                isSubActive ? "bg-brand" : "bg-slate-400 dark:bg-slate-600"
-                              }`}
-                            />
-                            <span className="truncate flex-1">{pipe.name}</span>
-                            <span
-                              className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${
-                                pipe.pipeline_mode === "b2c"
-                                  ? isSubActive
-                                    ? "bg-brand/15 text-brand"
-                                    : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                                  : isSubActive
-                                  ? "bg-brand/15 text-brand"
-                                  : "bg-surface2 text-sub"
+                );
+              }
+              if (compact) {
+                const firstPipe = accessibleSalesPipelines[0];
+                const firstTo =
+                  firstPipe && firstPipe.id !== "default"
+                    ? `/sales?pipeline=${encodeURIComponent(firstPipe.id)}`
+                    : "/sales";
+                return (
+                  <NavItem
+                    key={n.id}
+                    item={n}
+                    toPath={withRoom(firstTo)}
+                    compact={true}
+                    unread={unread}
+                  />
+                );
+              }
+              const SalesIcon = n.icon;
+              return (
+                <div key={n.id} className="space-y-0.5" data-testid="sidebar-sales-dropdown">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound("click");
+                      setSalesMenuOpen((prev) => !prev);
+                    }}
+                    onMouseEnter={() => {
+                      preloadRoute(withRoom("/sales"));
+                      prefetchRouteData(withRoom(activeSalesPipeId === "default" ? "/sales" : `/sales?pipeline=${encodeURIComponent(activeSalesPipeId)}`));
+                    }}
+                    data-testid="sidebar-sales-dropdown-btn"
+                    aria-expanded={salesMenuOpen}
+                    className={`group relative flex h-10 w-full items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors cursor-pointer ${
+                      onSalesRoute
+                        ? "bg-surface2 text-ink font-semibold"
+                        : "text-sub hover:bg-surface2 hover:text-ink"
+                    }`}
+                  >
+                    {onSalesRoute && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
+                    <SalesIcon size={18} className={`transition-colors duration-150 ${onSalesRoute ? "text-brand" : ""}`} />
+                    <span className="flex-1 truncate text-left">{t("nav_sales", n.label)}</span>
+                    <ChevronDown
+                      size={15}
+                      className={`shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        salesMenuOpen ? "rotate-180 text-ink" : "text-sub"
+                      }`}
+                    />
+                  </button>
+                  <div
+                    aria-hidden={!salesMenuOpen}
+                    className={`grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      salesMenuOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                    }`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="ml-4 space-y-0.5 border-l border-border/80 pl-2.5 py-0.5">
+                        {accessibleSalesPipelines.map((pipe) => {
+                          const pipePath =
+                            pipe.id === "default"
+                              ? withRoom("/sales")
+                              : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
+                          const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
+                          return (
+                            <NavLink
+                              key={pipe.id}
+                              to={pipePath}
+                              end
+                              tabIndex={salesMenuOpen ? 0 : -1}
+                              onClick={() => playSound("tab")}
+                              onMouseEnter={() => warmNavTarget(pipePath)}
+                              onFocus={() => warmNavTarget(pipePath)}
+                              onPointerDown={() => warmNavTarget(pipePath)}
+                              onTouchStart={() => warmNavTarget(pipePath)}
+                              data-testid={`sidebar-sales-sub-${pipe.id}`}
+                              title={pipe.company_label ? `${pipe.name} · ${pipe.company_label}` : pipe.name}
+                              className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs transition-colors duration-150 ${
+                                isSubActive
+                                  ? "bg-brand/12 text-brand font-bold"
+                                  : "text-sub hover:bg-surface2 hover:text-ink font-medium"
                               }`}
                             >
-                              {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
-                            </span>
-                          </NavLink>
-                        );
-                      })}
+                              <span
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-150 ${
+                                  isSubActive ? "bg-brand" : "bg-slate-400 dark:bg-slate-600"
+                                }`}
+                              />
+                              <span className="truncate flex-1">{pipe.name}</span>
+                              <span
+                                className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${
+                                  pipe.pipeline_mode === "b2c"
+                                    ? isSubActive
+                                      ? "bg-brand/15 text-brand"
+                                      : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                    : isSubActive
+                                    ? "bg-brand/15 text-brand"
+                                    : "bg-surface2 text-sub"
+                                }`}
+                              >
+                                {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
+                              </span>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              );
+            }
+            return (
+              <NavItem
+                key={n.id}
+                item={n}
+                toPath={withRoom(n.to)}
+                compact={compact}
+                unread={unread}
+                unreadMessages={unreadMessages}
+              />
             );
-          }
+          };
+
           return (
+            <>
+              {/* Standalone Top Items (never collapsed) */}
+              <div className="space-y-0.5" data-testid="sidebar-standalone-top">
+                {standaloneTopItems.map((n) => renderNavEntry(n))}
+              </div>
+
+              {/* Collapsible Middle Groups */}
+              {groupedSections.map((section) => {
+                const isOpen = compact ? true : Boolean(openGroups[section.id]);
+                const hasActiveChild = activeGroupId === section.id;
+                return (
+                  <div
+                    key={section.id}
+                    className={compact ? "pt-1.5 mt-1.5 border-t border-slate-200/70 dark:border-slate-800/70 space-y-0.5" : "pt-2.5"}
+                    data-testid={`sidebar-group-${section.id}`}
+                  >
+                    {!compact && (
+                      <button
+                        type="button"
+                        onClick={() => toggleSidebarGroup(section.id)}
+                        aria-expanded={isOpen}
+                        data-testid={`sidebar-group-toggle-${section.id}`}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-[10.5px] font-bold uppercase tracking-[0.06em] transition-colors cursor-pointer ${
+                          hasActiveChild && !isOpen
+                            ? "text-brand hover:bg-surface2/70"
+                            : "text-sub/80 hover:bg-surface2/60 hover:text-ink"
+                        }`}
+                      >
+                        <span className="truncate">{t(section.labelKey, section.defaultLabel)}</span>
+                        <ChevronDown
+                          size={13}
+                          className={`shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                            isOpen ? "rotate-0 text-sub/70" : "-rotate-90 text-sub/60"
+                          }`}
+                        />
+                      </button>
+                    )}
+                    <div
+                      aria-hidden={!isOpen}
+                      className={
+                        compact
+                          ? "space-y-0.5"
+                          : `grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                              isOpen ? "grid-rows-[1fr] opacity-100 mt-0.5" : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                            }`
+                      }
+                    >
+                      <div className={compact ? "space-y-0.5" : "overflow-hidden space-y-0.5"}>
+                        {section.items.map((n) => renderNavEntry(n))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </>
+          );
+        })()}
+      </nav>
+      {pinnedBottomItems.length > 0 && (
+        <div
+          className="border-t border-slate-200/70 dark:border-slate-800/70 px-3 pt-2 pb-1.5 space-y-0.5"
+          data-testid="sidebar-pinned-bottom"
+        >
+          {pinnedBottomItems.map((n) => (
             <NavItem
               key={n.id}
               item={n}
@@ -423,9 +578,9 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               unread={unread}
               unreadMessages={unreadMessages}
             />
-          );
-        })}
-      </nav>
+          ))}
+        </div>
+      )}
       {isSuperAdmin && (
         <div className="px-2.5 pb-1.5">
           <button
@@ -953,10 +1108,10 @@ function MobileNav({ openSearch, scrolled = false }) {
               </div>
             </div>
 
-            {/* Section 2: Organisasi & Proyek */}
+            {/* Section 2: Organisasi & Project */}
             <div>
               <p className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-sub">
-                {t("nav_mobile_sec_org", "Organisasi & Proyek")}
+                {t("nav_mobile_sec_org", "Organisasi & Project")}
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {orgItems.map((n) => {

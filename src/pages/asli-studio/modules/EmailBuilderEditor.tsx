@@ -886,7 +886,7 @@ export default function EmailBuilderEditor({
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
             }}
             className="h-8 min-w-[100px] max-w-[200px] rounded-lg bg-transparent px-2 text-xs font-semibold text-ink outline-none transition-colors hover:bg-surface2 focus:bg-surface2 focus:ring-1 focus:ring-brand truncate"
-            title="Ubah nama proyek email"
+            title="Ubah nama project email"
           />
 
           <span className="hidden md:inline-block shrink-0 text-[11px] font-medium text-sub whitespace-nowrap">

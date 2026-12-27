@@ -97,7 +97,7 @@ import {
   type StudioAsset,
 } from "../studioTypes";
 import { exportGraphicArtboards, triggerDownload } from "../studioExporters";
-import { BUILTIN_STUDIO_TEMPLATES, createSampleStudioPhotoDataUrl } from "../studioTemplatesData";
+import { createSampleStudioPhotoDataUrl } from "../studioTemplatesData";
 import {
   TYPOGRAPHY_PAIRINGS,
   TYPOGRAPHY_PAIRING_CATEGORIES,
@@ -116,6 +116,8 @@ import { AdjustTabInspector, type RetouchToolId } from "./PhotoInspectorPanel";
 import { smartExpandImageCanvas, smartRemoveBackgroundCanvas } from "./photoPixelEngine";
 import FontPickerDropdown from "../components/FontPickerDropdown";
 import IconPackBrowser from "../components/IconPackBrowser";
+import ShapePackBrowser from "../components/ShapePackBrowser";
+import PatternPackBrowser from "../components/PatternPackBrowser";
 import UiUxTemplateThumb from "../components/UiUxTemplateThumb";
 import {
   UI_UX_TEMPLATES,
@@ -237,6 +239,7 @@ function isDarkHexColor(hex?: string): boolean {
 }
 
 function renderSvgMaskClipPath(mask: GraphicNode, clipId: string, scale = 1) {
+  if (mask.type === "icon") return null;
   const mw = mask.width * scale;
   const mh = mask.height * scale;
   const cx = mask.x * scale + mw / 2;
@@ -244,7 +247,7 @@ function renderSvgMaskClipPath(mask: GraphicNode, clipId: string, scale = 1) {
   const transform = `translate(${cx} ${cy}) rotate(${mask.rotation || 0}) scale(${mask.flipX ? -1 : 1} ${mask.flipY ? -1 : 1}) translate(${-mw / 2} ${-mh / 2})`;
   let shapeEl: React.ReactNode;
   if (mask.type === "circle") {
-    shapeEl = <ellipse cx={mw / 2} cy={mh / 2} rx={mw / 2} ry={mh / 2} />;
+    shapeEl = <ellipse cx={mw / 2} cy={mh / 2} rx={mw / 2} ry={mh / 2} transform={transform} />;
   } else if (mask.type === "polygon") {
     const sides = Math.max(3, mask.polygonSides ?? 6);
     const pts = Array.from({ length: sides })
@@ -253,7 +256,7 @@ function renderSvgMaskClipPath(mask: GraphicNode, clipId: string, scale = 1) {
         return `${(mw / 2 + (mw / 2) * Math.cos(a)).toFixed(1)},${(mh / 2 + (mh / 2) * Math.sin(a)).toFixed(1)}`;
       })
       .join(" ");
-    shapeEl = <polygon points={pts} />;
+    shapeEl = <polygon points={pts} transform={transform} />;
   } else if (mask.type === "star") {
     const outerR = Math.min(mw, mh) / 2;
     const innerR = outerR * 0.44;
@@ -264,22 +267,62 @@ function renderSvgMaskClipPath(mask: GraphicNode, clipId: string, scale = 1) {
         return `${(mw / 2 + r * Math.cos(a)).toFixed(1)},${(mh / 2 + r * Math.sin(a)).toFixed(1)}`;
       })
       .join(" ");
-    shapeEl = <polygon points={pts} />;
+    shapeEl = <polygon points={pts} transform={transform} />;
   } else if (mask.type === "path" && mask.points && mask.points.length >= 3) {
     const d =
       mask.points
-        .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${(pt.x * mw).toFixed(1)} ${(pt.y * mh).toFixed(1)}`)
+        .map((pt, idx) => {
+          const px = (pt.x * mw).toFixed(1);
+          const py = (pt.y * mh).toFixed(1);
+          if (idx === 0) return `M ${px} ${py}`;
+          if (pt.cx !== undefined && pt.cy !== undefined) {
+            return `Q ${(pt.cx * mw).toFixed(1)} ${(pt.cy * mh).toFixed(1)} ${px} ${py}`;
+          }
+          return `L ${px} ${py}`;
+        })
         .join(" ") + " Z";
-    shapeEl = <path d={d} />;
+    shapeEl = <path d={d} transform={transform} />;
   } else {
     const r = Math.min((mask.cornerRadius ?? 0) * scale, mw / 2, mh / 2);
-    shapeEl = <rect x={0} y={0} width={mw} height={mh} rx={r} ry={r} />;
+    shapeEl = <rect x={0} y={0} width={mw} height={mh} rx={r} ry={r} transform={transform} />;
   }
   return (
     <clipPath key={clipId} id={clipId} clipPathUnits="userSpaceOnUse">
-      <g transform={transform}>{shapeEl}</g>
+      {shapeEl}
     </clipPath>
   );
+}
+
+function buildClipWrapperStyle(
+  mask: GraphicNode | undefined,
+  clipId: string,
+  abW: number,
+  abH: number,
+  scale = 1
+): React.CSSProperties {
+  if (!mask) return {};
+  if (mask.type === "icon" && mask.svgBody) {
+    const w = Math.max(1, Math.round(abW * scale));
+    const h = Math.max(1, Math.round(abH * scale));
+    const mw = mask.width * scale;
+    const mh = mask.height * scale;
+    const cx = mask.x * scale + mw / 2;
+    const cy = mask.y * scale + mh / 2;
+    const transform = `translate(${cx} ${cy}) rotate(${mask.rotation || 0}) scale(${mask.flipX ? -1 : 1} ${mask.flipY ? -1 : 1}) translate(${-mw / 2} ${-mh / 2})`;
+    const safeBody = sanitizeIconSvgBody(mask.svgBody).replace(/currentColor/gi, "#000000");
+    const vb = mask.svgViewBox || "0 0 24 24";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><g transform="${transform}"><svg x="0" y="0" width="${mw}" height="${mh}" viewBox="${vb}" fill="#000000" color="#000000">${safeBody}</svg></g></svg>`;
+    const maskUrl = `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
+    return {
+      WebkitMaskImage: maskUrl,
+      maskImage: maskUrl,
+      WebkitMaskRepeat: "no-repeat",
+      maskRepeat: "no-repeat",
+      WebkitMaskSize: "100% 100%",
+      maskSize: "100% 100%",
+    };
+  }
+  return { clipPath: `url(#${clipId})` };
 }
 
 const PANEL_POS_STORAGE_KEY = "aslistudio_panel_pos_v3";
@@ -614,11 +657,10 @@ export default function GraphicDesignEditor({
   const [aiBusy, setAiBusy] = useState<"remove_bg" | "expand" | null>(null);
 
   // Left Drawer Filters & Custom Frame Inputs
-  const [elementsSubTab, setElementsSubTab] = useState<"uiux" | "icons" | "shapes" | "templates">("uiux");
+  const [elementsSubTab, setElementsSubTab] = useState<"uiux" | "icons" | "shapes" | "patterns">("uiux");
   const [uiUxQuery, setUiUxQuery] = useState("");
   const [uiUxCategory, setUiUxCategory] = useState<"Semua" | UiUxCategory>("Semua");
   const [uiUxLevel, setUiUxLevel] = useState<"Semua" | UiUxComplexity>("Semua");
-  const [templateQuery, setTemplateQuery] = useState("");
   const [pairingQuery, setPairingQuery] = useState("");
   const [pairingCategory, setPairingCategory] = useState<"Semua" | TypographyPairingCategory>("Semua");
   const [customW, setCustomW] = useState(1080);
@@ -982,22 +1024,137 @@ export default function GraphicDesignEditor({
     [activeArtboardId, commit]
   );
 
+  // Measure tight text box dimensions so Headline / Subjudul / Body fit snugly with balanced margins
+  const measureTextBounds = useCallback(
+    (opts: {
+      text: string;
+      fontFamily: string;
+      fontSize: number;
+      fontWeight: number;
+      fontStyle?: string;
+      lineHeight: number;
+      letterSpacing?: number;
+      textTransform?: string;
+      maxWidth: number;
+      preferExplicitWidth?: number;
+    }) => {
+      const rawText = String(opts.text || "Teks");
+      const transformed =
+        opts.textTransform === "uppercase"
+          ? rawText.toUpperCase()
+          : opts.textTransform === "lowercase"
+            ? rawText.toLowerCase()
+            : rawText;
+      const fs = Math.max(8, Number(opts.fontSize) || 48);
+      const lh = Math.max(0.95, Number(opts.lineHeight) || 1.08);
+      const ls = Number(opts.letterSpacing) || 0;
+      const maxW = Math.max(60, Math.round(opts.preferExplicitWidth ?? opts.maxWidth));
+      const paragraphs = transformed.split("\n");
+
+      let ctx: CanvasRenderingContext2D | null = null;
+      try {
+        const c = document.createElement("canvas");
+        ctx = c.getContext("2d");
+      } catch {}
+
+      if (ctx) {
+        const weight = opts.fontWeight || 700;
+        const style = opts.fontStyle || "normal";
+        ctx.font = `${style} ${weight} ${fs}px "${opts.fontFamily || "DM Sans"}", sans-serif`;
+      }
+
+      const measureLine = (line: string) => {
+        if (!line) return 0;
+        const base = ctx ? ctx.measureText(line).width : line.length * fs * 0.56;
+        return Math.max(0, base + Math.max(0, line.length - 1) * ls);
+      };
+
+      let totalLines = 0;
+      let widestLine = 0;
+      for (const para of paragraphs) {
+        const trimmed = para.length === 0 ? " " : para;
+        const fullW = measureLine(trimmed);
+        if (fullW <= maxW) {
+          totalLines += 1;
+          widestLine = Math.max(widestLine, fullW);
+        } else {
+          // Word-wrap to estimate exact rendered line count
+          const words = trimmed.split(/\s+/);
+          let current = "";
+          for (const word of words) {
+            const candidate = current ? `${current} ${word}` : word;
+            const cw = measureLine(candidate);
+            if (cw > maxW && current) {
+              totalLines += 1;
+              widestLine = Math.max(widestLine, measureLine(current));
+              current = word;
+            } else {
+              current = candidate;
+            }
+          }
+          if (current) {
+            totalLines += 1;
+            widestLine = Math.max(widestLine, measureLine(current));
+          }
+        }
+      }
+
+      const safetyPadX = Math.ceil(fs * 0.12);
+      const fitW = opts.preferExplicitWidth
+        ? Math.round(opts.preferExplicitWidth)
+        : Math.max(40, Math.min(maxW, Math.ceil(widestLine + safetyPadX)));
+      const fitH = Math.max(Math.ceil(fs * lh), Math.ceil(Math.max(1, totalLines) * fs * lh));
+      return { width: fitW, height: fitH };
+    },
+    []
+  );
+
   // Add Node Helpers
   const addNodeToActiveArtboard = useCallback(
     (type: GraphicNodeType, overrides: Partial<GraphicNode> = {}) => {
       const ab = activeArtboard;
-      const defaultW =
-        type === "text"
-          ? Math.min(680, Math.round(ab.width * 0.68))
-          : type === "line" || type === "arrow"
-            ? Math.min(440, Math.round(ab.width * 0.45))
-            : Math.min(340, Math.round(ab.width * 0.34));
-      const defaultH =
-        type === "text"
-          ? 120
-          : type === "line" || type === "arrow"
-            ? 32
-            : Math.min(340, Math.round(ab.width * 0.34));
+      const isText = type === "text";
+      const textDefaults = isText
+        ? {
+            text: overrides.text ?? "Tulis Judul Desain",
+            fontFamily: overrides.fontFamily || brandKit.fonts[0]?.family || "DM Sans",
+            fontSize: overrides.fontSize ?? 64,
+            fontWeight: overrides.fontWeight ?? 700,
+            fontStyle: overrides.fontStyle || "normal",
+            textAlign: (overrides.textAlign || "left") as "left" | "center" | "right",
+            lineHeight:
+              overrides.lineHeight ??
+              ((overrides.fontSize ?? 64) >= 52 ? 1.06 : (overrides.fontSize ?? 64) >= 32 ? 1.15 : 1.3),
+            letterSpacing: overrides.letterSpacing ?? ((overrides.fontSize ?? 64) >= 52 ? -1 : 0),
+            textTransform: overrides.textTransform,
+          }
+        : null;
+
+      const measuredText = textDefaults
+        ? measureTextBounds({
+            text: textDefaults.text,
+            fontFamily: textDefaults.fontFamily,
+            fontSize: textDefaults.fontSize,
+            fontWeight: textDefaults.fontWeight,
+            fontStyle: textDefaults.fontStyle,
+            lineHeight: textDefaults.lineHeight,
+            letterSpacing: textDefaults.letterSpacing,
+            textTransform: textDefaults.textTransform,
+            maxWidth: Math.round(ab.width * 0.84),
+            preferExplicitWidth: overrides.width,
+          })
+        : null;
+
+      const defaultW = measuredText
+        ? measuredText.width
+        : type === "line" || type === "arrow"
+          ? Math.min(440, Math.round(ab.width * 0.45))
+          : Math.min(340, Math.round(ab.width * 0.34));
+      const defaultH = measuredText
+        ? measuredText.height
+        : type === "line" || type === "arrow"
+          ? 32
+          : Math.min(340, Math.round(ab.width * 0.34));
 
       const w = overrides.width ?? defaultW;
       const h = overrides.height ?? defaultH;
@@ -1038,17 +1195,7 @@ export default function GraphicDesignEditor({
             ? { type: "solid", color: "#0F172A" }
             : { type: "solid", color: brandKit.colors[1]?.hex || "#FF5364" }),
         cornerRadius: type === "rect" ? 16 : 0,
-        ...(type === "text"
-          ? {
-              text: "Tulis Judul Desain",
-              fontFamily: brandKit.fonts[0]?.family || "DM Sans",
-              fontSize: 64,
-              fontWeight: 700,
-              textAlign: "left" as const,
-              lineHeight: 1.15,
-              letterSpacing: -1,
-            }
-          : {}),
+        ...(textDefaults || {}),
         ...(type === "line" || type === "arrow" ? { strokeColor: "#FF5364", strokeWidth: 6 } : {}),
         ...overrides,
       };
@@ -1063,7 +1210,7 @@ export default function GraphicDesignEditor({
       }
       return node;
     },
-    [activeArtboard, brandKit, updateNodes]
+    [activeArtboard, brandKit, updateNodes, measureTextBounds]
   );
 
   const addSectionToActiveArtboard = useCallback(() => {
@@ -1216,6 +1363,75 @@ export default function GraphicDesignEditor({
     [activeArtboard, addNodeToActiveArtboard]
   );
 
+  const handleInsertApiShape = useCallback(
+    (payload: { body: string; viewBox: string; name: string }) => {
+      const ab = activeArtboard;
+      const size = Math.max(120, Math.min(280, Math.round(Math.min(ab.width, ab.height) * 0.22)));
+      const safeBody = sanitizeIconSvgBody(payload.body);
+      if (!safeBody) {
+        toast.error("Bentuk tidak dapat dimuat.");
+        return;
+      }
+      addNodeToActiveArtboard("icon", {
+        name: `Bentuk ${payload.name}`,
+        svgBody: safeBody,
+        svgViewBox: payload.viewBox || "0 0 24 24",
+        width: size,
+        height: size,
+        cornerRadius: 0,
+        fill: { type: "solid", color: brandKit.colors[1]?.hex || "#FF5364" },
+      });
+      setInspectorTab("design");
+      toast.success(`Bentuk "${payload.name}" ditambahkan — ubah warnanya di panel kanan`);
+    },
+    [activeArtboard, addNodeToActiveArtboard, brandKit.colors]
+  );
+
+  const handleInsertPattern = useCallback(
+    (payload: { name: string; svgBody: string; svgViewBox: string; opacity: number }) => {
+      const ab = activeArtboard;
+      const bgRefHex =
+        ab.background?.type === "solid"
+          ? ab.background.color
+          : ab.background?.gradientFrom || ab.background?.color || "#FFFFFF";
+      const patternColor = isDarkHexColor(bgRefHex) ? "#FFFFFF" : "#0F172A";
+      const safeBody = sanitizeIconSvgBody(payload.svgBody);
+      if (!safeBody) {
+        toast.error("Pattern tidak dapat dimuat.");
+        return;
+      }
+      const node: GraphicNode = {
+        id: uid("nd"),
+        artboardId: ab.id,
+        type: "icon",
+        name: payload.name,
+        svgBody: safeBody,
+        svgViewBox: payload.svgViewBox || `0 0 ${ab.width} ${ab.height}`,
+        x: 0,
+        y: 0,
+        width: ab.width,
+        height: ab.height,
+        rotation: 0,
+        opacity: payload.opacity,
+        cornerRadius: 0,
+        fill: { type: "solid", color: patternColor },
+      };
+      // Insert pattern right behind existing artboard layers so content stays readable on top
+      updateNodes((nodes) => {
+        const firstAbIdx = nodes.findIndex((n) => n.artboardId === ab.id);
+        if (firstAbIdx === -1) return [...nodes, node];
+        const next = [...nodes];
+        next.splice(firstAbIdx, 0, node);
+        return next;
+      });
+      setSelectedIds([node.id]);
+      setActiveTool("select");
+      setInspectorTab("design");
+      toast.success(`${payload.name} diterapkan di belakang layer`);
+    },
+    [activeArtboard, updateNodes]
+  );
+
   const filteredUiUxTemplates = useMemo(() => {
     const q = uiUxQuery.trim().toLowerCase();
     return UI_UX_TEMPLATES.filter((tpl) => {
@@ -1226,16 +1442,6 @@ export default function GraphicDesignEditor({
       return q.split(/\s+/).every((part) => hay.includes(part));
     });
   }, [uiUxQuery, uiUxCategory, uiUxLevel]);
-
-  const filteredGraphicTemplates = useMemo(() => {
-    const q = templateQuery.trim().toLowerCase();
-    return BUILTIN_STUDIO_TEMPLATES.filter((t) => {
-      if (t.module !== "graphic") return false;
-      if (!q) return true;
-      const hay = `${t.name} ${t.category} ${t.description} ${t.dimensionsLabel || ""}`.toLowerCase();
-      return q.split(/\s+/).every((part) => hay.includes(part));
-    });
-  }, [templateQuery]);
 
   // Layer Order, Delete, Duplicate, Copy, Paste, Lock, Group, Clipping Mask
   const deleteSelectedNodes = useCallback(() => {
@@ -1417,7 +1623,7 @@ export default function GraphicDesignEditor({
       toast.info("Pilih minimal 2 layer pada frame yang sama untuk Clipping Mask");
       return;
     }
-    const shapeTypes = new Set<GraphicNodeType>(["rect", "circle", "polygon", "star", "path"]);
+    const shapeTypes = new Set<GraphicNodeType>(["rect", "circle", "polygon", "star", "path", "icon"]);
     const maskNode = orderedSel.find((n) => shapeTypes.has(n.type)) || orderedSel[0];
     const clippedIds = new Set(orderedSel.filter((n) => n.id !== maskNode.id).map((n) => n.id));
 
@@ -1496,17 +1702,20 @@ export default function GraphicDesignEditor({
       }
     });
     updateNodes((nodes) =>
-      nodes.map((n) => {
-        const shouldUnclip = set.has(n.id) || (n.clippedToId && affectedMaskIds.has(n.clippedToId));
-        const shouldUnmask = affectedMaskIds.has(n.id);
-        if (!shouldUnclip && !shouldUnmask) return n;
-        return {
-          ...n,
-          clippedToId: shouldUnclip ? null : n.clippedToId,
-          isMask: shouldUnmask ? false : n.isMask,
-        };
-      })
+      nodes
+        .filter((n) => !(affectedMaskIds.has(n.id) && n.id.startsWith("msk_")))
+        .map((n) => {
+          const shouldUnclip = set.has(n.id) || (n.clippedToId && affectedMaskIds.has(n.clippedToId));
+          const shouldUnmask = affectedMaskIds.has(n.id);
+          if (!shouldUnclip && !shouldUnmask) return n;
+          return {
+            ...n,
+            clippedToId: shouldUnclip ? null : n.clippedToId,
+            isMask: shouldUnmask ? false : n.isMask,
+          };
+        })
     );
+    setSelectedIds((prev) => prev.filter((id) => !(affectedMaskIds.has(id) && id.startsWith("msk_"))));
     toast.success("Clipping Mask dilepas");
   }, [selectedIds, updateNodes]);
 
@@ -2409,16 +2618,20 @@ export default function GraphicDesignEditor({
               color: "transparent",
             }
           : {};
+      const effectiveLineHeight = node.lineHeight || ((node.fontSize || 48) >= 52 ? 1.06 : 1.14);
+      const justifyAlign =
+        node.textAlign === "center" ? "center" : node.textAlign === "right" ? "flex-end" : "flex-start";
       return (
         <div
-          className="h-full w-full overflow-visible whitespace-pre-wrap break-words"
+          className="flex h-full w-full flex-col justify-center overflow-visible whitespace-pre-wrap break-words"
           style={{
+            alignItems: hasBg ? justifyAlign : "stretch",
             fontFamily: `"${node.fontFamily || "DM Sans"}", sans-serif`,
             fontSize: (node.fontSize || 48) * s,
             fontWeight: node.fontWeight || 700,
             fontStyle: node.fontStyle || "normal",
             textAlign: node.textAlign || "left",
-            lineHeight: node.lineHeight || 1.12,
+            lineHeight: effectiveLineHeight,
             letterSpacing: `${(node.letterSpacing || 0) * s}px`,
             textTransform: node.textTransform || "none",
             color: isHollow ? "transparent" : node.fill?.color || "#0F172A",
@@ -2431,12 +2644,29 @@ export default function GraphicDesignEditor({
             <textarea
               autoFocus
               value={node.text || ""}
-              onChange={(e) =>
-                updateNodes((nodes) => nodes.map((n) => (n.id === node.id ? { ...n, text: e.target.value } : n)))
-              }
+              onChange={(e) => {
+                const nextText = e.target.value;
+                const fitted = measureTextBounds({
+                  text: nextText,
+                  fontFamily: node.fontFamily || "DM Sans",
+                  fontSize: node.fontSize || 48,
+                  fontWeight: node.fontWeight || 700,
+                  fontStyle: node.fontStyle,
+                  lineHeight: effectiveLineHeight,
+                  letterSpacing: node.letterSpacing,
+                  textTransform: node.textTransform,
+                  maxWidth: Math.max(node.width, 40),
+                  preferExplicitWidth: node.width,
+                });
+                updateNodes((nodes) =>
+                  nodes.map((n) =>
+                    n.id === node.id ? { ...n, text: nextText, height: fitted.height } : n
+                  )
+                );
+              }}
               onBlur={() => setEditingTextId(null)}
               onPointerDown={(e) => e.stopPropagation()}
-              className="h-full w-full resize-none bg-transparent outline-none"
+              className="h-full w-full resize-none overflow-hidden bg-transparent p-0 outline-none"
               style={{
                 font: "inherit",
                 color: isHollow
@@ -2450,7 +2680,7 @@ export default function GraphicDesignEditor({
                 textTransform: "inherit",
                 backgroundColor: hasBg ? node.textBgColor : undefined,
                 borderRadius: hasBg ? 6 * s : undefined,
-                padding: hasBg ? `${4 * s}px ${10 * s}px` : undefined,
+                padding: hasBg ? `${4 * s}px ${10 * s}px` : 0,
               }}
             />
           ) : hasBg ? (
@@ -2471,7 +2701,9 @@ export default function GraphicDesignEditor({
               )}
             </span>
           ) : (
-            node.text || "Teks"
+            <span className="block w-full" style={{ lineHeight: "inherit" }}>
+              {node.text || "Teks"}
+            </span>
           )}
         </div>
       );
@@ -2622,12 +2854,13 @@ export default function GraphicDesignEditor({
       const safeBody = sanitizeIconSvgBody(node.svgBody);
       const renderedBody = isGrad ? safeBody.replace(/currentColor/gi, `url(#${gradId})`) : safeBody;
       const rad = (((node.fill?.gradientAngle ?? 135) - 90) * Math.PI) / 180;
+      const isPattern = /<pattern\b/i.test(safeBody);
       return (
         <svg
           viewBox={node.svgViewBox || "0 0 24 24"}
-          preserveAspectRatio="xMidYMid meet"
+          preserveAspectRatio={isPattern ? "xMidYMid slice" : "xMidYMid meet"}
           shapeRendering="geometricPrecision"
-          className="h-full w-full overflow-visible"
+          className={`h-full w-full ${isPattern ? "overflow-hidden" : "overflow-visible"}`}
           style={{
             color: node.fill?.color || "#0F172A",
             fill: isGrad ? `url(#${gradId})` : "currentColor",
@@ -3156,86 +3389,99 @@ export default function GraphicDesignEditor({
                     {/* Live SVG Clipping Mask Definitions for this Artboard */}
                     {(() => {
                       const usedMaskIds = new Set(abNodes.map((n) => n.clippedToId).filter(Boolean) as string[]);
-                      if (usedMaskIds.size === 0) return null;
-                      const maskNodes = safeData.nodes.filter(
-                        (n) => n.artboardId === ab.id && usedMaskIds.has(n.id)
-                      );
-                      if (maskNodes.length === 0) return null;
+                      const maskMap = new Map<string, GraphicNode>();
+                      if (usedMaskIds.size > 0) {
+                        safeData.nodes.forEach((n) => {
+                          if (n.artboardId === ab.id && usedMaskIds.has(n.id)) {
+                            maskMap.set(n.id, n);
+                          }
+                        });
+                      }
+                      const svgMasks = Array.from(maskMap.values()).filter((m) => m.type !== "icon");
                       return (
-                        <svg className="pointer-events-none absolute h-0 w-0 overflow-hidden" aria-hidden="true">
-                          <defs>
-                            {maskNodes.map((m) => renderSvgMaskClipPath(m, `ab_clip_${ab.id}_${m.id}`, zoom))}
-                          </defs>
-                        </svg>
+                        <>
+                          {svgMasks.length > 0 && (
+                            <svg width={0} height={0} className="pointer-events-none absolute h-0 w-0" aria-hidden="true">
+                              <defs>
+                                {svgMasks.map((m) => renderSvgMaskClipPath(m, `ab_clip_${ab.id}_${m.id}`, zoom))}
+                              </defs>
+                            </svg>
+                          )}
+
+                          {abNodes.map((node) => {
+                            const isSel = selectedIds.includes(node.id);
+                            const activeMaskNode = node.clippedToId ? maskMap.get(node.clippedToId) : undefined;
+                            const hasValidMask = Boolean(activeMaskNode);
+                            const isMaskContainer = Boolean(node.isMask && maskMap.has(node.id));
+                            const hasNodeTransform = Boolean(node.rotation || node.flipX || node.flipY);
+                            const nodeEl = (
+                              <div
+                                key={hasValidMask ? undefined : node.id}
+                                style={{
+                                  position: "absolute",
+                                  left: node.x * zoom,
+                                  top: node.y * zoom,
+                                  width: node.width * zoom,
+                                  height: node.height * zoom,
+                                  opacity: isMaskContainer ? 0 : (node.opacity ?? 1),
+                                  transform: hasNodeTransform
+                                    ? `rotate(${node.rotation || 0}deg) scaleX(${node.flipX ? -1 : 1}) scaleY(${node.flipY ? -1 : 1})`
+                                    : undefined,
+                                  mixBlendMode:
+                                    node.blendMode && node.blendMode !== "source-over" ? (node.blendMode as any) : undefined,
+                                }}
+                                className={`group pointer-events-auto ${node.locked ? "cursor-default" : "cursor-move"}`}
+                                onPointerDown={(e) => beginMoveNodes(e, node)}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  if (node.type === "text" && !node.locked) {
+                                    setSelectedIds([node.id]);
+                                    setEditingTextId(node.id);
+                                  } else if (node.type === "image") {
+                                    setSelectedIds([node.id]);
+                                    setInspectorTab("photo");
+                                  }
+                                }}
+                                onContextMenu={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setActiveArtboardId(node.artboardId);
+                                  if (!selectedIds.includes(node.id)) {
+                                    if (node.groupId) {
+                                      setSelectedIds(safeData.nodes.filter((n) => n.groupId === node.groupId).map((n) => n.id));
+                                    } else {
+                                      setSelectedIds([node.id]);
+                                    }
+                                  }
+                                  setContextMenu({ x: e.clientX, y: e.clientY, nodeId: node.id });
+                                }}
+                              >
+                                {renderNodeInner(node, isSel, zoom)}
+                              </div>
+                            );
+
+                            if (hasValidMask) {
+                              return (
+                                <div
+                                  key={node.id}
+                                  className="pointer-events-none absolute inset-0"
+                                  style={buildClipWrapperStyle(
+                                    activeMaskNode,
+                                    `ab_clip_${ab.id}_${node.clippedToId}`,
+                                    ab.width,
+                                    ab.height,
+                                    zoom
+                                  )}
+                                >
+                                  {nodeEl}
+                                </div>
+                              );
+                            }
+                            return nodeEl;
+                          })}
+                        </>
                       );
                     })()}
-
-                    {abNodes.map((node) => {
-                      const isSel = selectedIds.includes(node.id);
-                      const hasValidMask = Boolean(
-                        node.clippedToId &&
-                          safeData.nodes.some((m) => m.id === node.clippedToId && m.artboardId === ab.id)
-                      );
-                      const hasNodeTransform = Boolean(node.rotation || node.flipX || node.flipY);
-                      const nodeEl = (
-                        <div
-                          key={hasValidMask ? undefined : node.id}
-                          style={{
-                            position: "absolute",
-                            left: node.x * zoom,
-                            top: node.y * zoom,
-                            width: node.width * zoom,
-                            height: node.height * zoom,
-                            opacity: node.opacity ?? 1,
-                            transform: hasNodeTransform
-                              ? `rotate(${node.rotation || 0}deg) scaleX(${node.flipX ? -1 : 1}) scaleY(${node.flipY ? -1 : 1})`
-                              : undefined,
-                            mixBlendMode:
-                              node.blendMode && node.blendMode !== "source-over" ? (node.blendMode as any) : undefined,
-                          }}
-                          className={`group pointer-events-auto ${node.locked ? "cursor-default" : "cursor-move"}`}
-                          onPointerDown={(e) => beginMoveNodes(e, node)}
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                            if (node.type === "text" && !node.locked) {
-                              setSelectedIds([node.id]);
-                              setEditingTextId(node.id);
-                            } else if (node.type === "image") {
-                              setSelectedIds([node.id]);
-                              setInspectorTab("photo");
-                            }
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setActiveArtboardId(node.artboardId);
-                            if (!selectedIds.includes(node.id)) {
-                              if (node.groupId) {
-                                setSelectedIds(safeData.nodes.filter((n) => n.groupId === node.groupId).map((n) => n.id));
-                              } else {
-                                setSelectedIds([node.id]);
-                              }
-                            }
-                            setContextMenu({ x: e.clientX, y: e.clientY, nodeId: node.id });
-                          }}
-                        >
-                          {renderNodeInner(node, isSel, zoom)}
-                        </div>
-                      );
-
-                      if (hasValidMask) {
-                        return (
-                          <div
-                            key={node.id}
-                            className="pointer-events-none absolute inset-0"
-                            style={{ clipPath: `url(#ab_clip_${ab.id}_${node.clippedToId})` }}
-                          >
-                            {nodeEl}
-                          </div>
-                        );
-                      }
-                      return nodeEl;
-                    })}
 
                     {/* Unclipped Selection Outlines & 8 Precision Handles (Always crisp screen-pixel UI!) */}
                     {abNodes
@@ -3699,7 +3945,7 @@ export default function GraphicDesignEditor({
             <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
               <span className="text-xs font-semibold text-ink">
                 {leftDrawer === "elements"
-                  ? "Elemen & Template"
+                  ? "Elemen & Pattern"
                   : leftDrawer === "text"
                     ? `Teks & ${TYPOGRAPHY_PAIRINGS.length} Typography Pairing`
                     : leftDrawer === "pen"
@@ -3732,7 +3978,7 @@ export default function GraphicDesignEditor({
                         { id: "uiux", label: "UI/UX" },
                         { id: "icons", label: "Ikon API" },
                         { id: "shapes", label: "Bentuk" },
-                        { id: "templates", label: "Template" },
+                        { id: "patterns", label: "Pattern" },
                       ] as const
                     ).map((tab) => {
                       const active = elementsSubTab === tab.id;
@@ -3930,79 +4176,18 @@ export default function GraphicDesignEditor({
                           </button>
                         </div>
                       </div>
+
+                      <ShapePackBrowser onInsertShape={handleInsertApiShape} />
                     </div>
                   )}
 
-                  {/* SUB-TAB D: FULL-ARTBOARD TEMPLATES WITH INSTANT SEARCH */}
-                  {elementsSubTab === "templates" && (
-                    <div className="space-y-3">
-                      <div className="relative">
-                        <Search size={13} className="pointer-events-none absolute left-2.5 top-2.5 text-sub" />
-                        <input
-                          value={templateQuery}
-                          onChange={(e) => setTemplateQuery(e.target.value)}
-                          placeholder="Cari template biometrik, tiket, poster, IG..."
-                          className="h-8 w-full rounded-lg border border-border bg-surface2/70 pl-8 pr-7 text-xs text-ink placeholder:text-sub/70 outline-none focus:border-brand"
-                        />
-                        {templateQuery && (
-                          <button
-                            type="button"
-                            onClick={() => setTemplateQuery("")}
-                            className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-md text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
-                            title="Hapus pencarian"
-                          >
-                            <X size={12} />
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between text-[10px] text-sub">
-                        <span>Template Layout Artboard Penuh</span>
-                        <span className="tabular-nums">{filteredGraphicTemplates.length} template</span>
-                      </div>
-
-                      {filteredGraphicTemplates.length === 0 ? (
-                        <div className="rounded-xl border border-border bg-surface2/50 p-5 text-center">
-                          <p className="text-xs font-semibold text-ink">Template tidak ditemukan</p>
-                          <p className="mt-1 text-[11px] text-sub">Coba kata kunci lain atau lihat tab UI/UX.</p>
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          {filteredGraphicTemplates.map((tpl) => (
-                            <button
-                              key={tpl.id}
-                              type="button"
-                              onClick={() => {
-                                const cloned = JSON.parse(JSON.stringify(tpl.data));
-                                commit(cloned);
-                                if (cloned.artboards?.[0]) {
-                                  setActiveArtboardId(cloned.artboards[0].id);
-                                  setTimeout(() => fitArtboardToScreen(cloned.artboards[0]), 50);
-                                }
-                                setSelectedIds([]);
-                                toast.success(`Template "${tpl.name}" diterapkan`);
-                              }}
-                              className="flex w-full items-center gap-3 rounded-xl border border-border bg-surface2/70 p-2.5 text-left transition-colors hover:border-brand cursor-pointer"
-                            >
-                              <div
-                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold text-white"
-                                style={{ backgroundColor: tpl.accent || "#FF5364" }}
-                              >
-                                {tpl.dimensionsLabel?.split("×")[0]?.trim() || "UI"}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-xs font-semibold text-ink">{tpl.name}</div>
-                                <div className="mt-0.5 flex items-center gap-1 text-[10px] text-sub">
-                                  <span className="truncate">{tpl.category}</span>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="shrink-0 tabular-nums">{tpl.dimensionsLabel}</span>
-                                </div>
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                  {/* SUB-TAB D: SEAMLESS & API-POWERED PATTERN LIBRARY */}
+                  {elementsSubTab === "patterns" && (
+                    <PatternPackBrowser
+                      artboardWidth={activeArtboard.width}
+                      artboardHeight={activeArtboard.height}
+                      onInsertPattern={handleInsertPattern}
+                    />
                   )}
                 </div>
               )}
@@ -4019,6 +4204,7 @@ export default function GraphicDesignEditor({
                           text: "Headline Utama",
                           fontSize: 72,
                           fontWeight: 800,
+                          lineHeight: 1.06,
                         })
                       }
                       className="rounded-lg border border-border bg-surface2 py-2 text-xs font-bold text-ink hover:border-brand cursor-pointer"
@@ -6381,17 +6567,21 @@ export default function GraphicDesignEditor({
                 const vis = activeArtboardNodes.filter((n) => !n.hidden);
                 const maskIds = new Set(vis.map((n) => n.clippedToId).filter(Boolean) as string[]);
                 const masks = activeArtboardNodes.filter((n) => maskIds.has(n.id));
+                const maskMap = new Map(masks.map((m) => [m.id, m]));
+                const svgMasks = masks.filter((m) => m.type !== "icon");
                 return (
                   <>
-                    {masks.length > 0 && (
-                      <svg className="pointer-events-none absolute h-0 w-0 overflow-hidden" aria-hidden="true">
-                        <defs>{masks.map((m) => renderSvgMaskClipPath(m, `prev_clip_${m.id}`))}</defs>
+                    {svgMasks.length > 0 && (
+                      <svg width={0} height={0} className="pointer-events-none absolute h-0 w-0" aria-hidden="true">
+                        <defs>{svgMasks.map((m) => renderSvgMaskClipPath(m, `prev_clip_${m.id}`))}</defs>
                       </svg>
                     )}
                     {vis.map((node) => {
+                      if (node.isMask && maskIds.has(node.id)) return null;
+                      const activeMaskNode = node.clippedToId ? maskMap.get(node.clippedToId) : undefined;
                       const inner = (
                         <div
-                          key={node.clippedToId ? undefined : node.id}
+                          key={activeMaskNode ? undefined : node.id}
                           style={{
                             position: "absolute",
                             left: node.x,
@@ -6405,12 +6595,18 @@ export default function GraphicDesignEditor({
                           {renderNodeInner(node, false)}
                         </div>
                       );
-                      if (node.clippedToId && maskIds.has(node.clippedToId)) {
+                      if (activeMaskNode) {
                         return (
                           <div
                             key={node.id}
                             className="pointer-events-none absolute inset-0"
-                            style={{ clipPath: `url(#prev_clip_${node.clippedToId})` }}
+                            style={buildClipWrapperStyle(
+                              activeMaskNode,
+                              `prev_clip_${activeMaskNode.id}`,
+                              activeArtboard.width,
+                              activeArtboard.height,
+                              1
+                            )}
                           >
                             {inner}
                           </div>

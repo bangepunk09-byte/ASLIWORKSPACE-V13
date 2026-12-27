@@ -4033,7 +4033,7 @@ async function startServer() {
         linkedPrj = {
           id: newPrjId,
           board_id: b.id,
-          name: b.name || "Proyek Kolaborasi",
+          name: b.name || "Project Kolaborasi",
           description: b.description || "",
           color: b.color || "#60A5FA",
           status: "active",
@@ -4068,7 +4068,7 @@ async function startServer() {
         const newBoardId = p.board_id || `brd_${p.id.replace(/^prj_/, "")}`;
         linkedBoard = {
           id: newBoardId,
-          name: p.name || "Proyek Kolaborasi",
+          name: p.name || "Project Kolaborasi",
           description: p.description || "",
           color: p.color || "#60A5FA",
           department: "Semua Divisi",
@@ -10138,7 +10138,7 @@ async function startServer() {
       notif = createNotification({
         user_id: userId,
         title: "Pesan Baru dari Saeful",
-        body: "Halo! Apakah dokumen spesifikasi proyek sudah siap di-review?",
+        body: "Halo! Apakah dokumen spesifikasi project sudah siap di-review?",
         type: "dm",
         category: "messages",
         conversation_id: "conv_circle_user_admin1",
@@ -11876,7 +11876,7 @@ async function startServer() {
       return db.boards?.find((b: any) => b.id === bid)?.name || bid;
     };
     const getProjectName = (pid: string | null | undefined) => {
-      if (!pid) return "Tanpa Proyek";
+      if (!pid) return "Tanpa Project";
       return db.projects?.find((p: any) => p.id === pid)?.name || pid;
     };
     const getLabelNames = (lids: string[] | undefined) => {
@@ -12023,10 +12023,10 @@ async function startServer() {
     if (req.body.project_id !== undefined && req.body.project_id !== t.project_id) {
       const taskRef = t.number_str || t.title;
       recordTaskActivity(
-        `menautkan tugas ke proyek ${getProjectName(req.body.project_id)}`,
+        `menautkan tugas ke project ${getProjectName(req.body.project_id)}`,
         undefined,
         { field: "project_id", from: getProjectName(t.project_id), to: getProjectName(req.body.project_id) },
-        `menautkan ${taskRef} ke proyek ${getProjectName(req.body.project_id)}`
+        `menautkan ${taskRef} ke project ${getProjectName(req.body.project_id)}`
       );
     }
 
@@ -13775,7 +13775,7 @@ async function startServer() {
     if (!p) return res.status(404).json({ detail: "Project not found" });
     const linkedBoard = (db.boards || []).find((b: any) => b.project_id === p.id || (p.board_id && b.id === p.board_id));
     if (!canUserAccessProject(reqUser, p, linkedBoard)) {
-      return res.status(403).json({ detail: "Anda tidak memiliki akses ke proyek kolaborasi ini." });
+      return res.status(403).json({ detail: "Anda tidak memiliki akses ke project kolaborasi ini." });
     }
     const boardId = p.board_id || linkedBoard?.id || null;
     const tasks = (db.tasks || []).filter(
@@ -13888,17 +13888,17 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const target = db.projects.find((x: any) => x.id === req.params.id);
-    if (!target) return res.status(404).json({ detail: "Proyek tidak ditemukan." });
+    if (!target) return res.status(404).json({ detail: "Project tidak ditemukan." });
     const linkedBoard = (db.boards || []).find((b: any) => b.project_id === target.id || (target.board_id && b.id === target.board_id));
     if (isProtectedSalesPipelineProject(target) || isProtectedSalesPipelineBoard(linkedBoard)) {
       return res.status(403).json({
-        detail: "Proyek Sales Pipeline tidak dapat dihapus karena merupakan proyek bawaan fitur Sales Pipeline.",
+        detail: "Project Sales Pipeline tidak dapat dihapus karena merupakan project bawaan fitur Sales Pipeline.",
       });
     }
     const isAdminOrMgr = ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(reqUser.role);
     if (!isAdminOrMgr && target.owner_id !== reqUser.user_id) {
       return res.status(403).json({
-        detail: "Hanya pemilik proyek, Manajer, atau Admin yang dapat menghapus proyek ini.",
+        detail: "Hanya pemilik project, Manajer, atau Admin yang dapat menghapus project ini.",
       });
     }
     db.projects = db.projects.filter((x: any) => x.id !== req.params.id);
@@ -14323,7 +14323,7 @@ async function startServer() {
       linkedProject = {
         id: `prj_${Date.now()}`,
         board_id: b.id,
-        name: b.name || "Proyek Kolaborasi",
+        name: b.name || "Project Kolaborasi",
         description: b.description || "",
         color: b.color || "#60A5FA",
         status: "active",
@@ -14444,7 +14444,7 @@ async function startServer() {
           linkedPrj = {
             id: newPrjId,
             board_id: b.id,
-            name: b.name || "Proyek Kolaborasi",
+            name: b.name || "Project Kolaborasi",
             description: b.description || "",
             color: b.color || "#60A5FA",
             status: "active",
@@ -20026,7 +20026,7 @@ async function startServer() {
         new Set([primary.created_by, ...(Array.isArray(primary.admin_ids) ? primary.admin_ids : [])].filter(Boolean))
       ).filter((uid) => currentMems.includes(uid));
       const notifyTargets = groupAdmins.length > 0 ? groupAdmins : currentMems;
-      const groupKindLabel = primaryType === "project" ? "Grup Proyek" : "Grup Privat";
+      const groupKindLabel = primaryType === "project" ? "Grup Project" : "Grup Privat";
 
       notifyTargets.forEach((adminUid: string) => {
         if (!adminUid || adminUid === userId) return;
@@ -26729,12 +26729,10 @@ async function startServer() {
           }
         });
       }
-    } else if (rooms.length === 0 && !isPlatformOwner) {
-      entryBlocked = {
-        status: "not_invited",
-        detail: "Email Google Anda belum diundang melalui fitur HR. Hubungi tim HR untuk mendaftarkan email Anda dan mendapatkan Kode Room.",
-        http_status: 403,
-      };
+    } else if (rooms.length === 0) {
+      // Any verified Google account without an existing workspace can create their own space/room
+      // or join an invited room using a one-time HR Room Code.
+      entryBlocked = null;
     }
 
     res.json({

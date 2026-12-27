@@ -2711,4 +2711,24 @@ input[type="color"]:not(.sr-only)::-moz-color-swatch {
   animation: studio-loader-progress 1950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes holiday-avatar-breathe {
+  0%, 100% {
+    transform: scale(0.92);
+  }
+  50% {
+    transform: scale(1.09);
+  }
+}
 
+.animate-holiday-avatar-breathe {
+  animation-name: holiday-avatar-breathe;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-holiday-avatar-breathe {
+    animation: none;
+  }
+}

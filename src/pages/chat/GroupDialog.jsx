@@ -29,12 +29,12 @@ export function MemberPicker({ open, onOpenChange, exclude = [], onPick, title, 
   );
 }
 
-const GROUP_TYPE_LABELS = { public: "Publik", private: "Privat", department: "Divisi", project: "Proyek" };
+const GROUP_TYPE_LABELS = { public: "Publik", private: "Privat", department: "Divisi", project: "Project" };
 const GROUP_TYPE_HINTS = {
   public: "Publik: Semua anggota workspace bisa melihat dan langsung bergabung ke grup tanpa perlu izin.",
   private: "Privat: Anggota lain wajib meminta izin dan di-approve Pembuat / Co-Admin Grup sebelum masuk.",
   department: "Divisi: Khusus anggota divisi terkait. Rekan tim dari divisi lain hanya bisa masuk melalui undangan resmi.",
-  project: "Proyek: Ruang kolaborasi khusus untuk tim yang menangani proyek tertentu."
+  project: "Project: Ruang kolaborasi khusus untuk tim yang menangani project tertentu."
 };
 
 export function GroupDialog({ open, onOpenChange, group, onSaved }) {
@@ -183,7 +183,7 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
     public: tr("groups_filter_public", "Publik"),
     private: tr("groups_filter_private", "Privat"),
     department: tr("groups_filter_dept", "Divisi"),
-    project: tr("groups_filter_project", "Proyek")
+    project: tr("groups_filter_project", "Project")
   };
   const groupTypeHints = {
     public: tr("groups_hint_public", GROUP_TYPE_HINTS.public),

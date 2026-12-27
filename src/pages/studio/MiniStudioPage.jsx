@@ -266,7 +266,7 @@ export default function MiniStudioPage() {
     if (studioMode === "aslistudio") {
       setHasOpenedAsliStudio(true);
     } else {
-      document.title = "Mini Studio — ASLISPACE";
+      document.title = "aslispace";
     }
   }, [studioMode]);
 

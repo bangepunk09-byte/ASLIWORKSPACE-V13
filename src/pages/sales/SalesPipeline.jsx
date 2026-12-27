@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, invalidateApiGetCache } from "../../lib/api";
 import { ExpandWidthButton, PageHeader, SearchBar } from "../../components/common";
+import { SortableTh, compareSortValues } from "../../components/SortableTh";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import {
@@ -260,6 +261,10 @@ export default function SalesPipeline() {
   const [invoicePage, setInvoicePage] = useState(1);
   const [cyclePage, setCyclePage] = useState(1);
   const [allViewCap, setAllViewCap] = useState(100);
+  const [dealSort, setDealSort] = useState(null);
+  const [legalSort, setLegalSort] = useState(null);
+  const [invoiceSort, setInvoiceSort] = useState(null);
+  const [cycleSort, setCycleSort] = useState(null);
 
   useEffect(() => {
     const clean = search.trim();
@@ -960,6 +965,54 @@ export default function SalesPipeline() {
     });
   }, [deals, dealSearchBlobMap, debouncedSearch]);
 
+  const sortedFilteredDeals = useMemo(() => {
+    if (!dealSort) return filteredDeals;
+    const { key, dir } = dealSort;
+    return [...filteredDeals].sort((a, b) => {
+      if (key === "produk") return compareSortValues(Number(a.deal_value || 0), Number(b.deal_value || 0), dir, "number");
+      if (key === "proses") return compareSortValues(Number(a.days_in_stage || 0), Number(b.days_in_stage || 0), dir, "number");
+      if (key === "followup") return compareSortValues(a.next_action_date || "", b.next_action_date || "", dir, "date");
+      if (key === "legal") return compareSortValues(a.invoice_status || a.pks_status || a.nda_status || "", b.invoice_status || b.pks_status || b.nda_status || "", dir);
+      if (key === "pic") return compareSortValues(a.sales_owner_name || "", b.sales_owner_name || "", dir);
+      return compareSortValues(a.company_name || "", b.company_name || "", dir);
+    });
+  }, [filteredDeals, dealSort]);
+
+  const sortedLegalDeals = useMemo(() => {
+    if (!legalSort) return legalAndInvoiceDeals;
+    const { key, dir } = legalSort;
+    return [...legalAndInvoiceDeals].sort((a, b) => {
+      if (key === "nda") return compareSortValues(a.nda_status || "", b.nda_status || "", dir);
+      if (key === "pks") return compareSortValues(a.pks_status || "", b.pks_status || "", dir);
+      if (key === "duration") return compareSortValues(Number(a.days_in_stage || 0), Number(b.days_in_stage || 0), dir, "number");
+      return compareSortValues(a.company_name || "", b.company_name || "", dir);
+    });
+  }, [legalAndInvoiceDeals, legalSort]);
+
+  const sortedInvoiceDeals = useMemo(() => {
+    if (!invoiceSort) return legalAndInvoiceDeals;
+    const { key, dir } = invoiceSort;
+    return [...legalAndInvoiceDeals].sort((a, b) => {
+      if (key === "amount") return compareSortValues(Number(a.invoice_amount ?? a.deal_value ?? 0), Number(b.invoice_amount ?? b.deal_value ?? 0), dir, "number");
+      if (key === "status") return compareSortValues(a.invoice_status || "", b.invoice_status || "", dir);
+      if (key === "due") return compareSortValues(a.invoice_due_date || "", b.invoice_due_date || "", dir, "date");
+      if (key === "notes") return compareSortValues(a.finance_notes || a.invoice_notes || "", b.finance_notes || b.invoice_notes || "", dir);
+      return compareSortValues(a.company_name || "", b.company_name || "", dir);
+    });
+  }, [legalAndInvoiceDeals, invoiceSort]);
+
+  const sortedCycleDeals = useMemo(() => {
+    if (!cycleSort) return activeClientCycleDeals;
+    const { key, dir } = cycleSort;
+    return [...activeClientCycleDeals].sort((a, b) => {
+      if (key === "d30") return compareSortValues(a.checkin_30d_date || "", b.checkin_30d_date || "", dir, "date");
+      if (key === "d60") return compareSortValues(a.upsell_60d_date || "", b.upsell_60d_date || "", dir, "date");
+      if (key === "end") return compareSortValues(a.contract_end_date || "", b.contract_end_date || "", dir, "date");
+      if (key === "notes") return compareSortValues(a.upsell_potential_note || a.lost_reason || "", b.upsell_potential_note || b.lost_reason || "", dir);
+      return compareSortValues(a.company_name || "", b.company_name || "", dir);
+    });
+  }, [activeClientCycleDeals, cycleSort]);
+
   // Reset pagination to page 1 when filters/search/pipeline change
   useEffect(() => {
     setPipelinePage(1);
@@ -972,39 +1025,51 @@ export default function SalesPipeline() {
   useEffect(() => {
     setPipelinePage(1);
     setAllViewCap(100);
-  }, [quickView, stageFilter, ownerFilter, bottleneckFilter]);
+  }, [quickView, stageFilter, ownerFilter, bottleneckFilter, dealSort]);
+
+  useEffect(() => {
+    setLegalPage(1);
+  }, [legalSort]);
+
+  useEffect(() => {
+    setInvoicePage(1);
+  }, [invoiceSort]);
+
+  useEffect(() => {
+    setCyclePage(1);
+  }, [cycleSort]);
 
   const paginatedDeals = useMemo(() => {
-    if (pageSize <= 0) return filteredDeals.slice(0, allViewCap);
-    const totalPages = Math.max(1, Math.ceil(filteredDeals.length / pageSize));
+    if (pageSize <= 0) return sortedFilteredDeals.slice(0, allViewCap);
+    const totalPages = Math.max(1, Math.ceil(sortedFilteredDeals.length / pageSize));
     const safePage = Math.min(Math.max(1, pipelinePage), totalPages);
     const start = (safePage - 1) * pageSize;
-    return filteredDeals.slice(start, start + pageSize);
-  }, [filteredDeals, pipelinePage, pageSize, allViewCap]);
+    return sortedFilteredDeals.slice(start, start + pageSize);
+  }, [sortedFilteredDeals, pipelinePage, pageSize, allViewCap]);
 
   const paginatedLegalDeals = useMemo(() => {
-    if (pageSize <= 0) return legalAndInvoiceDeals.slice(0, allViewCap);
-    const totalPages = Math.max(1, Math.ceil(legalAndInvoiceDeals.length / pageSize));
+    if (pageSize <= 0) return sortedLegalDeals.slice(0, allViewCap);
+    const totalPages = Math.max(1, Math.ceil(sortedLegalDeals.length / pageSize));
     const safePage = Math.min(Math.max(1, legalPage), totalPages);
     const start = (safePage - 1) * pageSize;
-    return legalAndInvoiceDeals.slice(start, start + pageSize);
-  }, [legalAndInvoiceDeals, legalPage, pageSize, allViewCap]);
+    return sortedLegalDeals.slice(start, start + pageSize);
+  }, [sortedLegalDeals, legalPage, pageSize, allViewCap]);
 
   const paginatedInvoiceDeals = useMemo(() => {
-    if (pageSize <= 0) return legalAndInvoiceDeals.slice(0, allViewCap);
-    const totalPages = Math.max(1, Math.ceil(legalAndInvoiceDeals.length / pageSize));
+    if (pageSize <= 0) return sortedInvoiceDeals.slice(0, allViewCap);
+    const totalPages = Math.max(1, Math.ceil(sortedInvoiceDeals.length / pageSize));
     const safePage = Math.min(Math.max(1, invoicePage), totalPages);
     const start = (safePage - 1) * pageSize;
-    return legalAndInvoiceDeals.slice(start, start + pageSize);
-  }, [legalAndInvoiceDeals, invoicePage, pageSize, allViewCap]);
+    return sortedInvoiceDeals.slice(start, start + pageSize);
+  }, [sortedInvoiceDeals, invoicePage, pageSize, allViewCap]);
 
   const paginatedCycleDeals = useMemo(() => {
-    if (pageSize <= 0) return activeClientCycleDeals.slice(0, allViewCap);
-    const totalPages = Math.max(1, Math.ceil(activeClientCycleDeals.length / pageSize));
+    if (pageSize <= 0) return sortedCycleDeals.slice(0, allViewCap);
+    const totalPages = Math.max(1, Math.ceil(sortedCycleDeals.length / pageSize));
     const safePage = Math.min(Math.max(1, cyclePage), totalPages);
     const start = (safePage - 1) * pageSize;
-    return activeClientCycleDeals.slice(start, start + pageSize);
-  }, [activeClientCycleDeals, cyclePage, pageSize, allViewCap]);
+    return sortedCycleDeals.slice(start, start + pageSize);
+  }, [sortedCycleDeals, cyclePage, pageSize, allViewCap]);
 
   const handleExpandAllViewCap = useCallback(() => {
     setAllViewCap((prev) => prev + 100);
@@ -2361,84 +2426,104 @@ export default function SalesPipeline() {
                 >
                   <thead>
                     <tr className="border-b border-border bg-surface2/60 text-[10px] font-extrabold tracking-wider text-sub uppercase select-none">
-                      <th
+                      <SortableTh
+                        label={t("sales_col_company_pic", "Perusahaan & PIC Klien")}
+                        sortKey="perusahaan"
+                        sort={dealSort}
+                        onSort={setDealSort}
                         style={{
                           width: colWidthsCustomized ? "var(--col-perusahaan, 185px)" : "18%",
                         }}
-                        className="group/th relative py-3.5 pr-3 pl-4"
+                        className="group/th py-3.5 pr-3 pl-4"
                       >
-                        <span>{t("sales_col_company_pic", "Perusahaan & PIC Klien")}</span>
                         <div
                           onMouseDown={startColResize("perusahaan", 140)}
                           title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                           className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                         />
-                      </th>
-                      <th
+                      </SortableTh>
+                      <SortableTh
+                        label={t("sales_col_product_value", "Produk & Nilai Deal")}
+                        sortKey="produk"
+                        sort={dealSort}
+                        onSort={setDealSort}
+                        defaultDir="desc"
                         style={{
                           width: colWidthsCustomized ? "var(--col-produk, 160px)" : "15%",
                         }}
-                        className="group/th relative px-3 py-3.5"
+                        className="group/th px-3 py-3.5"
                       >
-                        <span>{t("sales_col_product_value", "Produk & Nilai Deal")}</span>
                         <div
                           onMouseDown={startColResize("produk", 125)}
                           title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                           className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                         />
-                      </th>
-                      <th
+                      </SortableTh>
+                      <SortableTh
+                        label={t("sales_col_stage_duration", "Proses & Durasi")}
+                        sortKey="proses"
+                        sort={dealSort}
+                        onSort={setDealSort}
+                        defaultDir="desc"
                         style={{
                           width: colWidthsCustomized ? "var(--col-proses, 145px)" : "15.5%",
                         }}
-                        className="group/th relative px-3 py-3.5"
+                        className="group/th px-3 py-3.5"
                       >
-                        <span>{t("sales_col_stage_duration", "Proses & Durasi")}</span>
                         <div
                           onMouseDown={startColResize("proses", 135)}
                           title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                           className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                         />
-                      </th>
-                      <th
+                      </SortableTh>
+                      <SortableTh
+                        label={t("sales_col_followup_task", "Rencana Follow-Up & Task")}
+                        sortKey="followup"
+                        sort={dealSort}
+                        onSort={setDealSort}
                         style={{
                           width: colWidthsCustomized ? "var(--col-followup, 255px)" : "23%",
                         }}
-                        className="group/th relative px-3 py-3.5"
+                        className="group/th px-3 py-3.5"
                       >
-                        <span>{t("sales_col_followup_task", "Rencana Follow-Up & Task")}</span>
                         <div
                           onMouseDown={startColResize("followup", 170)}
                           title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                           className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                         />
-                      </th>
-                      <th
+                      </SortableTh>
+                      <SortableTh
+                        label={t("sales_col_legal_invoice", "Legal & Tagihan")}
+                        sortKey="legal"
+                        sort={dealSort}
+                        onSort={setDealSort}
                         style={{
                           width: colWidthsCustomized ? "var(--col-legal, 145px)" : "13%",
                         }}
-                        className="group/th relative px-3 py-3.5"
+                        className="group/th px-3 py-3.5"
                       >
-                        <span>{t("sales_col_legal_invoice", "Legal & Tagihan")}</span>
                         <div
                           onMouseDown={startColResize("legal", 115)}
                           title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                           className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                         />
-                      </th>
-                      <th
+                      </SortableTh>
+                      <SortableTh
+                        label={t("sales_col_pic", "PIC")}
+                        sortKey="pic"
+                        sort={dealSort}
+                        onSort={setDealSort}
                         style={{
                           width: colWidthsCustomized ? "var(--col-pic, 80px)" : "7.5%",
                         }}
-                        className="group/th relative px-2.5 py-3.5"
+                        className="group/th px-2.5 py-3.5"
                       >
-                        <span>{t("sales_col_pic", "PIC")}</span>
                         <div
                           onMouseDown={startColResize("pic", 70)}
                           title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                           className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                         />
-                      </th>
+                      </SortableTh>
                       <th
                         style={{
                           width: colWidthsCustomized ? "var(--col-aksi, 84px)" : "8%",
@@ -2683,10 +2768,10 @@ export default function SalesPipeline() {
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold tracking-wider text-sub uppercase">
-                    <th className="px-4 py-3">{t("sales_legal_col_company", "Perusahaan & Produk")}</th>
-                    <th className="px-4 py-3">{t("sales_legal_col_nda", "Status & Versi NDA")}</th>
-                    <th className="px-4 py-3">{t("sales_legal_col_pks", "Status & Versi PKS")}</th>
-                    <th className="px-4 py-3">{t("sales_legal_col_duration", "Durasi & PIC Legal")}</th>
+                    <SortableTh label={t("sales_legal_col_company", "Perusahaan & Produk")} sortKey="company" sort={legalSort} onSort={setLegalSort} className="px-4 py-3" />
+                    <SortableTh label={t("sales_legal_col_nda", "Status & Versi NDA")} sortKey="nda" sort={legalSort} onSort={setLegalSort} className="px-4 py-3" />
+                    <SortableTh label={t("sales_legal_col_pks", "Status & Versi PKS")} sortKey="pks" sort={legalSort} onSort={setLegalSort} className="px-4 py-3" />
+                    <SortableTh label={t("sales_legal_col_duration", "Durasi & PIC Legal")} sortKey="duration" sort={legalSort} onSort={setLegalSort} defaultDir="desc" className="px-4 py-3" />
                     <th className="px-4 py-3 text-right">{t("sales_legal_col_action", "1-Klik Task ke Legal")}</th>
                   </tr>
                 </thead>
@@ -2744,11 +2829,11 @@ export default function SalesPipeline() {
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold tracking-wider text-sub uppercase">
-                    <th className="px-4 py-3">{t("sales_inv_col_company", "Perusahaan & No. Invoice")}</th>
-                    <th className="px-4 py-3">{t("sales_inv_col_amount", "Nominal Tagihan")}</th>
-                    <th className="px-4 py-3">{t("sales_inv_col_status", "Status Tagihan")}</th>
-                    <th className="px-4 py-3">{t("sales_inv_col_due", "Jatuh Tempo & Keterlambatan")}</th>
-                    <th className="px-4 py-3">{t("sales_inv_col_notes", "Catatan Finance")}</th>
+                    <SortableTh label={t("sales_inv_col_company", "Perusahaan & No. Invoice")} sortKey="company" sort={invoiceSort} onSort={setInvoiceSort} className="px-4 py-3" />
+                    <SortableTh label={t("sales_inv_col_amount", "Nominal Tagihan")} sortKey="amount" sort={invoiceSort} onSort={setInvoiceSort} defaultDir="desc" className="px-4 py-3" />
+                    <SortableTh label={t("sales_inv_col_status", "Status Tagihan")} sortKey="status" sort={invoiceSort} onSort={setInvoiceSort} className="px-4 py-3" />
+                    <SortableTh label={t("sales_inv_col_due", "Jatuh Tempo & Keterlambatan")} sortKey="due" sort={invoiceSort} onSort={setInvoiceSort} className="px-4 py-3" />
+                    <SortableTh label={t("sales_inv_col_notes", "Catatan Finance")} sortKey="notes" sort={invoiceSort} onSort={setInvoiceSort} className="px-4 py-3" />
                     <th className="px-4 py-3 text-right">{t("sales_inv_col_action", "Tindakan Penagihan")}</th>
                   </tr>
                 </thead>
@@ -2803,11 +2888,11 @@ export default function SalesPipeline() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold tracking-wider text-sub uppercase">
-                  <th className="px-4 py-3">{t("sales_cycle_col_client", "Klien & Status")}</th>
-                  <th className="px-4 py-3">{t("sales_cycle_col_30d", "Jadwal Sapa Rutin (30 Hari)")}</th>
-                  <th className="px-4 py-3">{t("sales_cycle_col_60d", "Jadwal Tanya Upsell (60 Hari)")}</th>
-                  <th className="px-4 py-3">{t("sales_cycle_col_end", "Akhir Kontrak / Sapa Ulang 90H")}</th>
-                  <th className="px-4 py-3">{t("sales_cycle_col_notes", "Peluang Upsell / Alasan Batal")}</th>
+                  <SortableTh label={t("sales_cycle_col_client", "Klien & Status")} sortKey="client" sort={cycleSort} onSort={setCycleSort} className="px-4 py-3" />
+                  <SortableTh label={t("sales_cycle_col_30d", "Jadwal Sapa Rutin (30 Hari)")} sortKey="d30" sort={cycleSort} onSort={setCycleSort} className="px-4 py-3" />
+                  <SortableTh label={t("sales_cycle_col_60d", "Jadwal Tanya Upsell (60 Hari)")} sortKey="d60" sort={cycleSort} onSort={setCycleSort} className="px-4 py-3" />
+                  <SortableTh label={t("sales_cycle_col_end", "Akhir Kontrak / Sapa Ulang 90H")} sortKey="end" sort={cycleSort} onSort={setCycleSort} className="px-4 py-3" />
+                  <SortableTh label={t("sales_cycle_col_notes", "Peluang Upsell / Alasan Batal")} sortKey="notes" sort={cycleSort} onSort={setCycleSort} className="px-4 py-3" />
                   <th className="px-4 py-3 text-right">{t("sales_cycle_col_action", "Aksi Cepat")}</th>
                 </tr>
               </thead>

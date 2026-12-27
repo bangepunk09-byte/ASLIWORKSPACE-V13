@@ -30,7 +30,7 @@ const AVATAR_CLUSTER_SLOTS = [
   { x: -70, y: 40, size: 40 },
   { x: -80, y: -14, size: 37 },
   { x: -51, y: -62, size: 39 },
-  // Outer ring (12) — largest circles framing the sphere
+  // Outer ring (14) — complete balanced ring framing the sphere
   { x: -24, y: -126, size: 44 },
   { x: 29, y: -125, size: 45 },
   { x: 82, y: -99, size: 42 },
@@ -43,6 +43,8 @@ const AVATAR_CLUSTER_SLOTS = [
   { x: -86, y: 95, size: 44 },
   { x: -119, y: 47, size: 43 },
   { x: -127, y: -12, size: 45 },
+  { x: -113, y: -62, size: 43 },
+  { x: -75, y: -103, size: 43 },
 ];
 
 export default function HolidayGreetingModal({ mode = "light" }) {
@@ -143,28 +145,40 @@ export default function HolidayGreetingModal({ mode = "light" }) {
             style={{ width: 312, height: 304 }}
           >
             <div className="relative h-full w-full scale-[0.86] sm:scale-100">
-              {clusterMembers.map(({ x, y, size, user, idx }) => (
-                <div
-                  key={`${user.user_id}_${idx}`}
-                  className="animate-in fade-in zoom-in-75 duration-500 fill-mode-both"
-                  style={{
-                    position: "absolute",
-                    left: `calc(50% + ${x}px - ${size / 2}px)`,
-                    top: `calc(50% + ${y}px - ${size / 2}px)`,
-                    width: size,
-                    height: size,
-                    animationDelay: `${Math.min(idx * 22, 460)}ms`,
-                  }}
-                >
-                  <Avatar
-                    user={user}
-                    size={size}
-                    showStatus={false}
-                    ringDeadline={false}
-                    className="shadow-sm ring-2 ring-surface"
-                  />
-                </div>
-              ))}
+              {clusterMembers.map(({ x, y, size, user, idx }) => {
+                const breatheDuration = 3.2 + ((idx * 7) % 11) * 0.16;
+                const breatheDelay = -((idx * 0.43) % breatheDuration);
+                return (
+                  <div
+                    key={`${user.user_id}_${idx}`}
+                    className="animate-in fade-in zoom-in-75 duration-500 fill-mode-both"
+                    style={{
+                      position: "absolute",
+                      left: `calc(50% + ${x}px - ${size / 2}px)`,
+                      top: `calc(50% + ${y}px - ${size / 2}px)`,
+                      width: size,
+                      height: size,
+                      animationDelay: `${Math.min(idx * 22, 460)}ms`,
+                    }}
+                  >
+                    <div
+                      className="animate-holiday-avatar-breathe h-full w-full"
+                      style={{
+                        animationDuration: `${breatheDuration.toFixed(2)}s`,
+                        animationDelay: `${breatheDelay.toFixed(2)}s`,
+                      }}
+                    >
+                      <Avatar
+                        user={user}
+                        size={size}
+                        showStatus={false}
+                        ringDeadline={false}
+                        className="shadow-sm ring-2 ring-surface"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

@@ -96,7 +96,7 @@ export function collectWorkspaceDivisions(ws, users = [], boards = []) {
     const clean = String(val || "").trim();
     if (!clean) return;
     const low = clean.toLowerCase();
-    if (["umum", "general", "semua", "all", "kolaborasi", "proyek"].includes(low)) return;
+    if (["umum", "general", "semua", "all", "kolaborasi", "proyek", "project"].includes(low)) return;
     if (!byLower.has(low)) byLower.set(low, clean);
   };
   if (Array.isArray(ws?.divisions)) {

@@ -13,7 +13,7 @@ const EMOJI_KV_LINE_RE = /^(?:👥|⚡|📌|🗂️|📰|📅|💬|🔔|📁|�
 const GENERIC_TITLES = new Set(["anggota tim", "employee", "karyawan", "member", "staff", "-", "—"]);
 
 const EXCLUDED_NON_REPORT_RE =
-  /^(?:⚠️\s*(?:Format|Tugas|Pengingat|Tidak ditemukan|Ekspresi)|Halo!\s*Saya|Halo\s+[^!\n]+!\s*Ada\s+(?:pendaftar|permohonan)|Task\s+"[^"]+"\s+sudah siap dikerjakan|✅\s*(?:Pengingat|Tugas|Checkpoint|Subtugas|Prioritas|Status|PIC|Deadline|Meeting|Catatan|Postingan|Polling|Pengumuman|Proyek)|✨\s*\*\*Kalimat|✍️\s*\*\*3 Variasi|📧\s*\*\*Draf Email|💬\s*\*\*Draf Pesan|🎨\s*\*\*Creative Brief|☑️\s*\*\*Template Checklist|🌐\s*\*\*Mode Penerjemah)/i;
+  /^(?:⚠️\s*(?:Format|Tugas|Pengingat|Tidak ditemukan|Ekspresi)|Halo!\s*Saya|Halo\s+[^!\n]+!\s*Ada\s+(?:pendaftar|permohonan)|Task\s+"[^"]+"\s+sudah siap dikerjakan|✅\s*(?:Pengingat|Tugas|Checkpoint|Subtugas|Prioritas|Status|PIC|Deadline|Meeting|Catatan|Postingan|Polling|Pengumuman|Proyek|Project)|✨\s*\*\*Kalimat|✍️\s*\*\*3 Variasi|📧\s*\*\*Draf Email|💬\s*\*\*Draf Pesan|🎨\s*\*\*Creative Brief|☑️\s*\*\*Template Checklist|🌐\s*\*\*Mode Penerjemah)/i;
 
 const STATUS_FALLBACK_LABELS = {
   todo: "To Do",
@@ -203,7 +203,7 @@ function isLegacyTaskBulletReport(text = "") {
       if (matchCount >= 2) return true;
     }
   }
-  if (matchCount === 1 && /tugas|deadline|telat|overdue|proyek|label|review|profil|beban kerja/i.test(trimmed)) {
+  if (matchCount === 1 && /tugas|deadline|telat|overdue|proyek|project|label|review|profil|beban kerja/i.test(trimmed)) {
     return true;
   }
   return false;
@@ -931,7 +931,7 @@ function parseLegacySummaryReport(text = "") {
     ? "/schedule"
     : /employee|anggota|pic|kpi|leaderboard|beban|load/.test(lowerAll)
     ? "/people"
-    : /proyek|project/.test(lowerAll)
+    : /project|project/.test(lowerAll)
     ? "/projects"
     : /beranda|trending|polling/.test(lowerAll)
     ? "/beranda"
@@ -944,7 +944,7 @@ function parseLegacySummaryReport(text = "") {
       : ctaHref === "/people"
       ? "Buka Employee"
       : ctaHref === "/projects"
-      ? "Buka Proyek"
+      ? "Buka Project"
       : ctaHref === "/beranda"
       ? "Buka Beranda"
       : ctaHref === "/drive"

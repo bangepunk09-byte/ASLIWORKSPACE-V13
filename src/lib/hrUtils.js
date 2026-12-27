@@ -17,7 +17,7 @@ export const HR_ROLE_LABELS = {
   hr: "Human Resource (HR)",
   workspace_admin: "Admin Workspace",
   department_manager: "Manajer Divisi",
-  project_manager: "Manajer Proyek",
+  project_manager: "Manajer Project",
   employee: "Anggota",
   guest: "Tamu",
 };

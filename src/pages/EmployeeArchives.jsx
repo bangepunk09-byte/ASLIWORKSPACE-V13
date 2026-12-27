@@ -38,6 +38,7 @@ import { getDocBadgeMeta, openDocumentPreview } from "../lib/docPreview";
 import { Avatar, Empty, ExpandWidthButton, ImageLightbox, PageHeader } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
+import { SortableTh, compareSortValues } from "../components/SortableTh";
 import { DatePicker, MultiDatePicker } from "../components/ui/date-picker";
 import { RupiahReceiptIcon } from "./marketplace/catalogAssets";
 import { IdrCurrencyInput, formatIdrDigits } from "../components/ui/idr-currency-input";
@@ -1405,9 +1406,11 @@ export default function EmployeeArchives() {
     return items.filter((it) => String(it.division || "Umum").toLowerCase() === target);
   }, [items, activeDivision]);
 
+  const [archiveSort, setArchiveSort] = useState({ key: "date", dir: "desc" });
+
   const filteredItems = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();
-    return divisionScopedItems.filter((it) => {
+    const list = divisionScopedItems.filter((it) => {
       if (categoryFilter !== "all" && it.category !== categoryFilter) return false;
       if (statusFilter !== "all" && it.status !== statusFilter) return false;
       if (monthFilter !== "all") {
@@ -1431,12 +1434,21 @@ export default function EmployeeArchives() {
       }
       return true;
     });
-  }, [divisionScopedItems, categoryFilter, statusFilter, monthFilter, debouncedSearch]);
+    return [...list].sort((a, b) => {
+      const { key, dir } = archiveSort;
+      if (key === "doc") return compareSortValues(a.title || a.ref_code, b.title || b.ref_code, dir);
+      if (key === "employee") return compareSortValues(a.employee_name, b.employee_name, dir);
+      if (key === "amount") return compareSortValues(a.amount ?? a.total_amount ?? a.amount_label, b.amount ?? b.total_amount ?? b.amount_label, dir, typeof a.amount === "number" || typeof b.amount === "number" ? "number" : "auto");
+      if (key === "approver") return compareSortValues(a.approver_names?.[0] || "", b.approver_names?.[0] || "", dir);
+      if (key === "status") return compareSortValues(a.status, b.status, dir);
+      return compareSortValues(a.date_start || a.created_at, b.date_start || b.created_at, dir, "date");
+    });
+  }, [divisionScopedItems, categoryFilter, statusFilter, monthFilter, debouncedSearch, archiveSort]);
 
   useEffect(() => {
     setPage(1);
     setAllCap(100);
-  }, [activeDivision, categoryFilter, statusFilter, monthFilter, debouncedSearch]);
+  }, [activeDivision, categoryFilter, statusFilter, monthFilter, debouncedSearch, archiveSort]);
 
   const totalArchivePages = useMemo(
     () => (pageSize > 0 ? Math.max(1, Math.ceil(filteredItems.length / pageSize)) : 1),
@@ -1904,12 +1916,12 @@ export default function EmployeeArchives() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b bg-surface2/45 text-[11px] font-bold uppercase tracking-wider text-sub">
-                    <th className="py-3 pl-4 pr-3">{t("doc_archive_col_doc", "Dokumen & No. Arsip")}</th>
-                    <th className="py-3 px-3">{t("doc_archive_col_employee", "Karyawan & Divisi")}</th>
-                    <th className="py-3 px-3">{t("doc_archive_col_summary", "Ringkasan / Nilai")}</th>
-                    <th className="py-3 px-3">{t("doc_archive_col_approver", "Approver")}</th>
-                    <th className="py-3 px-3">{t("doc_archive_col_date", "Tanggal")}</th>
-                    <th className="py-3 pl-3 pr-4 text-right">{t("doc_archive_col_status", "Status")}</th>
+                    <SortableTh label={t("doc_archive_col_doc", "Dokumen & No. Arsip")} sortKey="doc" sort={archiveSort} onSort={setArchiveSort} className="py-3 pl-4 pr-3" />
+                    <SortableTh label={t("doc_archive_col_employee", "Karyawan & Divisi")} sortKey="employee" sort={archiveSort} onSort={setArchiveSort} className="py-3 px-3" />
+                    <SortableTh label={t("doc_archive_col_summary", "Ringkasan / Nilai")} sortKey="amount" sort={archiveSort} onSort={setArchiveSort} defaultDir="desc" className="py-3 px-3" />
+                    <SortableTh label={t("doc_archive_col_approver", "Approver")} sortKey="approver" sort={archiveSort} onSort={setArchiveSort} className="py-3 px-3" />
+                    <SortableTh label={t("doc_archive_col_date", "Tanggal")} sortKey="date" sort={archiveSort} onSort={setArchiveSort} defaultDir="desc" className="py-3 px-3" />
+                    <SortableTh label={t("doc_archive_col_status", "Status")} sortKey="status" sort={archiveSort} onSort={setArchiveSort} align="right" className="py-3 pl-3 pr-4" />
                   </tr>
                 </thead>
                 <tbody className="divide-y">

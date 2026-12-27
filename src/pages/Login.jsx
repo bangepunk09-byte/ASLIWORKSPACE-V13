@@ -109,7 +109,7 @@ function Floating({ image, globalImageUrl, isRoomScoped, t }) {
     : globalSrc || roomCustomSrc || DEFAULT_LOGIN_IMG;
   const heroCards = [
     [MessageCircle, t("auth_hero_card_1", "Pesan & Panggilan")],
-    [CheckSquare, t("auth_hero_card_2", "Tugas & Proyek")],
+    [CheckSquare, t("auth_hero_card_2", "Tugas & Project")],
     [Users, t("auth_hero_card_3", "Tim & Organisasi")],
   ];
   return (
@@ -1050,31 +1050,61 @@ export default function Login({ roomSlugOverride = null }) {
                   })}
                 </div>
               ) : (
-                /* Email belum diundang melalui fitur HR */
+                /* Akun Google belum terhubung ke workspace -> bebas buat space sendiri atau gabung pakai Kode Room HR */
                 <div className="space-y-4">
                   <div>
                     <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-ink">
-                      Akses Khusus Undangan HR
+                      Buat Space atau Gabung Room
                     </h1>
                     <p className="mt-1 text-sm text-sub leading-relaxed">
-                      Hanya email yang telah diundang melalui fitur <span className="font-semibold text-ink">HR Hub</span> yang dapat masuk ke workspace ini. Silakan hubungi tim HR untuk mendaftarkan email Anda dan mendapatkan Kode Room.
+                      Akun Google ini belum terhubung ke workspace mana pun. Anda bisa membuat{" "}
+                      <span className="font-semibold text-ink">space / room baru</span> sendiri, atau masuk dengan Kode Room dari undangan HR.
                     </p>
                   </div>
 
-                  {/* Form Kode Room tetap disediakan bila HR baru saja mengundang email ini */}
+                  {/* Opsi 1: Buat Space / Room Baru sendiri */}
+                  <div
+                    className="rounded-[24px] border border-brand/25 bg-brand/[0.04] p-4 sm:p-5 space-y-3 shadow-xs"
+                    data-testid="onboarding-create-room-card"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand/15 text-brand shrink-0">
+                        <Plus size={18} />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="text-sm font-extrabold text-ink">Buat Space / Room Sendiri</h2>
+                        <p className="text-xs text-sub mt-0.5 leading-relaxed">
+                          Mulai workspace baru dengan database, anggota, tema, dan fitur pilihan Anda sendiri.
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setCreateRoomOpen(true)}
+                      data-testid="picker-create-room-btn"
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 transition-opacity cursor-pointer"
+                    >
+                      <Plus size={15} />
+                      <span>{t("auth_create_room_btn", "Buat Space / Room Baru")}</span>
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
+
+                  {/* Opsi 2: Gabung dengan Kode Room undangan HR */}
                   <form
                     onSubmit={handleJoinByCodeSubmit}
                     className="rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-surface p-4 sm:p-5 space-y-3 shadow-xs"
                     data-testid="onboarding-join-invite-card"
                   >
                     <div className="flex items-start gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand/10 text-brand shrink-0">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-surface2 text-ink shrink-0">
                         <Ticket size={18} />
                       </div>
                       <div className="min-w-0">
-                        <h2 className="text-sm font-extrabold text-ink">Sudah Diundang HR & Punya Kode Room?</h2>
+                        <h2 className="text-sm font-extrabold text-ink">Sudah Diundang HR &amp; Punya Kode Room?</h2>
                         <p className="text-xs text-sub mt-0.5">
-                          Masukkan Kode Room dari tim HR untuk akun email yang sudah diundang.
+                          Masukkan Kode Room dari tim HR untuk bergabung ke workspace perusahaan Anda.
                         </p>
                       </div>
                     </div>
@@ -1093,31 +1123,19 @@ export default function Login({ roomSlugOverride = null }) {
                         type="submit"
                         disabled={busyJoinCode || !inviteCode.trim()}
                         data-testid="join-code-submit-btn"
-                        className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-border bg-surface2 px-5 text-xs font-bold text-ink hover:bg-surface2/80 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                       >
                         <span>{busyJoinCode ? t("auth_processing_btn", "Memproses...") : "Gabung Room"}</span>
                         <ArrowRight size={14} />
                       </button>
                     </div>
                   </form>
-
-                  {googleAccount.is_platform_owner && (
-                    <button
-                      type="button"
-                      onClick={() => setCreateRoomOpen(true)}
-                      data-testid="picker-create-room-btn"
-                      className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-amber-300 bg-amber-50/90 dark:bg-amber-950/30 dark:border-amber-700/60 px-4 text-sm font-bold text-ink hover:bg-amber-100/80 transition-colors cursor-pointer"
-                    >
-                      <Plus size={16} />
-                      <span>{t("auth_create_room_btn", "Buat workspace / room baru")}</span>
-                    </button>
-                  )}
                 </div>
               )}
 
               <div className="flex items-center justify-center gap-2 pt-1 text-xs text-sub">
                 <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
-                <span>Hanya email undangan HR + Kode Room yang dapat masuk.</span>
+                <span>Buat space baru sendiri atau gabung menggunakan Kode Room dari HR.</span>
               </div>
             </div>
           )}

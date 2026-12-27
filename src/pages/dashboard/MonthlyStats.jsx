@@ -1064,7 +1064,7 @@ function BottleneckSummary({ tasks = [], projectsMap = {}, scope, scopeLabel, av
 
   const activeMode = scope?.mode || "board";
   const showDropdown = Boolean(canSwitchBoards && scopeLabel);
-  const baseBnTitle = tr("bottleneck_title", "Rekap Bottleneck Proyek");
+  const baseBnTitle = tr("bottleneck_title", "Rekap Bottleneck Project");
   const headingTitle = !showDropdown && scopeLabel && activeMode !== "all"
     ? `${baseBnTitle} ${scopeLabel}`
     : baseBnTitle;
@@ -1107,7 +1107,7 @@ function BottleneckSummary({ tasks = [], projectsMap = {}, scope, scopeLabel, av
           <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
           <div className="min-w-0">
             <p className="text-xs sm:text-sm font-bold">{tr("bottleneck_empty_title", "Tidak ada bottleneck terdeteksi saat ini")}</p>
-            <p className="text-[11px] sm:text-xs opacity-80">{tr("bottleneck_empty_desc", "Semua proyek dan estafet checkpoint berjalan sesuai target deadline.")}</p>
+            <p className="text-[11px] sm:text-xs opacity-80">{tr("bottleneck_empty_desc", "Semua project dan estafet checkpoint berjalan sesuai target deadline.")}</p>
           </div>
         </div>
       ) : (

@@ -1174,7 +1174,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
   const filteredAssigneeUser = f.assignee_id ? userMap?.[f.assignee_id] : null;
 
   const activeBoardObj = useMemo(() => boards.find((b) => b.id === boardId), [boards, boardId]);
-  const activeBoardName = activeBoardObj?.name || (projectId ? t("tasks_project_board", "Board Proyek") : t("tasks_board_fallback", "Board Tugas"));
+  const activeBoardName = activeBoardObj?.name || (projectId ? t("tasks_project_board", "Board Project") : t("tasks_board_fallback", "Board Tugas"));
   const activeDivisionName = activeBoardObj?.department || me?.department || "";
   const liveBoardTaskCounts = useMemo(() => {
     const source = isArchiveMode
@@ -1458,7 +1458,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             });
           const projectBoards = displayedBoards.filter((b) => isBoardCollaborative(b));
           const fallbackBoardLabel = projectId
-            ? t("tasks_project_board", "Board Proyek")
+            ? t("tasks_project_board", "Board Project")
             : filteredAssigneeUser
             ? `${t("tasks_assignee_prefix", "Tugas")} ${filteredAssigneeUser.name?.split(" ")[0] || ""}`.trim()
             : t("tasks_pick_board", "Pilih Board");
@@ -1493,7 +1493,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                     {isSubDivBoard && <span className="mr-1 text-sub/70">↳</span>}
                     {b.name}
                     {showDeptTag ? ` · ${b.department}` : ""}
-                    {isProjectBoard ? ` · ${t("board_project_tag", "Proyek")}` : ""} · {getBoardTaskCount(b)}
+                    {isProjectBoard ? ` · ${t("board_project_tag", "Project")}` : ""} · {getBoardTaskCount(b)}
                   </span>
                   {selected && <Check className="h-3.5 w-3.5 shrink-0 text-brand ml-auto" />}
                 </button>
@@ -1555,7 +1555,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                           <>
                             {divisionBoards.length > 0 && <div className="-mx-1 my-1 h-px bg-border/60" />}
                             <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-sub">
-                              {t("board_group_proyek", "Proyek / Kolaborasi")}
+                              {t("board_group_proyek", "Project / Kolaborasi")}
                             </div>
                             {projectBoards.map((b) => renderBoardOption(b, true))}
                           </>

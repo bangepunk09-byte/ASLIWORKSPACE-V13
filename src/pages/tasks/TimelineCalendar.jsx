@@ -766,7 +766,7 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
               </p>
               <p className="mt-1 text-xs text-sub">
                 {filterMode === "bottleneck"
-                  ? tr("timeline_empty_bottleneck_desc", "Semua proyek & checkpoint berjalan sesuai jadwal.")
+                  ? tr("timeline_empty_bottleneck_desc", "Semua project & checkpoint berjalan sesuai jadwal.")
                   : tr("timeline_empty_desc", "Tugas dengan tanggal mulai, deadline, atau checkpoint otomatis tampil di sini.")}
               </p>
             </div>

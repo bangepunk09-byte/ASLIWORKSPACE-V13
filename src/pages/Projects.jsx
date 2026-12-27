@@ -105,7 +105,7 @@ function ProjectDialog({ open, onOpenChange, project, onSaved, onDeleted }) {
   const save = async () => {
     if (saving) return;
     if (!String(f.name || "").trim()) {
-      toast.error("Nama proyek wajib diisi");
+      toast.error("Nama project wajib diisi");
       return;
     }
     setSaving(true);
@@ -116,7 +116,7 @@ function ProjectDialog({ open, onOpenChange, project, onSaved, onDeleted }) {
       };
       const { data } = project ? await api.patch(`/projects/${project.id}`, payload) : await api.post("/projects", payload);
       clearProjectDraft();
-      toast.success("Proyek berhasil disimpan");
+      toast.success("Project berhasil disimpan");
       onOpenChange(false);
       onSaved(data);
     } catch (e) {
@@ -131,7 +131,7 @@ function ProjectDialog({ open, onOpenChange, project, onSaved, onDeleted }) {
     setDeleting(true);
     try {
       await api.delete(`/projects/${project.id}`);
-      toast.success("Proyek berhasil dihapus");
+      toast.success("Project berhasil dihapus");
       setConfirmDelete(false);
       onOpenChange(false);
       onDeleted?.(project.id);
@@ -145,11 +145,11 @@ function ProjectDialog({ open, onOpenChange, project, onSaved, onDeleted }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-surface rounded-2xl sm:rounded-3xl max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
-        <DialogHeader><DialogTitle>{project ? tr("projects_edit_title", "Ubah Proyek") : tr("projects_new_btn", "Proyek Baru")}</DialogTitle></DialogHeader>
-        <input value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={tr("projects_name_ph", "Nama proyek")} className={inp} data-testid="project-name-input" />
+        <DialogHeader><DialogTitle>{project ? tr("projects_edit_title", "Ubah Project") : tr("projects_new_btn", "Project Baru")}</DialogTitle></DialogHeader>
+        <input value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={tr("projects_name_ph", "Nama project")} className={inp} data-testid="project-name-input" />
         <textarea value={f.description || ""} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder={tr("projects_desc_ph", "Deskripsi")} className={`${inp} h-20 py-2`} data-testid="project-description-input" />
         <div>
-          <span className="mb-1 block text-xs font-semibold text-sub">{tr("projects_owner_label", "Pemilik Proyek")}</span>
+          <span className="mb-1 block text-xs font-semibold text-sub">{tr("projects_owner_label", "Pemilik Project")}</span>
           <AppSelect
             value={f.owner_id || ""}
             onChange={(e) => {
@@ -158,7 +158,7 @@ function ProjectDialog({ open, onOpenChange, project, onSaved, onDeleted }) {
               const nextMems = nextOwner && !curMems.includes(nextOwner) ? [nextOwner, ...curMems] : curMems;
               setF({ ...f, owner_id: nextOwner, member_ids: nextMems });
             }}
-            placeholder="Pilih pemilik proyek"
+            placeholder="Pilih pemilik project"
             className="w-full"
             data-testid="project-owner-select"
           >
@@ -190,11 +190,11 @@ function ProjectDialog({ open, onOpenChange, project, onSaved, onDeleted }) {
             );
           })}
         </div>
-        {!project && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!f.create_group} onChange={(e) => setF({ ...f, create_group: e.target.checked })} className="accent-[var(--c-accent)]" />{tr("projects_create_group_label", "Buat grup obrolan proyek")}</label>}
+        {!project && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!f.create_group} onChange={(e) => setF({ ...f, create_group: e.target.checked })} className="accent-[var(--c-accent)]" />{tr("projects_create_group_label", "Buat grup obrolan project")}</label>}
         {project && isProtected && (
           <div className="flex items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
             <Lock size={14} className="shrink-0" />
-            <span>Proyek bawaan fitur Sales Pipeline tidak dapat dihapus.</span>
+            <span>Project bawaan fitur Sales Pipeline tidak dapat dihapus.</span>
           </div>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
@@ -227,13 +227,13 @@ function ProjectDialog({ open, onOpenChange, project, onSaved, onDeleted }) {
                 data-testid="project-delete-btn"
               >
                 <Trash2 size={14} />
-                <span>Hapus Proyek</span>
+                <span>Hapus Project</span>
               </button>
             )
           ) : (
             <div />
           )}
-          <AccentButton onClick={save} disabled={saving} data-testid="project-save-btn">{saving ? tr("projects_saving", "Menyimpan…") : tr("projects_save_btn", "Simpan Proyek")}</AccentButton>
+          <AccentButton onClick={save} disabled={saving} data-testid="project-save-btn">{saving ? tr("projects_saving", "Menyimpan…") : tr("projects_save_btn", "Simpan Project")}</AccentButton>
         </div>
       </DialogContent>
     </Dialog>
@@ -321,7 +321,7 @@ function Detail({ pid, wideLayout, toggleWideLayout }) {
   if (loading && !p) {
     return (
       <div className="py-16">
-        <Spinner label="Memuat proyek..." />
+        <Spinner label="Memuat project..." />
       </div>
     );
   }
@@ -329,12 +329,12 @@ function Detail({ pid, wideLayout, toggleWideLayout }) {
     return (
       <div className="animate-subpage-enter" data-testid="project-denied">
         <button onClick={() => navigate("/projects")} className="mb-4 flex items-center gap-1 text-sm font-semibold text-sub cursor-pointer">
-          <ArrowLeft size={15} />{tr("projects_back_all", "Semua Proyek")}
+          <ArrowLeft size={15} />{tr("projects_back_all", "Semua Project")}
         </button>
         <Empty
           icon={Lock}
-          title="Akses proyek tidak tersedia"
-          text="Anda belum diundang ke proyek kolaborasi ini atau akun Anda tidak memiliki akses ke fitur terkait."
+          title="Akses project tidak tersedia"
+          text="Anda belum diundang ke project kolaborasi ini atau akun Anda tidak memiliki akses ke fitur terkait."
         />
       </div>
     );
@@ -357,7 +357,7 @@ function Detail({ pid, wideLayout, toggleWideLayout }) {
     setDeleting(true);
     try {
       await api.delete(`/projects/${activeP.id}`);
-      toast.success("Proyek berhasil dihapus");
+      toast.success("Project berhasil dihapus");
       onAfterDelete(activeP.id);
     } catch (e) {
       toast.error(errMsg(e));
@@ -369,7 +369,7 @@ function Detail({ pid, wideLayout, toggleWideLayout }) {
 
   return (
     <div className="animate-subpage-enter" data-testid="project-detail">
-      <button onClick={() => navigate("/projects")} className="mb-4 flex items-center gap-1 text-sm font-semibold text-sub cursor-pointer"><ArrowLeft size={15} />{tr("projects_back_all", "Semua Proyek")}</button>
+      <button onClick={() => navigate("/projects")} className="mb-4 flex items-center gap-1 text-sm font-semibold text-sub cursor-pointer"><ArrowLeft size={15} />{tr("projects_back_all", "Semua Project")}</button>
       <div className="card mb-6 p-4 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
           <div className="min-w-0 flex-1">
@@ -377,7 +377,7 @@ function Detail({ pid, wideLayout, toggleWideLayout }) {
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight" data-testid="project-title">{activeP.name}</h1>
               {isProtected && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
-                  <Lock size={11} /> Proyek Bawaan Sales Pipeline
+                  <Lock size={11} /> Project Bawaan Sales Pipeline
                 </span>
               )}
             </div>
@@ -491,11 +491,11 @@ export default function Projects() {
       {pid ? <Detail pid={pid} wideLayout={wideLayout} toggleWideLayout={toggleWideLayout} /> : <>
         <PageHeader
           icon={FolderKanban}
-          title={t("projects_title", "Proyek")}
+          title={t("projects_title", "Project")}
           subtitle={t("projects_subtitle", "Progres dihitung otomatis dari data tugas.")}
           actions={
             <div className="flex w-full lg:w-auto items-center gap-2">
-              <AccentButton className="w-full lg:w-auto justify-center" onClick={() => setOpen(true)} data-testid="new-project-btn"><Plus size={16} />{t("projects_new_btn", "Proyek Baru")}</AccentButton>
+              <AccentButton className="w-full lg:w-auto justify-center" onClick={() => setOpen(true)} data-testid="new-project-btn"><Plus size={16} />{t("projects_new_btn", "Project Baru")}</AccentButton>
               <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
             </div>
           }
@@ -503,8 +503,8 @@ export default function Projects() {
         {!list.length ? (
           <Empty
             icon={FolderKanban}
-            title={t("projects_empty", "Belum ada proyek kolaborasi")}
-            text={t("projects_empty_sub", "Hanya proyek yang Anda ikuti atau proyek bawaan fitur aktif yang ditampilkan di sini.")}
+            title={t("projects_empty", "Belum ada project kolaborasi")}
+            text={t("projects_empty_sub", "Hanya project yang Anda ikuti atau project bawaan fitur aktif yang ditampilkan di sini.")}
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0 items-stretch">

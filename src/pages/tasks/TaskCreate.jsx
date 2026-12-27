@@ -633,7 +633,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                 data-testid="task-board-select"
               >
                 {(f.project_id || boards.length === 0) && (
-                  <option value="">{tr("task_collab_project_mode", "Mode Proyek Kolaborasi")}</option>
+                  <option value="">{tr("task_collab_project_mode", "Mode Project Kolaborasi")}</option>
                 )}
                 {boards.filter((b) => !isBoardCollaborative(b)).length > 0 && (
                   <optgroup label={tr("board_group_divisi", "Board Divisi")}>
@@ -655,10 +655,10 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                   </optgroup>
                 )}
                 {boards.filter((b) => isBoardCollaborative(b)).length > 0 && (
-                  <optgroup label={tr("board_group_proyek", "Proyek / Kolaborasi")}>
+                  <optgroup label={tr("board_group_proyek", "Project / Kolaborasi")}>
                     {boards.filter((b) => isBoardCollaborative(b)).map((b) => (
                       <option key={b.id} value={b.id}>
-                        {b.name} · {tr("board_project_tag", "Proyek")}
+                        {b.name} · {tr("board_project_tag", "Project")}
                       </option>
                     ))}
                   </optgroup>

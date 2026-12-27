@@ -58,7 +58,11 @@ export interface StudioProjectSummary {
   starred?: boolean;
   trashed?: boolean;
   trashed_at?: string | null;
-  thumbnail_meta?: { accent?: string; label?: string; dims?: string } | null;
+  thumbnail_meta?: { accent?: string; label?: string; dims?: string; preview_url?: string | null } | null;
+  mini_preview?: {
+    artboard: { width: number; height: number; background?: any };
+    nodes: any[];
+  } | null;
   share_settings?: { visibility: "private" | "workspace" | "link"; allow_comments: boolean; share_token?: string };
   versions_count?: number;
   comments_count?: number;

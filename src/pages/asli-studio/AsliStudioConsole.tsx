@@ -55,7 +55,8 @@ import {
   createPhotoGraphicData,
   photoProjectToGraphicProject,
 } from "./studioTemplatesData";
-import { triggerDownload } from "./studioExporters";
+import DOMPurify from "dompurify";
+import { renderArtboardToCanvas, triggerDownload } from "./studioExporters";
 import {
   formatBytesShort,
   stripImageMetadataAndBuildBlob,
@@ -261,7 +262,7 @@ export default function AsliStudioConsole({
 
   useEffect(() => {
     if (!embedded || isActive) {
-      document.title = "aslistudio — Layout & Photo Studio";
+      document.title = "aslispace";
     }
   }, [embedded, isActive]);
 
@@ -343,7 +344,11 @@ export default function AsliStudioConsole({
   const [editorZoom, setEditorZoom] = useState(0.56);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [presenterMode, setPresenterMode] = useState(false);
-  const [openingTransition, setOpeningTransition] = useState<{ title: string; subtitle: string } | null>(null);
+  const [openingTransition, setOpeningTransition] = useState<{
+    title: string;
+    subtitle: string;
+    fading?: boolean;
+  } | null>(null);
 
   // Hub Navigation & Filtering
   const [hubSection, setHubSection] = useState<HubSection>("projects");
@@ -398,25 +403,122 @@ export default function AsliStudioConsole({
     return role === "super_admin" || me?.can_access_mini_studio === true;
   }, [me, ws]);
 
-  // Persist Active Project (Backend + Local Draft Cleanup)
+  const buildClientMiniPreview = useCallback((rawData: any) => {
+    const artboards = Array.isArray(rawData?.artboards) ? rawData.artboards : [];
+    const firstAb = artboards[0];
+    if (!firstAb || !firstAb.width || !firstAb.height) return null;
+    const rawNodes = Array.isArray(rawData?.nodes) ? rawData.nodes : [];
+    const nodes = rawNodes
+      .filter((n: any) => n && n.artboardId === firstAb.id && !n.hidden)
+      .slice(0, 40)
+      .map((n: any) => ({
+        id: n.id,
+        type: n.type,
+        x: n.x || 0,
+        y: n.y || 0,
+        width: n.width || 0,
+        height: n.height || 0,
+        rotation: n.rotation || 0,
+        opacity: n.opacity ?? 1,
+        fill: n.fill,
+        strokeColor: n.strokeColor,
+        strokeWidth: n.strokeWidth,
+        cornerRadius: n.cornerRadius,
+        text: typeof n.text === "string" ? n.text.slice(0, 220) : undefined,
+        fontSize: n.fontSize,
+        fontWeight: n.fontWeight,
+        fontFamily: n.fontFamily,
+        fontStyle: n.fontStyle,
+        textAlign: n.textAlign,
+        lineHeight: n.lineHeight,
+        letterSpacing: n.letterSpacing,
+        textTransform: n.textTransform,
+        textBgColor: n.textBgColor,
+        src: typeof n.src === "string" && n.src.length <= 280000 ? n.src : undefined,
+        svgBody: typeof n.svgBody === "string" && n.svgBody.length <= 8000 ? n.svgBody : undefined,
+        svgViewBox: n.svgViewBox,
+        flipX: Boolean(n.flipX),
+        flipY: Boolean(n.flipY),
+        isMask: Boolean(n.isMask),
+      }));
+    return {
+      artboard: {
+        width: firstAb.width,
+        height: firstAb.height,
+        background: firstAb.background,
+      },
+      nodes,
+    };
+  }, []);
+
+  const generateStudioThumbnailUrl = useCallback(async (rawData: any): Promise<string | null> => {
+    try {
+      const artboards = Array.isArray(rawData?.artboards) ? rawData.artboards : [];
+      const firstAb = artboards[0];
+      if (!firstAb || !firstAb.width || !firstAb.height) return null;
+      const nodes = Array.isArray(rawData?.nodes) ? rawData.nodes : [];
+      const fullCanvas = await renderArtboardToCanvas(firstAb, nodes, { scale: 0.5 });
+      const maxEdge = 360;
+      const ratio = Math.min(1, maxEdge / Math.max(fullCanvas.width, fullCanvas.height, 1));
+      const tw = Math.max(1, Math.round(fullCanvas.width * ratio));
+      const th = Math.max(1, Math.round(fullCanvas.height * ratio));
+      const thumbCanvas = document.createElement("canvas");
+      thumbCanvas.width = tw;
+      thumbCanvas.height = th;
+      const tctx = thumbCanvas.getContext("2d");
+      if (!tctx) return null;
+      tctx.fillStyle = "#FFFFFF";
+      tctx.fillRect(0, 0, tw, th);
+      tctx.drawImage(fullCanvas, 0, 0, tw, th);
+      const dataUrl = thumbCanvas.toDataURL("image/jpeg", 0.78);
+      return dataUrl.length <= 220000 ? dataUrl : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // Persist Active Project (Backend + Local Draft Cleanup + Real Thumbnail Capture)
   const persistProjectNow = useCallback(async (proj: StudioProject) => {
     setSaveState("saving");
     saveStudioDraftLocal(proj).catch(() => {});
     try {
+      const firstAb = Array.isArray(proj.data?.artboards) ? proj.data.artboards[0] : null;
+      const miniPreview = proj.module === "graphic" ? buildClientMiniPreview(proj.data) : null;
+      const previewUrl =
+        proj.module === "graphic" && firstAb ? await generateStudioThumbnailUrl(proj.data) : null;
+      const nextThumbnailMeta = firstAb
+        ? {
+            ...(proj.thumbnail_meta || {}),
+            dims: `${firstAb.width}×${firstAb.height}`,
+            ...(previewUrl ? { preview_url: previewUrl } : {}),
+          }
+        : proj.thumbnail_meta || undefined;
+
       const { data } = await api.patch(`/asli-studio/projects/${proj.id}`, {
         name: proj.name,
         data: proj.data,
         share_settings: proj.share_settings,
+        ...(nextThumbnailMeta ? { thumbnail_meta: nextThumbnailMeta } : {}),
       });
       dirtyProjectsRef.current.delete(proj.id);
       setProjects((prev) =>
-        prev.map((p) => (p.id === proj.id ? { ...p, name: data.name, updated_at: data.updated_at } : p))
+        prev.map((p) =>
+          p.id === proj.id
+            ? {
+                ...p,
+                name: data.name,
+                updated_at: data.updated_at,
+                thumbnail_meta: data.thumbnail_meta || nextThumbnailMeta || p.thumbnail_meta,
+                mini_preview: miniPreview || p.mini_preview || null,
+              }
+            : p
+        )
       );
       setSaveState("saved");
     } catch {
       setSaveState("dirty");
     }
-  }, []);
+  }, [buildClientMiniPreview, generateStudioThumbnailUrl]);
 
   const flushDirtyProjects = useCallback(() => {
     if (autosaveRef.current) {
@@ -653,6 +755,16 @@ export default function AsliStudioConsole({
     []
   );
 
+  const finishOpeningFadeOut = useCallback(async () => {
+    // Let the freshly mounted editor lay out fonts, canvas, and auto-zoom behind the opaque overlay
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 140)))
+    );
+    setOpeningTransition((prev) => (prev ? { ...prev, fading: true } : null));
+    await new Promise<void>((resolve) => setTimeout(resolve, 420));
+    setOpeningTransition(null);
+  }, []);
+
   const createAndOpenProject = useCallback(
     async (
       moduleId: StudioModuleId = "graphic",
@@ -671,6 +783,7 @@ export default function AsliStudioConsole({
           : isEmailFlow
             ? "Menyiapkan Email Builder..."
             : "Menyiapkan kanvas kerja aslistudio...",
+        fading: false,
       });
       try {
         const effectiveModule: StudioModuleId = isPhotoFlow ? "graphic" : moduleId;
@@ -686,25 +799,40 @@ export default function AsliStudioConsole({
               : createDefaultDataForModule(effectiveModule);
         }
 
+        const firstAb = Array.isArray(preparedData?.artboards) ? preparedData.artboards[0] : null;
+        const previewUrl =
+          effectiveModule === "graphic" && firstAb ? await generateStudioThumbnailUrl(preparedData) : null;
         const payload = {
           module: effectiveModule,
           name: displayName,
           folder_id: activeFolderId !== "all" && activeFolderId !== "starred" ? activeFolderId : null,
           data: preparedData,
+          ...(firstAb
+            ? {
+                thumbnail_meta: {
+                  dims: `${firstAb.width}×${firstAb.height}`,
+                  ...(previewUrl ? { preview_url: previewUrl } : {}),
+                },
+              }
+            : {}),
         };
         const [{ data }] = await Promise.all([
           api.post("/asli-studio/projects", payload),
-          new Promise<void>((resolve) => setTimeout(resolve, 1950)),
+          new Promise<void>((resolve) => setTimeout(resolve, 1450)),
         ]);
-        setProjects((prev) => [data, ...prev]);
+        const withMini = {
+          ...data,
+          mini_preview: effectiveModule === "graphic" ? buildClientMiniPreview(data.data) : null,
+        };
+        setProjects((prev) => [withMini, ...prev]);
         openProjectInTab(data, isPhotoFlow ? "adjust" : initialTab);
+        await finishOpeningFadeOut();
       } catch (err: any) {
         toast.error(err?.response?.data?.detail || "Gagal membuat desain baru.");
-      } finally {
         setOpeningTransition(null);
       }
     },
-    [activeFolderId, openProjectInTab]
+    [activeFolderId, openProjectInTab, buildClientMiniPreview, generateStudioThumbnailUrl, finishOpeningFadeOut]
   );
 
   const openExistingProject = useCallback(
@@ -715,21 +843,23 @@ export default function AsliStudioConsole({
         setOpeningTransition({
           title: already.name,
           subtitle: "Membuka ruang kerja desain...",
+          fading: false,
         });
-        await new Promise<void>((resolve) => setTimeout(resolve, 420));
+        await new Promise<void>((resolve) => setTimeout(resolve, 260));
         setActiveTabId(already.id);
-        setOpeningTransition(null);
+        await finishOpeningFadeOut();
         return;
       }
       setOpeningTransition({
         title: summary?.name || "Membuka Desain",
         subtitle: "Memuat layer dan kanvas aslistudio...",
+        fading: false,
       });
       try {
         const [{ data }, localDrafts] = await Promise.all([
           api.get(`/asli-studio/projects/${id}`),
           loadAllStudioDraftsLocal(),
-          new Promise<void>((resolve) => setTimeout(resolve, 1950)),
+          new Promise<void>((resolve) => setTimeout(resolve, 1300)),
         ]);
         let normalized = normalizeProjectForEditor(data);
         const localDraft = localDrafts.find((d) => d.id === id);
@@ -744,13 +874,13 @@ export default function AsliStudioConsole({
           data.module === "photo" ||
           (normalized.data?.nodes?.length > 0 && normalized.data.nodes.every((n: any) => n.type === "image"));
         openProjectInTab(normalized, onlyImg ? "adjust" : "properties");
+        await finishOpeningFadeOut();
       } catch {
-        toast.error("Gagal membuka proyek.");
-      } finally {
+        toast.error("Gagal membuka project.");
         setOpeningTransition(null);
       }
     },
-    [openTabs, projects, openProjectInTab, persistProjectNow]
+    [openTabs, projects, openProjectInTab, persistProjectNow, finishOpeningFadeOut]
   );
 
   const closeTab = (tabId: string) => {
@@ -893,9 +1023,9 @@ export default function AsliStudioConsole({
         data: full.data,
       });
       setProjects((prev) => [copy, ...prev]);
-      toast.success("Proyek diduplikasi");
+      toast.success("Project diduplikasi");
     } catch {
-      toast.error("Gagal menduplikasi proyek");
+      toast.error("Gagal menduplikasi project");
     }
   };
 
@@ -904,7 +1034,7 @@ export default function AsliStudioConsole({
       await api.patch(`/asli-studio/projects/${id}`, { trashed: true });
       setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, trashed: true } : p)));
       closeTab(id);
-      toast.success("Proyek dipindahkan ke Sampah");
+      toast.success("Project dipindahkan ke Sampah");
     } catch {}
   };
 
@@ -912,7 +1042,7 @@ export default function AsliStudioConsole({
     try {
       await api.patch(`/asli-studio/projects/${id}`, { trashed: false });
       setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, trashed: false } : p)));
-      toast.success("Proyek dipulihkan");
+      toast.success("Project dipulihkan");
     } catch {}
   };
 
@@ -921,7 +1051,7 @@ export default function AsliStudioConsole({
       await api.delete(`/asli-studio/projects/${id}`);
       deleteStudioDraftLocal(id).catch(() => {});
       setProjects((prev) => prev.filter((p) => p.id !== id));
-      toast.success("Proyek dihapus permanen");
+      toast.success("Project dihapus permanen");
     } catch {}
   };
 
@@ -1165,10 +1295,18 @@ export default function AsliStudioConsole({
     <div
       className={`relative flex ${embedded ? "h-full" : "h-screen"} w-full flex-col overflow-hidden bg-background text-ink`}
     >
-      {/* Smooth 2-Second Studio Opening Transition Overlay */}
+      {/* Smooth Crossfade Studio Opening Transition Overlay */}
       {openingTransition && (
-        <div className="animate-fadeIn absolute inset-0 z-[120] flex flex-col items-center justify-center bg-background px-6 text-center">
-          <div className="flex w-full max-w-xs flex-col items-center">
+        <div
+          className={`absolute inset-0 z-[120] flex flex-col items-center justify-center bg-background px-6 text-center transition-opacity duration-[420ms] ease-out ${
+            openingTransition.fading ? "pointer-events-none opacity-0" : "opacity-100"
+          }`}
+        >
+          <div
+            className={`flex w-full max-w-xs flex-col items-center transition-transform duration-[420ms] ease-out ${
+              openingTransition.fading ? "scale-[0.985]" : "scale-100"
+            }`}
+          >
             <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-white shadow-lg">
               <PenTool size={24} />
             </div>
@@ -1349,7 +1487,10 @@ export default function AsliStudioConsole({
       {/* ACTIVE EDITOR TAB VIEW                                              */}
       {/* =================================================================== */}
       {activeProject ? (
-        <div key={activeProject.id} className="animate-studio-enter min-h-0 flex-1 overflow-hidden">
+        <div
+          key={activeProject.id}
+          className="min-h-0 flex-1 overflow-hidden transition-opacity duration-[420ms] ease-out opacity-100"
+        >
           {activeProject.module === "video" ? (
             <VideoEditor
               data={activeProject.data}
@@ -1442,7 +1583,7 @@ export default function AsliStudioConsole({
               canRedo={(redoMap[activeProject.id] || []).length > 0}
               onSaveNow={() => {
                 persistProjectNow(activeProject);
-                toast.success("Proyek tersimpan");
+                toast.success("Project tersimpan");
               }}
               onSaveSnapshot={handleSaveSnapshot}
               onSaveAsTemplate={() => {
@@ -1477,7 +1618,7 @@ export default function AsliStudioConsole({
                   <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-surface2/60 p-1">
                     {(
                       [
-                        { id: "projects" as const, label: "Proyek", icon: LayoutGrid, count: projects.filter((p) => !p.trashed).length },
+                        { id: "projects" as const, label: "Project", icon: LayoutGrid, count: projects.filter((p) => !p.trashed).length },
                         { id: "templates" as const, label: "Template", icon: LayoutTemplate, count: allTemplates.length },
                         { id: "metadata" as const, label: "Hapus Metadata", icon: ShieldCheck, count: metaHistory.length || undefined },
                         { id: "brand_assets" as const, label: "Aset & Brand", icon: Palette, count: assets.length || undefined },
@@ -1518,7 +1659,7 @@ export default function AsliStudioConsole({
                         ref={searchInputRef}
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Cari proyek atau template..."
+                        placeholder="Cari project atau template..."
                         className="h-10 w-full rounded-full border border-border bg-surface pl-9 pr-14 text-xs font-medium text-ink placeholder:text-sub outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
                       />
                       <span className="pointer-events-none absolute right-2.5 top-2.5 rounded-md border border-border bg-surface2 px-1.5 py-0.5 font-mono text-[10px] text-sub">
@@ -1533,13 +1674,13 @@ export default function AsliStudioConsole({
                           onValueChange={(v: string) => setActiveFolderId(v || "all")}
                           options={folderOptions}
                           className="w-40"
-                          aria-label="Filter folder proyek"
+                          aria-label="Filter folder project"
                         />
                         <button
                           type="button"
                           onClick={() => setCreatingFolder((v) => !v)}
                           className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface text-sub transition-colors hover:bg-surface2 hover:text-ink cursor-pointer"
-                          title="Buat Folder Proyek"
+                          title="Buat Folder Project"
                         >
                           <FolderPlus size={15} />
                         </button>
@@ -1615,7 +1756,7 @@ export default function AsliStudioConsole({
                 )}
 
                 {/* ======================================================= */}
-                {/* SECTION: PROYEK SAYA (HOME)                             */}
+                {/* SECTION: PROJECT SAYA (HOME)                             */}
                 {/* ======================================================= */}
                 {hubSection === "projects" && (
                   <>
@@ -1766,20 +1907,20 @@ export default function AsliStudioConsole({
                       <div className="flex items-center justify-between">
                         <h2 className="text-sm font-bold text-ink">
                           {activeFolderId === "starred"
-                            ? "Proyek Berbintang"
+                            ? "Project Berbintang"
                             : activeFolderId !== "all"
                               ? folders.find((f) => f.id === activeFolderId)?.name || "Folder"
-                              : "Proyek Terbaru"}
+                              : "Project Terbaru"}
                         </h2>
                         <span className="font-mono text-xs text-sub tabular-nums">
-                          {activeProjects.length} proyek
+                          {activeProjects.length} project
                         </span>
                       </div>
 
                       {activeProjects.length === 0 ? (
                         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface py-14 text-center">
                           <Frame size={28} className="mb-3 text-sub" />
-                          <p className="text-sm font-semibold text-ink">Belum ada proyek desain</p>
+                          <p className="text-sm font-semibold text-ink">Belum ada project desain</p>
                           <p className="mt-1 text-xs text-sub">
                             Buat desain layout baru (1080×1350) atau unggah foto untuk langsung diedit.
                           </p>
@@ -1799,17 +1940,139 @@ export default function AsliStudioConsole({
                               onClick={() => openExistingProject(proj.id)}
                               className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xs transition-all hover:border-brand/50 cursor-pointer"
                             >
-                              <div className="relative flex h-36 items-center justify-center bg-surface2">
-                                <div
-                                  className="flex h-20 w-16 items-center justify-center rounded-lg border border-black/10 dark:border-white/10 shadow-md"
-                                  style={{ backgroundColor: proj.thumbnail_meta?.accent || "#FF5364" }}
-                                >
-                                  {proj.module === "email" ? (
-                                    <Mail size={18} className="text-white/90" />
-                                  ) : (
-                                    <PenTool size={18} className="text-white/90" />
-                                  )}
-                                </div>
+                              <div className="relative flex h-40 items-center justify-center overflow-hidden bg-surface2 p-3">
+                                {proj.thumbnail_meta?.preview_url ? (
+                                  <img
+                                    src={proj.thumbnail_meta.preview_url}
+                                    alt={proj.name}
+                                    className="max-h-full max-w-full rounded-md border border-black/10 dark:border-white/10 bg-white object-contain shadow-sm"
+                                  />
+                                ) : proj.mini_preview?.artboard ? (
+                                  (() => {
+                                    const ab = proj.mini_preview.artboard;
+                                    const boxW = 192;
+                                    const boxH = 132;
+                                    const scale = Math.min(boxW / Math.max(ab.width, 1), boxH / Math.max(ab.height, 1));
+                                    const rw = Math.max(1, Math.round(ab.width * scale));
+                                    const rh = Math.max(1, Math.round(ab.height * scale));
+                                    const bg = ab.background;
+                                    const bgStyle =
+                                      bg?.type === "linear"
+                                        ? `linear-gradient(${bg.gradientAngle ?? 135}deg, ${bg.gradientFrom || "#FFFFFF"}, ${bg.gradientTo || "#F1F5F9"})`
+                                        : bg?.type === "radial"
+                                          ? `radial-gradient(circle, ${bg.gradientFrom || "#FFFFFF"}, ${bg.gradientTo || "#F1F5F9"})`
+                                          : bg?.color || "#FFFFFF";
+                                    return (
+                                      <div
+                                        className="relative overflow-hidden rounded-md border border-black/10 dark:border-white/10 shadow-sm shrink-0"
+                                        style={{ width: rw, height: rh, background: bgStyle }}
+                                      >
+                                        {(proj.mini_preview.nodes || []).map((nd: any) => {
+                                          if (nd.isMask) return null;
+                                          const nBg =
+                                            nd.fill?.type === "linear"
+                                              ? `linear-gradient(${nd.fill.gradientAngle ?? 135}deg, ${nd.fill.gradientFrom || "#0F172A"}, ${nd.fill.gradientTo || "#FF5364"})`
+                                              : nd.fill?.type === "radial"
+                                                ? `radial-gradient(circle, ${nd.fill.gradientFrom || "#0F172A"}, ${nd.fill.gradientTo || "#FF5364"})`
+                                                : nd.fill?.color || "transparent";
+                                          const xform =
+                                            nd.rotation || nd.flipX || nd.flipY
+                                              ? `rotate(${nd.rotation || 0}deg) scaleX(${nd.flipX ? -1 : 1}) scaleY(${nd.flipY ? -1 : 1})`
+                                              : undefined;
+                                          const baseStyle: React.CSSProperties = {
+                                            position: "absolute",
+                                            left: (nd.x || 0) * scale,
+                                            top: (nd.y || 0) * scale,
+                                            width: Math.max(1, (nd.width || 0) * scale),
+                                            height: Math.max(1, (nd.height || 0) * scale),
+                                            opacity: nd.opacity ?? 1,
+                                            transform: xform,
+                                          };
+                                          if (nd.type === "image" && nd.src) {
+                                            return (
+                                              <div
+                                                key={nd.id}
+                                                style={{
+                                                  ...baseStyle,
+                                                  overflow: "hidden",
+                                                  borderRadius: (nd.cornerRadius || 0) * scale,
+                                                }}
+                                              >
+                                                <StudioSafeImage
+                                                  src={nd.src}
+                                                  alt=""
+                                                  className="h-full w-full object-cover"
+                                                />
+                                              </div>
+                                            );
+                                          }
+                                          if (nd.type === "text") {
+                                            return (
+                                              <div
+                                                key={nd.id}
+                                                className="flex flex-col justify-center overflow-hidden whitespace-pre-wrap break-words"
+                                                style={{
+                                                  ...baseStyle,
+                                                  fontFamily: `"${nd.fontFamily || "DM Sans"}", sans-serif`,
+                                                  fontSize: Math.max(4, (nd.fontSize || 48) * scale),
+                                                  fontWeight: nd.fontWeight || 700,
+                                                  fontStyle: nd.fontStyle || "normal",
+                                                  textAlign: nd.textAlign || "left",
+                                                  lineHeight: nd.lineHeight || 1.08,
+                                                  color: nd.fill?.color || "#0F172A",
+                                                  backgroundColor: nd.textBgColor || undefined,
+                                                  textTransform: nd.textTransform || "none",
+                                                }}
+                                              >
+                                                {nd.text || "Teks"}
+                                              </div>
+                                            );
+                                          }
+                                          if (nd.type === "icon" && nd.svgBody) {
+                                            const isPat = /<pattern\b/i.test(nd.svgBody);
+                                            const safeSvg = DOMPurify.sanitize(
+                                              `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${nd.svgViewBox || "0 0 24 24"}"${isPat ? ' preserveAspectRatio="xMidYMid slice"' : ""} width="100%" height="100%" fill="${nd.fill?.color || "#0F172A"}" color="${nd.fill?.color || "#0F172A"}">${nd.svgBody}</svg>`,
+                                              { USE_PROFILES: { svg: true } }
+                                            );
+                                            return (
+                                              <div
+                                                key={nd.id}
+                                                style={baseStyle}
+                                                dangerouslySetInnerHTML={{ __html: safeSvg }}
+                                              />
+                                            );
+                                          }
+                                          return (
+                                            <div
+                                              key={nd.id}
+                                              style={{
+                                                ...baseStyle,
+                                                background: nd.type === "line" || nd.type === "arrow" ? nd.strokeColor || "#FF5364" : nBg,
+                                                borderRadius:
+                                                  nd.type === "circle" ? "9999px" : (nd.cornerRadius || 0) * scale,
+                                                border:
+                                                  nd.strokeWidth && nd.strokeColor && nd.type !== "line" && nd.type !== "arrow"
+                                                    ? `${Math.max(1, nd.strokeWidth * scale)}px solid ${nd.strokeColor}`
+                                                    : undefined,
+                                              }}
+                                            />
+                                          );
+                                        })}
+                                      </div>
+                                    );
+                                  })()
+                                ) : (
+                                  <div
+                                    className="flex h-20 w-16 items-center justify-center rounded-lg border border-black/10 dark:border-white/10 shadow-md"
+                                    style={{ backgroundColor: proj.thumbnail_meta?.accent || "#FF5364" }}
+                                  >
+                                    {proj.module === "email" ? (
+                                      <Mail size={18} className="text-white/90" />
+                                    ) : (
+                                      <PenTool size={18} className="text-white/90" />
+                                    )}
+                                  </div>
+                                )}
                                 <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                                   <button
                                     type="button"

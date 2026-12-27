@@ -173,7 +173,7 @@ const CIRCLE_QUICK_PROMPTS = [
   { labelKey: "chat_qp_blockers", label: "Kendala & Bottleneck", prompt: "/blockers" },
   { labelKey: "chat_qp_focus", label: "Mode Fokus Top 3", prompt: "/focus" },
   { labelKey: "chat_qp_standup", label: "Daily Standup", prompt: "/standup" },
-  { labelKey: "chat_qp_project_health", label: "Kesehatan Proyek", prompt: "/project-health" },
+  { labelKey: "chat_qp_project_health", label: "Kesehatan Project", prompt: "/project-health" },
   { labelKey: "chat_qp_schedule_today", label: "Agenda Hari Ini", prompt: "/schedule-today" },
   { labelKey: "chat_qp_risk", label: "Risiko Deadline", prompt: "/risk" },
   { labelKey: "chat_qp_sla", label: "Kepatuhan SLA", prompt: "/sla" },
@@ -1642,7 +1642,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
                   {isDeptLocked
                     ? tr("chat_dept_locked_title", "Grup Divisi Khusus Undangan")
                     : (activeConv.group_type === "private" || activeConv.group_type === "project") && activeConv.is_member === false
-                    ? (activeConv.group_type === "project" ? tr("chat_project_locked_title", "Grup Proyek Memerlukan Izin") : tr("chat_private_locked_title", "Grup Privat Terkunci"))
+                    ? (activeConv.group_type === "project" ? tr("chat_project_locked_title", "Grup Project Memerlukan Izin") : tr("chat_private_locked_title", "Grup Privat Terkunci"))
                     : isCircleAssistantConv
                     ? tr("chat_circle_welcome_title", "Halo! Saya Asli, Asisten Analitik Workspace Anda.")
                     : `${tr("chat_start_greeting_prefix", "Mulai sapa")} ${title}.`}
@@ -1659,7 +1659,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
                   </p>
                 ) : isCircleAssistantConv && (
                   <p className="mt-1.5 text-xs text-sub leading-relaxed">
-                    {tr("chat_circle_welcome_desc", "Tanyakan apa saja soal data live workspace: jumlah employee, load tim, tugas telat per divisi, proyek, feed Beranda, polling, atau ketik")} <code className="rounded bg-surface2 px-1 py-0.5">/task judul</code>.
+                    {tr("chat_circle_welcome_desc", "Tanyakan apa saja soal data live workspace: jumlah employee, load tim, tugas telat per divisi, project, feed Beranda, polling, atau ketik")} <code className="rounded bg-surface2 px-1 py-0.5">/task judul</code>.
                   </p>
                 )}
               </div>

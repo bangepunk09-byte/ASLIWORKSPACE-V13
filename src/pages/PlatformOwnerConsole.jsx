@@ -714,6 +714,7 @@ export default function PlatformOwnerConsole() {
   const [themeTransitionDuration, setThemeTransitionDuration] = useState(DEFAULT_THEME_TRANSITION_DURATION);
   const [themeTransitionDurationMs, setThemeTransitionDurationMs] = useState(DEFAULT_THEME_TRANSITION_DURATION_MS);
   const [brandingUploadingSlot, setBrandingUploadingSlot] = useState("");
+  const [loginPreviewTheme, setLoginPreviewTheme] = useState("dark");
   const loginLogoInputRef = useRef(null);
   const globalFaviconInputRef = useRef(null);
   const loginHeroInputRef = useRef(null);
@@ -2888,7 +2889,7 @@ export default function PlatformOwnerConsole() {
                           </div>
                         </div>
 
-                        <div className="grid gap-5 lg:grid-cols-12">
+                        <div className="grid gap-5 lg:grid-cols-12 items-start">
                           {/* Left Column: Controls */}
                           <div className="lg:col-span-7 space-y-4">
                             {/* 1. Logo Halaman Login */}
@@ -2932,8 +2933,17 @@ export default function PlatformOwnerConsole() {
                                   </button>
                                 </div>
                               </div>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-sub">
+                                <span className="font-mono font-bold text-ink">420 × 88 px</span>
+                                <span>·</span>
+                                <span>Rasio ~5:1 (lanskap)</span>
+                                <span>·</span>
+                                <span>PNG / WebP transparan</span>
+                                <span>·</span>
+                                <span>Maks 5 MB</span>
+                              </div>
                               <div className="flex items-center gap-3">
-                                <div className="flex h-12 w-36 shrink-0 items-center justify-center rounded-xl border border-border bg-white px-3 py-1.5 shadow-2xs">
+                                <div className="flex h-12 w-36 shrink-0 items-center justify-center rounded-xl border border-slate-700/70 bg-[repeating-conic-gradient(#1e293b_0%_25%,#334155_0%_50%)] bg-[length:12px_12px] px-3 py-1.5 shadow-2xs">
                                   <img
                                     src={loginLogoUrl || DEFAULT_PLATFORM_LOGIN_LOGO}
                                     alt="Preview Logo Login"
@@ -2949,7 +2959,7 @@ export default function PlatformOwnerConsole() {
                                   onChange={(e) => setLoginLogoUrl(e.target.value)}
                                   placeholder="/assets/aistudio/Asset_1_2x_7df3eec2.png"
                                   data-testid="owner-login-logo-input"
-                                  className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                  className="h-9 min-w-0 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
                                 />
                               </div>
                             </div>
@@ -3002,6 +3012,15 @@ export default function PlatformOwnerConsole() {
                                   </button>
                                 </div>
                               </div>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-sub">
+                                <span className="font-mono font-bold text-ink">512 × 512 px</span>
+                                <span>·</span>
+                                <span>Rasio 1:1 (persegi)</span>
+                                <span>·</span>
+                                <span>PNG / ICO / WebP</span>
+                                <span>·</span>
+                                <span>Maks 5 MB</span>
+                              </div>
                               <div className="flex items-center gap-3">
                                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-white p-2 shadow-2xs">
                                   <img
@@ -3019,7 +3038,7 @@ export default function PlatformOwnerConsole() {
                                   onChange={(e) => setGlobalFaviconUrl(e.target.value)}
                                   placeholder="/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png"
                                   data-testid="owner-favicon-input"
-                                  className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                  className="h-9 min-w-0 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
                                 />
                               </div>
                             </div>
@@ -3032,7 +3051,7 @@ export default function PlatformOwnerConsole() {
                                     3. Gambar Halaman Login (Banner Panel Kiri)
                                   </p>
                                   <p className="text-[11px] text-sub">
-                                    Gambar latar besar di sisi kiri halaman login utama (rekomendasi rasio lanskap/portrait resolusi tinggi, maks 5 MB).
+                                    Gambar latar besar di sisi kiri halaman login utama (area fokus utama di tengah).
                                   </p>
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -3067,8 +3086,17 @@ export default function PlatformOwnerConsole() {
                                   </button>
                                 </div>
                               </div>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-sub">
+                                <span className="font-mono font-bold text-ink">1200 × 1500 px</span>
+                                <span>·</span>
+                                <span>Rasio 4:5 (potret)</span>
+                                <span>·</span>
+                                <span>JPG / WebP / PNG</span>
+                                <span>·</span>
+                                <span>Maks 5 MB</span>
+                              </div>
                               <div className="flex items-center gap-3">
-                                <div className="h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-border bg-slate-900 shadow-2xs">
+                                <div className="h-16 w-[52px] shrink-0 overflow-hidden rounded-xl border border-border bg-slate-900 shadow-2xs">
                                   <img
                                     src={loginHeroImageUrl || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE}
                                     alt="Preview Gambar Halaman Login"
@@ -3084,7 +3112,7 @@ export default function PlatformOwnerConsole() {
                                   onChange={(e) => setLoginHeroImageUrl(e.target.value)}
                                   placeholder="/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg"
                                   data-testid="owner-login-hero-input"
-                                  className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                  className="h-9 min-w-0 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
                                 />
                               </div>
                             </div>
@@ -3139,7 +3167,7 @@ export default function PlatformOwnerConsole() {
                                     5. Pattern Banner Q-Recap (GIF / Gambar)
                                   </p>
                                   <p className="text-[11px] text-sub">
-                                    Atur latar belakang hero banner Q-Recap (Quarterly Recap) seluruh workspace. Mendukung animasi GIF, PNG, JPG, atau WebP (maks 8 MB). Kosongkan untuk memakai pola orbital merah default.
+                                    Latar belakang hero banner Q-Recap seluruh workspace. Kosongkan untuk memakai pola orbital merah default.
                                   </p>
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -3174,8 +3202,17 @@ export default function PlatformOwnerConsole() {
                                   </button>
                                 </div>
                               </div>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-sub">
+                                <span className="font-mono font-bold text-ink">1200 × 480 px</span>
+                                <span>·</span>
+                                <span>Rasio 5:2 (lanskap lebar)</span>
+                                <span>·</span>
+                                <span>GIF / PNG / JPG / WebP</span>
+                                <span>·</span>
+                                <span>Maks 8 MB</span>
+                              </div>
                               <div className="flex items-center gap-3">
-                                <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-rose-500/30 bg-[#12141B] shadow-2xs">
+                                <div className="relative h-12 w-28 shrink-0 overflow-hidden rounded-xl border border-rose-500/30 bg-[#12141B] shadow-2xs">
                                   <WrappedBannerBackground
                                     customUrl={wrappedBannerUrl}
                                     className="absolute inset-0 h-full w-full"
@@ -3187,7 +3224,7 @@ export default function PlatformOwnerConsole() {
                                   onChange={(e) => setWrappedBannerUrl(e.target.value)}
                                   placeholder="Kosong = Pola Orbital Merah Default (atau tempel URL .gif / gambar)"
                                   data-testid="owner-wrapped-banner-input"
-                                  className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                  className="h-9 min-w-0 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
                                 />
                               </div>
                             </div>
@@ -3277,9 +3314,18 @@ export default function PlatformOwnerConsole() {
                                     className="mt-1 w-full resize-none rounded-2xl border border-border bg-surface px-3.5 py-2 text-xs font-medium text-ink focus:border-brand"
                                   />
                                 </label>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-sub">
+                                  <span className="font-mono font-bold text-ink">1600 × 420 px</span>
+                                  <span>·</span>
+                                  <span>Rasio ~4:1 (panoramik)</span>
+                                  <span>·</span>
+                                  <span>PNG / JPG / WebP / GIF</span>
+                                  <span>·</span>
+                                  <span>Maks 8 MB</span>
+                                </div>
                                 <div className="flex items-center gap-3">
                                   <div
-                                    className="h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-border bg-surface shadow-2xs"
+                                    className="h-10 w-36 shrink-0 overflow-hidden rounded-xl border border-border bg-surface shadow-2xs"
                                     style={
                                       asliStudioBannerUrl
                                         ? {
@@ -3299,7 +3345,7 @@ export default function PlatformOwnerConsole() {
                                     onChange={(e) => setAsliStudioBannerUrl(e.target.value)}
                                     placeholder="Kosong = Gradien Default (atau tempel URL gambar banner)"
                                     data-testid="owner-asli-studio-banner-input"
-                                    className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                    className="h-9 min-w-0 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
                                   />
                                 </div>
                               </div>
@@ -3419,43 +3465,51 @@ export default function PlatformOwnerConsole() {
                                 {[
                                   {
                                     slot: "game_cover",
-                                    label: "Cover Arena Game (maks 8 MB)",
+                                    label: "Cover Arena Game",
+                                    spec: "1280 × 520 px · ~12:5 · JPG/WebP/PNG · Maks 8 MB",
                                     url: gameCoverUrl,
                                     setUrl: setGameCoverUrl,
                                     setFileId: setGameCoverFileId,
                                     refObj: gameCoverInputRef,
                                     placeholder: "Kosong = Cover Arena bawaan",
-                                    previewCls: "h-12 w-20 object-cover",
+                                    boxCls: "h-10 w-24",
+                                    previewCls: "h-full w-full object-cover",
                                   },
                                   {
                                     slot: "game_logo",
-                                    label: "Logo Game (opsional, maks 5 MB)",
+                                    label: "Logo Game (opsional)",
+                                    spec: "512 × 512 px · 1:1 · PNG/WebP transparan · Maks 5 MB",
                                     url: gameLogoUrl,
                                     setUrl: setGameLogoUrl,
                                     setFileId: setGameLogoFileId,
                                     refObj: gameLogoInputRef,
                                     placeholder: "Kosong = Tanpa logo ikon",
-                                    previewCls: "h-12 w-12 object-contain p-1",
+                                    boxCls: "h-12 w-12",
+                                    previewCls: "h-10 w-10 object-contain",
                                   },
                                   {
                                     slot: "game_mascot",
-                                    label: "Maskot Radar (PNG/WebP transparan, maks 5 MB)",
+                                    label: "Maskot Radar",
+                                    spec: "600 × 600 px · 1:1 · PNG/WebP transparan · Maks 5 MB",
                                     url: gameMascotUrl,
                                     setUrl: setGameMascotUrl,
                                     setFileId: setGameMascotFileId,
                                     refObj: gameMascotInputRef,
                                     placeholder: "Kosong = Astronot bawaan",
-                                    previewCls: "h-12 w-12 object-contain p-1",
+                                    boxCls: "h-12 w-12",
+                                    previewCls: "h-10 w-10 object-contain",
                                   },
                                   {
                                     slot: "game_planet",
-                                    label: "Ilustrasi Planet Radar (opsional, maks 5 MB)",
+                                    label: "Ilustrasi Planet Radar (opsional)",
+                                    spec: "600 × 600 px · 1:1 · PNG/WebP transparan · Maks 5 MB",
                                     url: gamePlanetUrl,
                                     setUrl: setGamePlanetUrl,
                                     setFileId: setGamePlanetFileId,
                                     refObj: gamePlanetInputRef,
                                     placeholder: "Kosong = Planet Saturnus bawaan",
-                                    previewCls: "h-12 w-12 object-contain p-1",
+                                    boxCls: "h-12 w-12",
+                                    previewCls: "h-10 w-10 object-contain",
                                   },
                                 ].map((asset) => (
                                   <div
@@ -3496,8 +3550,9 @@ export default function PlatformOwnerConsole() {
                                         </button>
                                       </div>
                                     </div>
+                                    <p className="text-[10px] font-mono text-sub leading-tight">{asset.spec}</p>
                                     <div className="flex items-center gap-2.5">
-                                      <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-[#0F1B4C]/90">
+                                      <div className={`flex ${asset.boxCls} shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-[#0F1B4C]/90`}>
                                         {asset.url ? (
                                           <img
                                             src={asset.url}
@@ -3736,89 +3791,164 @@ export default function PlatformOwnerConsole() {
                             </div>
                           </div>
 
-                          {/* Right Column: Live Preview */}
-                          <div className="lg:col-span-5 flex flex-col justify-between rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface2/50 p-4 sm:p-5 space-y-4">
-                            <div>
-                              <span className="text-[11px] font-extrabold uppercase tracking-wider text-sub">
-                                Live Preview (Tab Browser & Halaman Login)
-                              </span>
-                              {/* Browser Tab Bar Mockup */}
-                              <div className="mt-2.5 rounded-2xl bg-slate-900 p-2.5 text-white shadow-sm">
-                                <div className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold">
-                                  <img
-                                    src={globalFaviconUrl || DEFAULT_PLATFORM_FAVICON}
-                                    alt="Tab Icon"
-                                    onError={(e) => {
-                                      e.currentTarget.src = DEFAULT_PLATFORM_FAVICON;
-                                    }}
-                                    className="h-4 w-4 rounded-xs object-contain"
-                                  />
-                                  <span className="truncate max-w-[140px]">aslispace</span>
-                                  <X size={11} className="text-slate-400 ml-1" />
+                          {/* Right Column: Sticky Compact Live Preview */}
+                          <div className="lg:col-span-5 lg:sticky lg:top-6 self-start flex flex-col gap-4 rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface2/60 p-4 sm:p-5 shadow-2xs">
+                            {/* Header + Browser Tab Mockup */}
+                            <div className="space-y-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-ink">
+                                  Live Preview
+                                </span>
+                                <span className="text-[10.5px] font-medium text-sub">
+                                  Menyesuaikan saat di-scroll
+                                </span>
+                              </div>
+                              <div className="rounded-2xl bg-slate-900 p-2 text-white shadow-sm">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold">
+                                    <img
+                                      src={globalFaviconUrl || DEFAULT_PLATFORM_FAVICON}
+                                      alt="Tab Icon"
+                                      onError={(e) => {
+                                        e.currentTarget.src = DEFAULT_PLATFORM_FAVICON;
+                                      }}
+                                      className="h-4 w-4 rounded-xs object-contain"
+                                    />
+                                    <span className="truncate max-w-[130px]">aslispace</span>
+                                    <X size={11} className="text-slate-400 ml-0.5" />
+                                  </div>
+                                  <span className="pr-2 font-mono text-[9.5px] text-slate-400">
+                                    Favicon 1:1
+                                  </span>
                                 </div>
                               </div>
                             </div>
 
-                            {/* Split Login Page Mockup (Hero Image + Card) */}
-                            <div className="grid grid-cols-12 gap-2.5 rounded-3xl border border-slate-200 bg-slate-50 p-2.5 shadow-sm">
-                              <div className="relative col-span-5 min-h-[210px] overflow-hidden rounded-2xl bg-[#20283B]">
-                                <img
-                                  src={loginHeroImageUrl || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE}
-                                  alt="Hero Login Preview"
-                                  onError={(e) => {
-                                    e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_HERO_IMAGE;
-                                  }}
-                                  className="absolute inset-0 h-full w-full object-cover"
-                                />
-                                <div className="absolute inset-0 bg-gradient-to-t from-[#20283B]/85 via-[#20283B]/25 to-transparent" />
-                                <div className="relative z-10 flex h-full flex-col justify-end p-3 text-left text-white">
-                                  <p className="text-[10px] font-extrabold leading-tight">
-                                    Satukan Tim, Percepat Eksekusi.
-                                  </p>
+                            {/* Split Login Page Mockup (Hero Image 4:5 + Card) */}
+                            <div className="space-y-2 border-t border-border/70 pt-3.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-sub">
+                                  Halaman Login <span className="font-mono font-semibold text-sub/80">· 4:5</span>
+                                </span>
+                                <div className="inline-flex rounded-full border border-border bg-surface p-0.5 text-[10px] font-bold">
+                                  <button
+                                    type="button"
+                                    onClick={() => setLoginPreviewTheme("light")}
+                                    className={`rounded-full px-2.5 py-0.5 transition-colors cursor-pointer ${
+                                      loginPreviewTheme === "light"
+                                        ? "bg-brand text-white"
+                                        : "text-sub hover:text-ink"
+                                    }`}
+                                  >
+                                    Terang
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setLoginPreviewTheme("dark")}
+                                    className={`rounded-full px-2.5 py-0.5 transition-colors cursor-pointer ${
+                                      loginPreviewTheme === "dark"
+                                        ? "bg-brand text-white"
+                                        : "text-sub hover:text-ink"
+                                    }`}
+                                  >
+                                    Gelap
+                                  </button>
                                 </div>
                               </div>
-                              <div className="col-span-7 flex flex-col justify-center rounded-2xl bg-white p-4 text-center space-y-3">
-                                <div className="flex justify-center">
+                              <div
+                                className={`grid grid-cols-12 gap-2.5 rounded-2xl border p-2.5 shadow-sm transition-colors ${
+                                  loginPreviewTheme === "dark"
+                                    ? "border-slate-800 bg-[#0E1320]"
+                                    : "border-slate-200 bg-slate-50"
+                                }`}
+                              >
+                                <div className="relative col-span-5 aspect-[4/5] overflow-hidden rounded-xl bg-[#20283B]">
                                   <img
-                                    src={loginLogoUrl || DEFAULT_PLATFORM_LOGIN_LOGO}
-                                    alt="Logo Login Preview"
+                                    src={loginHeroImageUrl || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE}
+                                    alt="Hero Login Preview"
                                     onError={(e) => {
-                                      e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_LOGO;
+                                      e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_HERO_IMAGE;
                                     }}
-                                    className="h-7 w-auto max-w-[150px] object-contain"
+                                    className="absolute inset-0 h-full w-full object-cover"
                                   />
+                                  <div className="absolute inset-0 bg-gradient-to-t from-[#20283B]/85 via-[#20283B]/20 to-transparent" />
+                                  <div className="relative z-10 flex h-full flex-col justify-end p-2.5 text-left text-white">
+                                    <p className="text-[10px] font-extrabold leading-tight">
+                                      Satukan Tim, Percepat Eksekusi.
+                                    </p>
+                                  </div>
                                 </div>
-                                <div>
-                                  <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
-                                    {loginHeading || "Selamat Datang Kembali"}
-                                  </h3>
-                                  {loginSubtitle && (
-                                    <p className="mt-0.5 text-[10px] text-slate-500 line-clamp-2">{loginSubtitle}</p>
-                                  )}
-                                </div>
-                                <div className="mx-auto flex h-8 w-full items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 text-[10px] font-bold text-slate-800 shadow-2xs">
-                                  <span className="h-2.5 w-2.5 rounded-full bg-brand/20 inline-block shrink-0" />
-                                  <span className="truncate">Masuk dengan Google</span>
-                                </div>
-                                <div className="border-t border-slate-100 pt-2">
-                                  <p className="text-[9px] font-medium text-slate-400 line-clamp-2">
-                                    {loginFooterNote || "Autentikasi Google terisolasi aman per workspace room."}
-                                  </p>
+                                <div
+                                  className={`col-span-7 flex flex-col justify-center rounded-xl p-3.5 text-center space-y-2.5 transition-colors ${
+                                    loginPreviewTheme === "dark" ? "bg-[#151C2C]" : "bg-white"
+                                  }`}
+                                >
+                                  <div className="flex justify-center">
+                                    <img
+                                      src={loginLogoUrl || DEFAULT_PLATFORM_LOGIN_LOGO}
+                                      alt="Logo Login Preview"
+                                      onError={(e) => {
+                                        e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_LOGO;
+                                      }}
+                                      className="h-6 w-auto max-w-[140px] object-contain"
+                                    />
+                                  </div>
+                                  <div>
+                                    <h3
+                                      className={`text-[13px] font-extrabold leading-snug ${
+                                        loginPreviewTheme === "dark" ? "text-white" : "text-slate-900"
+                                      }`}
+                                    >
+                                      {loginHeading || "Selamat Datang Kembali"}
+                                    </h3>
+                                    {loginSubtitle && (
+                                      <p
+                                        className={`mt-0.5 text-[10px] line-clamp-2 ${
+                                          loginPreviewTheme === "dark" ? "text-slate-400" : "text-slate-500"
+                                        }`}
+                                      >
+                                        {loginSubtitle}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div
+                                    className={`mx-auto flex h-7 w-full items-center justify-center gap-1.5 rounded-full border px-2.5 text-[10px] font-bold shadow-2xs ${
+                                      loginPreviewTheme === "dark"
+                                        ? "border-slate-700 bg-slate-800/80 text-slate-100"
+                                        : "border-slate-200 bg-white text-slate-800"
+                                    }`}
+                                  >
+                                    <span className="h-2 w-2 rounded-full bg-brand/70 inline-block shrink-0" />
+                                    <span className="truncate">Masuk dengan Google</span>
+                                  </div>
+                                  <div
+                                    className={`border-t pt-2 ${
+                                      loginPreviewTheme === "dark" ? "border-slate-800" : "border-slate-100"
+                                    }`}
+                                  >
+                                    <p
+                                      className={`text-[9px] font-medium line-clamp-2 ${
+                                        loginPreviewTheme === "dark" ? "text-slate-400" : "text-slate-400"
+                                      }`}
+                                    >
+                                      {loginFooterNote || "Autentikasi Google terisolasi aman per workspace room."}
+                                    </p>
+                                  </div>
                                 </div>
                               </div>
                             </div>
 
                             {/* Live Preview: Q-Recap Banner Pattern */}
-                            <div className="space-y-2 pt-1">
-                              <div className="flex items-center justify-between text-[11px]">
+                            <div className="space-y-2 border-t border-border/70 pt-3.5">
+                              <div className="flex items-center justify-between text-[10.5px]">
                                 <span className="font-extrabold uppercase tracking-wider text-sub">
-                                  Live Preview Banner Q-Recap
+                                  Banner Q-Recap <span className="font-mono font-semibold text-sub/80">· 5:2</span>
                                 </span>
                                 <span className="font-semibold text-brand">
-                                  {wrappedBannerUrl ? "Custom / GIF" : "Default Pola Merah"}
+                                  {wrappedBannerUrl ? "Custom / GIF" : "Default"}
                                 </span>
                               </div>
-                              <div className="relative h-28 overflow-hidden rounded-2xl border border-rose-500/30 bg-[#12141B] p-4 text-white shadow-sm">
+                              <div className="relative aspect-[5/2] w-full overflow-hidden rounded-2xl border border-rose-500/30 bg-[#12141B] p-3.5 text-white shadow-sm">
                                 <WrappedBannerBackground
                                   customUrl={wrappedBannerUrl}
                                   className="absolute inset-0 h-full w-full"
@@ -3831,7 +3961,7 @@ export default function PlatformOwnerConsole() {
                                     <p className="text-sm font-extrabold leading-tight">
                                       Jejak Kerjamu Kuartal Ini
                                     </p>
-                                    <p className="text-[10px] text-white/75 mt-0.5">
+                                    <p className="text-[10px] text-white/75 mt-0.5 line-clamp-1">
                                       {wrappedBannerUrl
                                         ? "Menggunakan aset pattern kustom (GIF/Gambar)"
                                         : "Pola orbital merah default · otomatis siap pakai"}
@@ -3840,18 +3970,19 @@ export default function PlatformOwnerConsole() {
                                 </div>
                               </div>
                             </div>
+
                             {/* Live Preview: ASLI Studio Hero Banner */}
-                            <div className="space-y-2 pt-1">
-                              <div className="flex items-center justify-between text-[11px]">
+                            <div className="space-y-2 border-t border-border/70 pt-3.5">
+                              <div className="flex items-center justify-between text-[10.5px]">
                                 <span className="font-extrabold uppercase tracking-wider text-sub">
-                                  Live Preview Banner aslistudio
+                                  Banner aslistudio <span className="font-mono font-semibold text-sub/80">· ~4:1</span>
                                 </span>
                                 <span className="font-semibold text-brand">
                                   {asliStudioBannerUrl ? "Custom Image" : "Gradien Default"}
                                 </span>
                               </div>
                               <div
-                                className="relative overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-sm"
+                                className="relative flex min-h-[96px] flex-col justify-center overflow-hidden rounded-2xl border border-border bg-surface p-3.5 shadow-sm"
                                 style={
                                   asliStudioBannerUrl
                                     ? {
@@ -3873,7 +4004,7 @@ export default function PlatformOwnerConsole() {
                                   {asliStudioBannerEyebrow || DEFAULT_ASLI_STUDIO_EYEBROW}
                                 </p>
                                 <p
-                                  className={`mt-1 text-sm font-extrabold leading-tight ${
+                                  className={`mt-0.5 text-sm font-extrabold leading-tight ${
                                     asliStudioBannerUrl ? "text-white" : "text-ink"
                                   }`}
                                 >
@@ -5991,9 +6122,9 @@ export default function PlatformOwnerConsole() {
                       </p>
                     </div>
                     <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-3">
-                      <p className="text-[11px] font-semibold text-sub">Proyek & File</p>
+                      <p className="text-[11px] font-semibold text-sub">Project & File</p>
                       <p className="mt-0.5 text-base font-extrabold text-ink tabular-nums">
-                        {inspectData.stats?.projects_count ?? 0} proyek · {inspectData.stats?.files_count ?? 0} file
+                        {inspectData.stats?.projects_count ?? 0} project · {inspectData.stats?.files_count ?? 0} file
                       </p>
                     </div>
                     <div className="col-span-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-3 flex items-center justify-between gap-2">
