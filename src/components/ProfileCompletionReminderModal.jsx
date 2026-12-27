@@ -13,7 +13,7 @@ import {
 } from "../lib/holidayGreeting";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { AppSelect } from "./ui/select";
-import { DatePicker } from "./ui/date-picker";
+import { DatePicker, BirthDatePicker } from "./ui/date-picker";
 
 export default function ProfileCompletionReminderModal() {
   const { me, ws, setSession, reloadUsers } = useApp();
@@ -344,11 +344,10 @@ export default function ProfileCompletionReminderModal() {
                 </span>
                 {Boolean(form.birth_date) && <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />}
               </label>
-              <DatePicker
-                showQuickPresets={false}
+              <BirthDatePicker
                 value={form.birth_date}
                 onChange={(val) => setForm((p) => ({ ...p, birth_date: val }))}
-                placeholder="Pilih tanggal lahir"
+                placeholder="Pilih tanggal & bulan lahir"
                 className="h-10 w-full rounded-xl border-border bg-surface2/75"
                 data-testid="reminder-birth-date-input"
               />

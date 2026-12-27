@@ -157,6 +157,15 @@ export function registerAsliStudioRoutes(
     return reqUser;
   };
 
+  const canAccessStudioProject = (proj: any, reqUser: any): boolean => {
+    if (!proj || !reqUser?.user_id) return false;
+    const vis = proj?.share_settings?.visibility || "workspace";
+    if (vis === "private") {
+      return proj.created_by === reqUser.user_id;
+    }
+    return true;
+  };
+
   app.get("/api/asli-studio/bootstrap", (req: any, res: any) => {
     const reqUser = requireStudioUser(req, res);
     if (!reqUser) return;
@@ -217,7 +226,9 @@ export function registerAsliStudioRoutes(
       };
     };
 
-    const projects = (db.asli_studio_projects || []).map((p: any) => ({
+    const projects = (db.asli_studio_projects || [])
+      .filter((p: any) => canAccessStudioProject(p, reqUser))
+      .map((p: any) => ({
       id: p.id,
       name: p.name,
       module: p.module,
@@ -409,6 +420,9 @@ export function registerAsliStudioRoutes(
     if (!project) {
       return res.status(404).json({ detail: "Project tidak ditemukan." });
     }
+    if (!canAccessStudioProject(project, reqUser)) {
+      return res.status(403).json({ detail: "Project ini bersifat privat dan hanya dapat diakses oleh pembuatnya." });
+    }
     res.json(project);
   });
 
@@ -478,6 +492,9 @@ export function registerAsliStudioRoutes(
       return res.status(404).json({ detail: "Project tidak ditemukan." });
     }
     const proj = db.asli_studio_projects[idx];
+    if (!canAccessStudioProject(proj, reqUser)) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin untuk mengubah project privat ini." });
+    }
 
     if (typeof req.body?.name === "string") {
       proj.name = cleanStr(req.body.name, 140, proj.name);
@@ -527,6 +544,9 @@ export function registerAsliStudioRoutes(
     if (!source) {
       return res.status(404).json({ detail: "Project tidak ditemukan." });
     }
+    if (!canAccessStudioProject(source, reqUser)) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin untuk menduplikasi project privat ini." });
+    }
     const now = new Date().toISOString();
     const copy = {
       ...JSON.parse(JSON.stringify(source)),
@@ -554,6 +574,9 @@ export function registerAsliStudioRoutes(
     if (idx === -1) {
       return res.status(404).json({ detail: "Project tidak ditemukan." });
     }
+    if (!canAccessStudioProject(db.asli_studio_projects[idx], reqUser)) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin untuk menghapus project privat ini." });
+    }
     if (permanent || db.asli_studio_projects[idx].trashed) {
       db.asli_studio_projects.splice(idx, 1);
     } else {
@@ -570,6 +593,9 @@ export function registerAsliStudioRoutes(
 
     const proj = (db.asli_studio_projects || []).find((p: any) => p.id === req.params.id);
     if (!proj) return res.status(404).json({ detail: "Project tidak ditemukan." });
+    if (!canAccessStudioProject(proj, reqUser)) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin untuk menyimpan versi project privat ini." });
+    }
 
     const label = cleanStr(req.body?.label, 80, `Snapshot ${new Date().toLocaleTimeString("id-ID")}`);
     const snap = {
@@ -592,6 +618,12 @@ export function registerAsliStudioRoutes(
 
     const proj = (db.asli_studio_projects || []).find((p: any) => p.id === req.params.id);
     if (!proj) return res.status(404).json({ detail: "Project tidak ditemukan." });
+    if (!canAccessStudioProject(proj, reqUser)) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin untuk mengakses project privat ini." });
+    }
+    if (proj.share_settings?.allow_comments === false && proj.created_by !== reqUser.user_id) {
+      return res.status(403).json({ detail: "Komentar dinonaktifkan untuk project ini." });
+    }
 
     const text = cleanStr(req.body?.text, 800);
     if (!text) return res.status(400).json({ detail: "Isi komentar tidak boleh kosong." });

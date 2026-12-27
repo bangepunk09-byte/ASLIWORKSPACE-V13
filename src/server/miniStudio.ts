@@ -48,6 +48,21 @@ function isValidIsoDate(raw: any): boolean {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
+function parseBirthMonthDay(raw: any): { year: number | null; month: number; day: number; normalized: string } | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (/^\d{2}-\d{2}$/.test(trimmed)) {
+    const [m, d] = trimmed.split("-").map(Number);
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const dt = new Date(Date.UTC(2024, m - 1, d));
+    if (dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+    return { year: null, month: m, day: d, normalized: trimmed };
+  }
+  if (!isValidIsoDate(trimmed)) return null;
+  const [y, m, d] = trimmed.split("-").map(Number);
+  return { year: y, month: m, day: d, normalized: trimmed };
+}
+
 function isSafeInternalFileUrl(raw: any): boolean {
   if (typeof raw !== "string") return false;
   const s = raw.trim();
@@ -69,9 +84,10 @@ function isLeapYear(y: number): boolean {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 }
 
-function computeNextBirthdayInfo(birthDateIso: string, wibToday: { year: number; month: number; day: number }) {
-  if (!isValidIsoDate(birthDateIso)) return null;
-  const [bYear, bMonth, bDay] = birthDateIso.split("-").map(Number);
+function computeNextBirthdayInfo(birthDateRaw: string, wibToday: { year: number; month: number; day: number }) {
+  const parsed = parseBirthMonthDay(birthDateRaw);
+  if (!parsed) return null;
+  const { year: bYear, month: bMonth, day: bDay } = parsed;
   const todayUtc = Date.UTC(wibToday.year, wibToday.month - 1, wibToday.day);
 
   const makeTargetUtc = (year: number) => {
@@ -88,10 +104,10 @@ function computeNextBirthdayInfo(birthDateIso: string, wibToday: { year: number;
     target = makeTargetUtc(wibToday.year + 1);
   }
   const daysUntil = Math.round((target.utc - todayUtc) / 86400000);
-  const turningAge = Math.max(0, target.year - bYear);
+  const turningAge = bYear !== null ? Math.max(0, target.year - bYear) : null;
 
   return {
-    birth_date: birthDateIso,
+    birth_date: birthDateRaw,
     next_birthday: target.iso,
     target_year: target.year,
     days_until: daysUntil,
@@ -647,7 +663,7 @@ export function evaluateBirthdayReminders(deps: MiniStudioDeps) {
   let dirty = false;
 
   for (const emp of humans) {
-    if (!emp.birth_date || !isValidIsoDate(emp.birth_date)) continue;
+    if (!emp.birth_date || !parseBirthMonthDay(emp.birth_date)) continue;
     const hasPortrait = Boolean(emp.portrait_photo_url && String(emp.portrait_photo_url).trim());
     if (hasPortrait) continue;
 
@@ -781,7 +797,7 @@ export function registerMiniStudioRoutes(app: any, deps: MiniStudioDeps) {
     let missingBirthDateCount = 0;
 
     for (const emp of employees) {
-      if (!emp.birth_date || !isValidIsoDate(emp.birth_date)) {
+      if (!emp.birth_date || !parseBirthMonthDay(emp.birth_date)) {
         missingBirthDateCount += 1;
         continue;
       }
@@ -1067,8 +1083,8 @@ export function registerMiniStudioRoutes(app: any, deps: MiniStudioDeps) {
     }
     if (body.birth_date !== undefined) {
       const rawDob = String(body.birth_date || "").trim();
-      if (rawDob && !isValidIsoDate(rawDob)) {
-        return res.status(400).json({ detail: "Format tanggal lahir harus YYYY-MM-DD." });
+      if (rawDob && !parseBirthMonthDay(rawDob)) {
+        return res.status(400).json({ detail: "Format tanggal lahir tidak valid (gunakan MM-DD)." });
       }
       target.birth_date = rawDob;
     }

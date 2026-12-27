@@ -924,3 +924,228 @@ export function TimePicker({
     </Popover>
   );
 }
+
+const BIRTH_MONTHS_FULL = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+];
+const BIRTH_MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+export function parseBirthMonthDay(val) {
+  if (!val) return null;
+  const s = String(val).trim();
+  let m = 0;
+  let d = 0;
+  if (/^\d{2}-\d{2}$/.test(s)) {
+    const parts = s.split("-").map(Number);
+    m = parts[0];
+    d = parts[1];
+  } else if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const parts = s.slice(0, 10).split("-").map(Number);
+    m = parts[1];
+    d = parts[2];
+  } else {
+    return null;
+  }
+  if (m < 1 || m > 12) return null;
+  const maxD = BIRTH_MONTH_DAYS[m - 1] || 31;
+  if (d < 1 || d > maxD) return null;
+  return {
+    month: m,
+    day: d,
+    mmdd: `${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+  };
+}
+
+export function formatBirthMonthDay(val, { short = false } = {}) {
+  const parsed = parseBirthMonthDay(val);
+  if (!parsed) return "";
+  const monthLabel = short ? MONTHS_SHORT[parsed.month - 1] : BIRTH_MONTHS_FULL[parsed.month - 1];
+  return `${parsed.day} ${monthLabel}`;
+}
+
+export function BirthDatePicker({
+  value,
+  onChange,
+  placeholder = "Pilih tanggal & bulan lahir",
+  disabled = false,
+  clearable = true,
+  compact = false,
+  align = "start",
+  className,
+  title,
+  "data-testid": testId,
+}) {
+  const [open, setOpen] = React.useState(false);
+  const parsed = React.useMemo(() => parseBirthMonthDay(value), [value]);
+  const [activeMonth, setActiveMonth] = React.useState(() => parsed?.month || new Date().getMonth() + 1);
+
+  React.useEffect(() => {
+    if (open) {
+      setActiveMonth(parsed?.month || new Date().getMonth() + 1);
+    }
+  }, [open, parsed?.month]);
+
+  const maxDays = BIRTH_MONTH_DAYS[activeMonth - 1] || 31;
+  const displayLabel = parsed ? formatBirthMonthDay(parsed.mmdd, { short: compact }) : placeholder;
+
+  const handleSelectDay = (dayNum) => {
+    const mmdd = `${String(activeMonth).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+    onChange?.(mmdd);
+    setOpen(false);
+  };
+
+  const handleClear = (e) => {
+    e?.stopPropagation?.();
+    onChange?.("");
+    setOpen(false);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={(next) => !disabled && setOpen(next)}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          title={title || (parsed ? formatBirthMonthDay(parsed.mmdd) : placeholder)}
+          data-testid={testId}
+          className={cn(
+            "group inline-flex items-center justify-between gap-1.5 text-left transition-all outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-60",
+            compact
+              ? "h-7 rounded-lg border bg-surface2 px-2 text-[11px] font-medium"
+              : "h-10 w-full rounded-xl border bg-surface2 px-3 text-sm font-medium",
+            open && "border-[var(--c-accent)] bg-[var(--c-surface)]",
+            !parsed && "text-[var(--c-muted)]",
+            parsed && "text-[var(--c-text)]",
+            className
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <CalendarIcon
+              size={compact ? 12 : 14}
+              className={cn(
+                "shrink-0 transition-colors",
+                parsed ? "text-[var(--c-accent)]" : "text-[var(--c-muted)] group-hover:text-[var(--c-accent)]"
+              )}
+            />
+            <span className="truncate tabular-nums">{displayLabel}</span>
+          </span>
+          {clearable && parsed && !disabled && (
+            <span
+              role="button"
+              tabIndex={-1}
+              onClick={handleClear}
+              className="shrink-0 rounded-full p-0.5 text-[var(--c-muted)] opacity-70 hover:bg-rose-100 hover:text-rose-600 hover:opacity-100 dark:hover:bg-rose-950/40"
+              title="Hapus tanggal lahir"
+              aria-label="Hapus tanggal lahir"
+            >
+              <X size={compact ? 11 : 13} />
+            </span>
+          )}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align={align}
+        className="w-[min(308px,calc(100vw-1.5rem))] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 shadow-2xl"
+      >
+        <div className="select-none space-y-3">
+          {/* Header Month Switcher (No Year) */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-extrabold text-[var(--c-text)]">
+              {BIRTH_MONTHS_FULL[activeMonth - 1]}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setActiveMonth((m) => (m <= 1 ? 12 : m - 1))}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-muted)] transition-all hover:border-[var(--c-accent)]/40 hover:bg-[var(--s-red)] hover:text-[var(--c-accent)] active:scale-95 cursor-pointer"
+                aria-label="Bulan sebelumnya"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveMonth((m) => (m >= 12 ? 1 : m + 1))}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-muted)] transition-all hover:border-[var(--c-accent)]/40 hover:bg-[var(--s-red)] hover:text-[var(--c-accent)] active:scale-95 cursor-pointer"
+                aria-label="Bulan berikutnya"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          </div>
+
+          {/* 12 Months Quick Selector (No Year) */}
+          <div className="grid grid-cols-4 gap-1">
+            {MONTHS_SHORT.map((mLabel, idx) => {
+              const mNum = idx + 1;
+              const isViewing = activeMonth === mNum;
+              const isSelectedMonth = parsed?.month === mNum;
+              return (
+                <button
+                  key={mLabel}
+                  type="button"
+                  onClick={() => setActiveMonth(mNum)}
+                  className={cn(
+                    "relative h-8 rounded-xl text-[11px] font-bold transition-all cursor-pointer",
+                    isViewing
+                      ? "bg-[var(--c-accent)] text-white shadow-xs"
+                      : isSelectedMonth
+                      ? "bg-[var(--s-red)] text-[var(--c-accent)] border border-[var(--c-accent)]/35"
+                      : "bg-[var(--c-surface2)] text-[var(--c-text)] hover:bg-[var(--s-red)] hover:text-[var(--c-accent)]"
+                  )}
+                >
+                  {mLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Days Grid (1..maxDays) */}
+          <div className="border-t border-[var(--c-border)] pt-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[var(--c-muted)]">
+              <span>Pilih Tanggal ({BIRTH_MONTHS_FULL[activeMonth - 1]})</span>
+              {parsed && (
+                <span className="text-[var(--c-accent)] normal-case font-semibold">
+                  {formatBirthMonthDay(parsed.mmdd)}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {Array.from({ length: maxDays }, (_, idx) => idx + 1).map((dayNum) => {
+                const isSelected = parsed?.month === activeMonth && parsed?.day === dayNum;
+                return (
+                  <button
+                    key={dayNum}
+                    type="button"
+                    onClick={() => handleSelectDay(dayNum)}
+                    className={cn(
+                      "flex h-9 w-full items-center justify-center rounded-xl text-xs tabular-nums transition-all cursor-pointer active:scale-95",
+                      isSelected
+                        ? "bg-[var(--c-accent)] font-extrabold text-white shadow-md shadow-[#FF5364]/25"
+                        : "font-semibold text-[var(--c-text)] hover:bg-[var(--c-surface2)]"
+                    )}
+                  >
+                    {dayNum}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {clearable && parsed && (
+            <div className="flex items-center justify-end border-t border-[var(--c-border)] pt-2">
+              <button
+                type="button"
+                onClick={handleClear}
+                className="rounded-full px-2.5 py-1 text-[11px] font-semibold text-[var(--c-muted)] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+              >
+                Hapus
+              </button>
+            </div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+

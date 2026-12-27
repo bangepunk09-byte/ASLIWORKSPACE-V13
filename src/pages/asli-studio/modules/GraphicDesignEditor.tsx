@@ -375,6 +375,100 @@ function buildCurvedTextSvg(node: GraphicNode) {
   );
 }
 
+let sharedTextMetricsCtx: CanvasRenderingContext2D | null = null;
+function getTextMetricsCtx(): CanvasRenderingContext2D | null {
+  if (sharedTextMetricsCtx) return sharedTextMetricsCtx;
+  if (typeof document === "undefined") return null;
+  try {
+    const c = document.createElement("canvas");
+    sharedTextMetricsCtx = c.getContext("2d");
+  } catch {
+    sharedTextMetricsCtx = null;
+  }
+  return sharedTextMetricsCtx;
+}
+
+/**
+ * Computes the vertical shift (in unscaled canvas px) needed to visually center
+ * the rendered glyph ink inside CSS's line-box so fonts with large descender space
+ * (e.g. Bebas Neue, Oswald, Anton, uppercase headlines) have equal top & bottom margins.
+ */
+function computeVisualTextShiftY(opts: {
+  text: string;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  fontStyle?: string;
+  letterSpacing?: number;
+  textTransform?: string;
+  maxWidth: number;
+}): number {
+  const ctx = getTextMetricsCtx();
+  if (!ctx) return 0;
+
+  const fs = Math.max(8, Number(opts.fontSize) || 48);
+  const raw = String(opts.text || "Teks");
+  const transformed =
+    opts.textTransform === "uppercase"
+      ? raw.toUpperCase()
+      : opts.textTransform === "lowercase"
+        ? raw.toLowerCase()
+        : opts.textTransform === "capitalize"
+          ? raw.replace(/\b\w/g, (ch) => ch.toUpperCase())
+          : raw;
+
+  ctx.save();
+  ctx.font = `${opts.fontStyle || "normal"} ${opts.fontWeight || 700} ${fs}px "${opts.fontFamily || "DM Sans"}", "DM Sans", sans-serif`;
+  ctx.textBaseline = "alphabetic";
+
+  const ls = Number(opts.letterSpacing) || 0;
+  const maxW = Math.max(20, Number(opts.maxWidth) || 300);
+  const measureW = (line: string) => {
+    if (!line) return 0;
+    const base = ctx.measureText(line).width;
+    return Math.max(0, base + Math.max(0, line.length - 1) * ls);
+  };
+
+  const visualLines: string[] = [];
+  for (const para of transformed.split("\n")) {
+    if (!para) {
+      visualLines.push("");
+      continue;
+    }
+    const words = para.split(/\s+/);
+    let current = "";
+    for (const w of words) {
+      const cand = current ? `${current} ${w}` : w;
+      if (current && measureW(cand) > maxW) {
+        visualLines.push(current);
+        current = w;
+      } else {
+        current = cand;
+      }
+    }
+    if (current) visualLines.push(current);
+  }
+
+  const nonEmpty = visualLines.filter((l) => l.trim().length > 0);
+  const firstSample = nonEmpty[0] || "H";
+  const lastSample = nonEmpty[nonEmpty.length - 1] || firstSample;
+
+  const mFirst = ctx.measureText(firstSample);
+  const mLast = firstSample === lastSample ? mFirst : ctx.measureText(lastSample);
+  ctx.restore();
+
+  const fontAscent = mFirst.fontBoundingBoxAscent ?? fs * 0.78;
+  const fontDescent = mLast.fontBoundingBoxDescent ?? fs * 0.22;
+  const actualAscent = mFirst.actualBoundingBoxAscent ?? fontAscent * 0.92;
+  const actualDescent = mLast.actualBoundingBoxDescent ?? 0;
+
+  const topGap = fontAscent - actualAscent;
+  const bottomGap = fontDescent - actualDescent;
+  const shift = (bottomGap - topGap) / 2;
+  if (!Number.isFinite(shift)) return 0;
+  return Math.max(-fs * 0.35, Math.min(fs * 0.35, shift));
+}
+
 const STUDIO_INPUT =
   "h-8 w-full rounded-lg border border-border bg-surface2 px-2.5 text-xs font-medium text-ink outline-none focus:border-brand tabular-nums";
 
@@ -625,6 +719,21 @@ export default function GraphicDesignEditor({
   const [layoutSectionEnabled, setLayoutSectionEnabled] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const [fontMetricsTick, setFontMetricsTick] = useState(0);
+
+  useEffect(() => {
+    if (typeof document === "undefined" || !("fonts" in document)) return;
+    let cancelled = false;
+    const bump = () => {
+      if (!cancelled) setFontMetricsTick((t) => t + 1);
+    };
+    document.fonts.ready.then(bump).catch(() => {});
+    document.fonts.addEventListener("loadingdone", bump);
+    return () => {
+      cancelled = true;
+      document.fonts.removeEventListener("loadingdone", bump);
+    };
+  }, []);
 
   // Canvas Pan, Marquee Selection & Spacebar
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -2621,6 +2730,19 @@ export default function GraphicDesignEditor({
       const effectiveLineHeight = node.lineHeight || ((node.fontSize || 48) >= 52 ? 1.06 : 1.14);
       const justifyAlign =
         node.textAlign === "center" ? "center" : node.textAlign === "right" ? "flex-end" : "flex-start";
+      void fontMetricsTick;
+      const visualShiftPx = isEditing
+        ? 0
+        : computeVisualTextShiftY({
+            text: node.text || "Teks",
+            fontFamily: node.fontFamily || "DM Sans",
+            fontSize: node.fontSize || 48,
+            fontWeight: node.fontWeight || 700,
+            fontStyle: node.fontStyle,
+            letterSpacing: node.letterSpacing,
+            textTransform: node.textTransform,
+            maxWidth: Math.max(40, node.width - (hasBg ? 20 : 0)),
+          });
       return (
         <div
           className="flex h-full w-full flex-col justify-center overflow-visible whitespace-pre-wrap break-words"
@@ -2694,14 +2816,24 @@ export default function GraphicDesignEditor({
                 WebkitBoxDecorationBreak: "clone",
               }}
             >
-              {isGradFill && !isHollow ? (
-                <span style={{ ...gradTextStyle, ...strokeStyleObj }}>{node.text || "Teks"}</span>
-              ) : (
-                node.text || "Teks"
-              )}
+              <span
+                style={{
+                  display: "inline-block",
+                  ...(isGradFill && !isHollow ? { ...gradTextStyle, ...strokeStyleObj } : {}),
+                  ...(visualShiftPx ? { transform: `translateY(${visualShiftPx * s}px)` } : {}),
+                }}
+              >
+                {node.text || "Teks"}
+              </span>
             </span>
           ) : (
-            <span className="block w-full" style={{ lineHeight: "inherit" }}>
+            <span
+              className="block w-full"
+              style={{
+                lineHeight: "inherit",
+                ...(visualShiftPx ? { transform: `translateY(${visualShiftPx * s}px)` } : {}),
+              }}
+            >
               {node.text || "Teks"}
             </span>
           )}

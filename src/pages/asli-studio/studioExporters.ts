@@ -782,38 +782,51 @@ export async function renderArtboardToCanvas(
         const { lines, wrapped, maxLineWidth } = wrapCanvasTextLines(ctx, rawText, innerMaxW, letterSpacing);
         const lineStep = fSize * lineHeight;
 
+        ctx.textBaseline = "alphabetic";
+        const nonEmptyLines = lines.filter((l) => l.trim().length > 0);
+        const firstSample = nonEmptyLines[0] || "H";
+        const lastSample = nonEmptyLines[nonEmptyLines.length - 1] || firstSample;
+        const mFirst = ctx.measureText(firstSample);
+        const mLast = firstSample === lastSample ? mFirst : ctx.measureText(lastSample);
+        const firstAscent = mFirst.actualBoundingBoxAscent ?? fSize * 0.72;
+        const lastDescent = mLast.actualBoundingBoxDescent ?? 0;
+
+        const step = lineStep + (node.paragraphSpacing || 0);
+        const bgH = Math.ceil(Math.max(1, lines.length) * lineStep + padY * 2);
+
         if (hasBg && node.textBgColor) {
-          // Match CSS <span style={{ display: "inline-block", padding: "4px 12px", borderRadius: 6 }}>
+          // Match CSS <span style={{ display: "inline-block", padding: "4px 10px", borderRadius: 4 }}>
           const bgW = wrapped ? node.width : Math.min(node.width, Math.ceil(maxLineWidth + padX * 2));
-          const bgH = Math.ceil(Math.max(1, lines.length) * lineStep + padY * 2);
+          const bgY = Math.max(0, (node.height - bgH) / 2);
           const bgX =
             align === "center" ? (node.width - bgW) / 2 : align === "right" ? node.width - bgW : 0;
           clearShadow();
           ctx.fillStyle = node.textBgColor;
           ctx.beginPath();
-          ctx.roundRect(bgX, 0, bgW, bgH, 6);
+          ctx.roundRect(bgX, bgY, bgW, bgH, 6);
           ctx.fill();
           applyShadow();
         }
 
-        ctx.textBaseline = "middle";
         ctx.fillStyle = isHollow ? "transparent" : fillStyle;
         const tx =
           align === "center" ? node.width / 2 : align === "right" ? node.width - padX : padX;
+        const spanBetweenBaselines = Math.max(0, lines.length - 1) * step;
+        const y0 = node.height / 2 - (spanBetweenBaselines + lastDescent - firstAscent) / 2;
 
         lines.forEach((line, i) => {
-          const yCenter = padY + i * (lineStep + (node.paragraphSpacing || 0)) + lineStep / 2;
+          const yBaseline = y0 + i * step;
           const drawStroke = () => {
             if (!hasOutline || !node.textOutlineColor || !node.textOutlineWidth) return;
             ctx.strokeStyle = node.textOutlineColor;
             ctx.lineWidth = isOutsideOutline && !isHollow ? node.textOutlineWidth * 2 : node.textOutlineWidth;
             ctx.lineJoin = "round";
             ctx.miterLimit = 2;
-            drawTextWithSpacing(ctx, line, tx, yCenter, align, letterSpacing, "stroke");
+            drawTextWithSpacing(ctx, line, tx, yBaseline, align, letterSpacing, "stroke");
           };
           const drawFill = () => {
             if (isHollow) return;
-            drawTextWithSpacing(ctx, line, tx, yCenter, align, letterSpacing, "fill");
+            drawTextWithSpacing(ctx, line, tx, yBaseline, align, letterSpacing, "fill");
           };
 
           if (isOutsideOutline) {

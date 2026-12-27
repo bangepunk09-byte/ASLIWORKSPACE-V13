@@ -18,7 +18,7 @@ import { ROLE_OPTIONS } from "../../components/common";
 import PortraitCropperModal from "../../components/PortraitCropperModal";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../../components/ui/sheet";
 import { AppSelect } from "../../components/ui/select";
-import { DatePicker, MultiDatePicker } from "../../components/ui/date-picker";
+import { DatePicker, MultiDatePicker, BirthDatePicker } from "../../components/ui/date-picker";
 import { DEFAULT_ORG_LEVELS, inferUserOrgLevel } from "../../lib/orgLevels";
 import {
   formatLeaveDatesSummary,
@@ -453,15 +453,6 @@ export default function EmployeeHrDrawer({
                   )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_team", "Tim")}</label>
-                  <input
-                    value={form.team}
-                    onChange={(e) => setForm((p) => ({ ...p, team: e.target.value }))}
-                    placeholder={t("hr_emp_field_team_ph", "mis. Creative, Growth")}
-                    className={inp}
-                  />
-                </div>
-                <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_level", "Level")}</label>
                   <AppSelect
                     value={form.org_level}
@@ -526,11 +517,10 @@ export default function EmployeeHrDrawer({
                     <label className="mb-1 block text-xs font-semibold text-sub">
                       {t("hr_emp_field_birth_date", "Tanggal Lahir")}
                     </label>
-                    <DatePicker
-                      showQuickPresets={false}
+                    <BirthDatePicker
                       value={form.birth_date}
                       onChange={(val) => setForm((p) => ({ ...p, birth_date: val }))}
-                      placeholder={t("hr_emp_field_birth_date_ph", "Pilih tanggal lahir (untuk Birthday)")}
+                      placeholder={t("hr_emp_field_birth_date_ph", "Pilih tanggal & bulan lahir")}
                       className={inp}
                       data-testid="hr-emp-birth-date"
                     />
@@ -677,16 +667,6 @@ export default function EmployeeHrDrawer({
                         <option key={m} value={m}>{m}</option>
                       ))}
                     </AppSelect>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_office", "Kantor")}</label>
-                    <input
-                      value={form.office}
-                      onChange={(e) => setForm((p) => ({ ...p, office: e.target.value }))}
-                      placeholder={t("hr_emp_field_office_ph", "mis. BBC / HQ Jakarta")}
-                      className={inp}
-                      data-testid="hr-emp-office-input"
-                    />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_city", "Kota")}</label>

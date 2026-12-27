@@ -174,7 +174,7 @@ export function resolveDynamicText(rawText, ctx = {}) {
   const firstName = String(emp.nickname || fullName.split(" ")[0] || fullName).trim();
   const jobTitle = String(emp.job_title || "Karyawan").trim();
   const division = String(emp.department || emp.division || "Umum").trim();
-  const age = emp.turning_age ? String(emp.turning_age) : "27";
+  const age = emp.turning_age ? String(emp.turning_age) : (emp.name ? "" : "27");
   const tenureYears = emp.years_of_service ? `${emp.years_of_service} Tahun` : "2 Tahun";
 
   const now = new Date();
@@ -942,7 +942,7 @@ export async function renderTemplateToCanvas(canvas, template, context = {}) {
     const fontWeight = layer.fontWeight || 700;
     const fontStyle = layer.fontStyle === "italic" ? "italic" : "normal";
     ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px "${fontFamily}", "Plus Jakarta Sans", sans-serif`;
-    ctx.textBaseline = "middle";
+    ctx.textBaseline = "alphabetic";
 
     if (Number(layer.shadowBlur) > 0) {
       ctx.shadowBlur = Number(layer.shadowBlur);
@@ -952,7 +952,15 @@ export async function renderTemplateToCanvas(canvas, template, context = {}) {
     }
 
     const anchorX = align === "left" ? -boxWidth / 2 : align === "right" ? boxWidth / 2 : 0;
-    const startY = -totalHeight / 2 + lineHeightPx / 2;
+    const nonEmptyLines = lines.filter((l) => String(l || "").trim().length > 0);
+    const firstSample = nonEmptyLines[0] || "H";
+    const lastSample = nonEmptyLines[nonEmptyLines.length - 1] || firstSample;
+    const mFirst = ctx.measureText(firstSample);
+    const mLast = firstSample === lastSample ? mFirst : ctx.measureText(lastSample);
+    const firstAscent = mFirst.actualBoundingBoxAscent ?? fontSize * 0.72;
+    const lastDescent = mLast.actualBoundingBoxDescent ?? 0;
+    const spanBetweenBaselines = Math.max(0, lines.length - 1) * lineHeightPx;
+    const startY = -(spanBetweenBaselines + lastDescent - firstAscent) / 2;
 
     lines.forEach((line, i) => {
       const ly = startY + i * lineHeightPx;

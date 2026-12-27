@@ -457,18 +457,6 @@ export function UserProfileSettings() {
           </div>
         </div>
 
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-sub">{t("profile_field_bio", "Bio / Tentang Saya")}</label>
-          <textarea
-            rows={3}
-            value={f.bio || ""}
-            onChange={(e) => setF({ ...f, bio: e.target.value })}
-            placeholder={t("profile_field_bio_ph", "Tuliskan sedikit tentang keahlian atau fokus kerja Anda...")}
-            className="w-full rounded-xl border bg-surface2 p-3 text-xs outline-none focus:border-brand resize-none"
-            data-testid="profile-bio-input"
-          />
-        </div>
-
         {customProfileFields.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t">
             {customProfileFields.map((cf) => (

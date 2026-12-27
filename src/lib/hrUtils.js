@@ -151,6 +151,29 @@ export function formatShortDateId(isoStr) {
   return d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
 }
 
+const BIRTH_MONTH_NAMES_ID = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+];
+
+export function formatBirthDateId(raw) {
+  if (!raw) return "";
+  const s = String(raw).trim();
+  let m = 0;
+  let d = 0;
+  if (/^\d{2}-\d{2}$/.test(s)) {
+    [m, d] = s.split("-").map(Number);
+  } else if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const parts = s.slice(0, 10).split("-").map(Number);
+    m = parts[1];
+    d = parts[2];
+  } else {
+    return s;
+  }
+  if (m < 1 || m > 12 || d < 1 || d > 31) return s;
+  return `${d} ${BIRTH_MONTH_NAMES_ID[m - 1]}`;
+}
+
 export function computeContractDaysRemaining(endDate) {
   if (!endDate) return null;
   const str = String(endDate).slice(0, 10);

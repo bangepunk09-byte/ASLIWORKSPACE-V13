@@ -1237,7 +1237,7 @@ export default function Dashboard() {
               </span>
             </h1>
             {hasSalesAccess && (
-              <div className="mt-2.5 flex w-full sm:inline-flex sm:w-auto items-center gap-1 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-surface p-1 shadow-2xs" data-testid="dashboard-mode-switcher">
+              <div className="mt-2.5 flex w-full sm:inline-flex sm:w-auto items-center gap-1 rounded-full border border-slate-200/80 dark:border-slate-800 bg-surface p-1 shadow-2xs" data-testid="dashboard-mode-switcher">
                 <button
                   type="button"
                   onMouseEnter={() => setMountedModes((prev) => (prev.sales ? prev : { ...prev, sales: true }))}
@@ -1248,7 +1248,7 @@ export default function Dashboard() {
                     setMountedModes((prev) => (prev.sales ? prev : { ...prev, sales: true }));
                     setDashboardMode("sales");
                   }}
-                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] cursor-pointer ${
+                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-full px-3.5 text-xs font-bold whitespace-nowrap transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] cursor-pointer ${
                     isSalesMode
                       ? "bg-brand text-white shadow-2xs"
                       : "text-sub hover:text-ink"
@@ -1268,7 +1268,7 @@ export default function Dashboard() {
                     setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }));
                     setDashboardMode("general");
                   }}
-                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] cursor-pointer ${
+                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-full px-3.5 text-xs font-bold whitespace-nowrap transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] cursor-pointer ${
                     !isSalesMode
                       ? "bg-brand text-white shadow-2xs"
                       : "text-sub hover:text-ink"

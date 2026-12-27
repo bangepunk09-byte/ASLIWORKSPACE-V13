@@ -25,6 +25,24 @@ export interface HrHubDeps {
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+function validateBirthDateValue(raw: any): { ok: boolean; value: string } {
+  const clean = String(raw || "").trim().slice(0, 10);
+  if (!clean) return { ok: true, value: "" };
+  if (/^\d{2}-\d{2}$/.test(clean)) {
+    const [m, d] = clean.split("-").map(Number);
+    if (m < 1 || m > 12 || d < 1 || d > 31) return { ok: false, value: "" };
+    const dt = new Date(Date.UTC(2024, m - 1, d));
+    if (dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return { ok: false, value: "" };
+    return { ok: true, value: clean };
+  }
+  if (!ISO_DATE_RE.test(clean)) return { ok: false, value: "" };
+  const [y, m, d] = clean.split("-").map(Number);
+  if (y < 1920 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return { ok: false, value: "" };
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return { ok: false, value: "" };
+  return { ok: true, value: clean };
+}
+
 export function isContractOrProbationStatus(status: any): boolean {
   const s = String(status || "").trim().toLowerCase();
   return (
@@ -1095,6 +1113,10 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     if (!contractCheck.ok) {
       return res.status(400).json({ detail: contractCheck.detail });
     }
+    const birthCheck = validateBirthDateValue(body.birth_date);
+    if (body.birth_date !== undefined && !birthCheck.ok) {
+      return res.status(400).json({ detail: "Format tanggal lahir tidak valid (gunakan MM-DD)." });
+    }
 
     const cleanLevel = normalizeEmployeeOrgLevel(body.org_level) || "Staff";
     const department = String(body.department || body.division || "General").trim() || "General";
@@ -1128,7 +1150,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         contract_start: contractCheck.contract_start,
         contract_end: contractCheck.contract_end,
         join_date: String(body.join_date || existingSameRoom.join_date || nowIso.slice(0, 10)).slice(0, 10),
-        birth_date: body.birth_date !== undefined ? String(body.birth_date || "").slice(0, 10) : (existingSameRoom.birth_date || ""),
+        birth_date: body.birth_date !== undefined ? birthCheck.value : (existingSameRoom.birth_date || ""),
         portrait_photo_url: body.portrait_photo_url !== undefined ? String(body.portrait_photo_url || "").trim() : (existingSameRoom.portrait_photo_url || ""),
         portrait_photo_id: body.portrait_photo_id !== undefined ? String(body.portrait_photo_id || "").trim() : (existingSameRoom.portrait_photo_id || ""),
         phone: String(body.phone || existingSameRoom.phone || "").trim(),
@@ -1171,7 +1193,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         contract_start: contractCheck.contract_start,
         contract_end: contractCheck.contract_end,
         join_date: String(body.join_date || nowIso.slice(0, 10)).slice(0, 10),
-        birth_date: body.birth_date ? String(body.birth_date).slice(0, 10) : "",
+        birth_date: body.birth_date !== undefined ? birthCheck.value : "",
         portrait_photo_url: body.portrait_photo_url ? String(body.portrait_photo_url).trim() : "",
         portrait_photo_id: body.portrait_photo_id ? String(body.portrait_photo_id).trim() : "",
         phone: String(body.phone || "").trim(),
@@ -1350,11 +1372,11 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     if (body.employee_id !== undefined) target.employee_id = String(body.employee_id || "").trim();
     if (body.join_date !== undefined) target.join_date = String(body.join_date || "").slice(0, 10);
     if (body.birth_date !== undefined) {
-      const rawDob = String(body.birth_date || "").trim().slice(0, 10);
-      if (rawDob && !/^\d{4}-\d{2}-\d{2}$/.test(rawDob)) {
-        return res.status(400).json({ detail: "Format tanggal lahir harus YYYY-MM-DD." });
+      const birthCheck = validateBirthDateValue(body.birth_date);
+      if (!birthCheck.ok) {
+        return res.status(400).json({ detail: "Format tanggal lahir tidak valid (gunakan MM-DD)." });
       }
-      target.birth_date = rawDob;
+      target.birth_date = birthCheck.value;
     }
     if (body.portrait_photo_url !== undefined) {
       const rawPortrait = String(body.portrait_photo_url || "").trim();

@@ -480,7 +480,7 @@ export default function AsliStudioConsole({
   // Persist Active Project (Backend + Local Draft Cleanup + Real Thumbnail Capture)
   const persistProjectNow = useCallback(async (proj: StudioProject) => {
     setSaveState("saving");
-    saveStudioDraftLocal(proj).catch(() => {});
+    saveStudioDraftLocal(proj, me?.user_id).catch(() => {});
     try {
       const firstAb = Array.isArray(proj.data?.artboards) ? proj.data.artboards[0] : null;
       const miniPreview = proj.module === "graphic" ? buildClientMiniPreview(proj.data) : null;
@@ -528,16 +528,16 @@ export default function AsliStudioConsole({
     const pending = Array.from(dirtyProjectsRef.current.values());
     if (pending.length === 0) return;
     pending.forEach((proj) => {
-      saveStudioDraftLocal(proj).catch(() => {});
+      saveStudioDraftLocal(proj, me?.user_id).catch(() => {});
       persistProjectNow(proj);
     });
-  }, [persistProjectNow]);
+  }, [persistProjectNow, me?.user_id]);
 
   const fetchBootstrap = useCallback(async () => {
     try {
       const [{ data }, localDrafts] = await Promise.all([
         api.get("/asli-studio/bootstrap"),
-        loadAllStudioDraftsLocal(),
+        loadAllStudioDraftsLocal(me?.user_id),
       ]);
       const serverProjects: StudioProjectSummary[] = data.projects || [];
       setProjects(serverProjects);
@@ -555,7 +555,7 @@ export default function AsliStudioConsole({
       // Restore previous open editor session & unsaved IndexedDB drafts after refresh or menu navigation
       if (!sessionRestoredRef.current) {
         sessionRestoredRef.current = true;
-        const savedSession = loadStudioSession();
+        const savedSession = loadStudioSession(me?.user_id);
         const validHubSections: HubSection[] = ["projects", "templates", "metadata", "brand_assets", "exports", "trash"];
         if (savedSession?.hubSection && validHubSections.includes(savedSession.hubSection as HubSection)) {
           setHubSection(savedSession.hubSection as HubSection);
@@ -563,8 +563,8 @@ export default function AsliStudioConsole({
 
         const draftById = new Map(localDrafts.map((d) => [d.id, d]));
         const aliveIds = new Set(serverProjects.filter((p) => !p.trashed).map((p) => p.id));
-        const idsToRestore = (savedSession?.openTabIds || []).filter((id) => aliveIds.has(id) || draftById.has(id));
-        if (savedSession?.activeTabId && !idsToRestore.includes(savedSession.activeTabId) && (aliveIds.has(savedSession.activeTabId) || draftById.has(savedSession.activeTabId))) {
+        const idsToRestore = (savedSession?.openTabIds || []).filter((id) => aliveIds.has(id));
+        if (savedSession?.activeTabId && !idsToRestore.includes(savedSession.activeTabId) && aliveIds.has(savedSession.activeTabId)) {
           idsToRestore.push(savedSession.activeTabId);
         }
 
@@ -620,7 +620,7 @@ export default function AsliStudioConsole({
     } finally {
       setLoading(false);
     }
-  }, [persistProjectNow]);
+  }, [persistProjectNow, me?.user_id]);
 
   useEffect(() => {
     if (canAccessStudio) fetchBootstrap();
@@ -634,8 +634,8 @@ export default function AsliStudioConsole({
       activeTabId,
       openTabIds: openTabs.map((t) => t.id),
       hubSection,
-    });
-  }, [activeTabId, openTabs, hubSection]);
+    }, me?.user_id);
+  }, [activeTabId, openTabs, hubSection, me?.user_id]);
 
   // Flush dirty drafts immediately on tab hide, page reload, studio switch, or component unmount
   useEffect(() => {
@@ -691,7 +691,7 @@ export default function AsliStudioConsole({
           }
           const updated: StudioProject = { ...tab, data: nextData, updated_at: new Date().toISOString() };
           dirtyProjectsRef.current.set(updated.id, updated);
-          saveStudioDraftLocal(updated).catch(() => {});
+          saveStudioDraftLocal(updated, me?.user_id).catch(() => {});
           setSaveState("dirty");
           if (autosaveRef.current) clearTimeout(autosaveRef.current);
           autosaveRef.current = setTimeout(() => persistProjectNow(updated), 650);
@@ -699,7 +699,7 @@ export default function AsliStudioConsole({
         })
       );
     },
-    [activeTabId, persistProjectNow]
+    [activeTabId, persistProjectNow, me?.user_id]
   );
 
   const handleRenameActiveProject = useCallback(
@@ -858,7 +858,7 @@ export default function AsliStudioConsole({
       try {
         const [{ data }, localDrafts] = await Promise.all([
           api.get(`/asli-studio/projects/${id}`),
-          loadAllStudioDraftsLocal(),
+          loadAllStudioDraftsLocal(me?.user_id),
           new Promise<void>((resolve) => setTimeout(resolve, 1300)),
         ]);
         let normalized = normalizeProjectForEditor(data);
@@ -880,7 +880,7 @@ export default function AsliStudioConsole({
         setOpeningTransition(null);
       }
     },
-    [openTabs, projects, openProjectInTab, persistProjectNow, finishOpeningFadeOut]
+    [openTabs, projects, openProjectInTab, persistProjectNow, finishOpeningFadeOut, me?.user_id]
   );
 
   const closeTab = (tabId: string) => {
@@ -1049,7 +1049,7 @@ export default function AsliStudioConsole({
   const deleteProjectPermanently = async (id: string) => {
     try {
       await api.delete(`/asli-studio/projects/${id}`);
-      deleteStudioDraftLocal(id).catch(() => {});
+      deleteStudioDraftLocal(id, me?.user_id).catch(() => {});
       setProjects((prev) => prev.filter((p) => p.id !== id));
       toast.success("Project dihapus permanen");
     } catch {}
@@ -1940,19 +1940,19 @@ export default function AsliStudioConsole({
                               onClick={() => openExistingProject(proj.id)}
                               className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xs transition-all hover:border-brand/50 cursor-pointer"
                             >
-                              <div className="relative flex h-40 items-center justify-center overflow-hidden bg-surface2 p-3">
+                              <div className="relative aspect-[4/3] w-full overflow-hidden border-b border-border/60 bg-surface2">
                                 {proj.thumbnail_meta?.preview_url ? (
                                   <img
                                     src={proj.thumbnail_meta.preview_url}
                                     alt={proj.name}
-                                    className="max-h-full max-w-full rounded-md border border-black/10 dark:border-white/10 bg-white object-contain shadow-sm"
+                                    className="h-full w-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.03]"
                                   />
                                 ) : proj.mini_preview?.artboard ? (
                                   (() => {
                                     const ab = proj.mini_preview.artboard;
-                                    const boxW = 192;
-                                    const boxH = 132;
-                                    const scale = Math.min(boxW / Math.max(ab.width, 1), boxH / Math.max(ab.height, 1));
+                                    const boxW = 400;
+                                    const boxH = 300;
+                                    const scale = Math.max(boxW / Math.max(ab.width, 1), boxH / Math.max(ab.height, 1));
                                     const rw = Math.max(1, Math.round(ab.width * scale));
                                     const rh = Math.max(1, Math.round(ab.height * scale));
                                     const bg = ab.background;
@@ -1964,7 +1964,7 @@ export default function AsliStudioConsole({
                                           : bg?.color || "#FFFFFF";
                                     return (
                                       <div
-                                        className="relative overflow-hidden rounded-md border border-black/10 dark:border-white/10 shadow-sm shrink-0"
+                                        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden transition-transform duration-300 ease-out group-hover:scale-[1.03]"
                                         style={{ width: rw, height: rh, background: bgStyle }}
                                       >
                                         {(proj.mini_preview.nodes || []).map((nd: any) => {
@@ -2063,24 +2063,26 @@ export default function AsliStudioConsole({
                                   })()
                                 ) : (
                                   <div
-                                    className="flex h-20 w-16 items-center justify-center rounded-lg border border-black/10 dark:border-white/10 shadow-md"
-                                    style={{ backgroundColor: proj.thumbnail_meta?.accent || "#FF5364" }}
+                                    className="flex h-full w-full items-center justify-center transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                                    style={{
+                                      background: `linear-gradient(135deg, ${proj.thumbnail_meta?.accent || "#FF5364"}, #1E293B)`,
+                                    }}
                                   >
                                     {proj.module === "email" ? (
-                                      <Mail size={18} className="text-white/90" />
+                                      <Mail size={28} className="text-white/90" />
                                     ) : (
-                                      <PenTool size={18} className="text-white/90" />
+                                      <PenTool size={28} className="text-white/90" />
                                     )}
                                   </div>
                                 )}
-                                <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                                <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                                   <button
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       toggleStarProject(proj);
                                     }}
-                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-amber-500 cursor-pointer"
+                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-amber-500 cursor-pointer"
                                     title="Bintang"
                                   >
                                     <Star size={13} className={proj.starred ? "fill-amber-400 text-amber-400" : ""} />
@@ -2091,7 +2093,7 @@ export default function AsliStudioConsole({
                                       e.stopPropagation();
                                       duplicateProject(proj);
                                     }}
-                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-ink cursor-pointer"
+                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-ink cursor-pointer"
                                     title="Duplikasi"
                                   >
                                     <Copy size={13} />
@@ -2102,7 +2104,7 @@ export default function AsliStudioConsole({
                                       e.stopPropagation();
                                       trashProject(proj.id);
                                     }}
-                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-rose-500 cursor-pointer"
+                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-rose-500 cursor-pointer"
                                     title="Pindahkan ke Sampah"
                                   >
                                     <Trash2 size={13} />

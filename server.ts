@@ -2080,9 +2080,7 @@ async function startServer() {
     if (u.is_bot || u.role === "assistant") {
       return { percent: 100, filledCount: 1, totalCount: 1, isVerified: true };
     }
-    const isAdminRole = ["super_admin", "workspace_admin"].includes(u.role);
     const isCustomMode = u.work_mode === "Custom" || u.work_mode === "Kustom";
-    const hasSkills = Array.isArray(u.skills) && u.skills.filter((s: any) => String(s || "").trim()).length > 0;
     const isIsoDate = (raw: any) => {
       const s = String(raw || "").trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -2091,22 +2089,28 @@ async function startServer() {
       const dt = new Date(Date.UTC(y, m - 1, d));
       return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
     };
+    const isBirthDateValue = (raw: any) => {
+      const s = String(raw || "").trim();
+      if (/^\d{2}-\d{2}$/.test(s)) {
+        const [m, d] = s.split("-").map(Number);
+        if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+        const dt = new Date(Date.UTC(2024, m - 1, d));
+        return dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+      }
+      return isIsoDate(s);
+    };
     const checks = [
       Boolean(String(u.name || "").trim()),
       Boolean(String(u.phone || "").trim()),
       Boolean(String(u.employee_id || "").trim()),
       Boolean(String(u.employment_status || "").trim()),
-      isIsoDate(u.birth_date),
+      isBirthDateValue(u.birth_date),
       isIsoDate(u.join_date),
       Boolean(String(u.job_title || "").trim()),
       Boolean(String(u.department || u.division || "").trim()),
-      ...(isAdminRole ? [Boolean(String(u.team || "").trim())] : []),
       Boolean(String(u.work_mode || "").trim()),
       ...(isCustomMode ? [Boolean(String(u.custom_location || "").trim())] : []),
       Boolean(String(u.city || "").trim()),
-      Boolean(String(u.office || "").trim()),
-      hasSkills,
-      Boolean(String(u.bio || "").trim()),
     ];
     const totalCount = checks.length;
     const filledCount = checks.filter(Boolean).length;
@@ -9419,10 +9423,22 @@ async function startServer() {
       }
       return { ok: true, value: clean };
     };
+    const validateBirthDateStr = (raw: any) => {
+      const clean = String(raw || "").trim().slice(0, 10);
+      if (!clean) return { ok: true, value: "" };
+      if (/^\d{2}-\d{2}$/.test(clean)) {
+        const [m, d] = clean.split("-").map(Number);
+        if (m < 1 || m > 12 || d < 1 || d > 31) return { ok: false, value: "" };
+        const dt = new Date(Date.UTC(2024, m - 1, d));
+        if (dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return { ok: false, value: "" };
+        return { ok: true, value: clean };
+      }
+      return validateIsoDateStr(clean, { allowFuture: false });
+    };
     if (safeBody.birth_date !== undefined) {
-      const chk = validateIsoDateStr(safeBody.birth_date, { allowFuture: false });
+      const chk = validateBirthDateStr(safeBody.birth_date);
       if (!chk.ok) {
-        return res.status(400).json({ detail: "Format Tanggal Lahir tidak valid (gunakan YYYY-MM-DD dan tidak di masa depan)." });
+        return res.status(400).json({ detail: "Format Tanggal Lahir tidak valid (gunakan tanggal dan bulan)." });
       }
       safeBody.birth_date = chk.value;
     }
@@ -16928,18 +16944,48 @@ async function startServer() {
   function findUploadedFileMetadata(safeId: string, rawId?: string): any {
     const direct = db?.files?.[safeId] || (rawId ? db?.files?.[rawId] : null);
     if (direct) return direct;
+    return null;
+  }
+
+  function isFileOwnedByActiveRoom(fileId: string): boolean {
+    if (!fileId) return false;
+    const baseId = fileId.replace(/\.[^.]+$/, "");
+    if (db?.files?.[fileId] || (baseId && db?.files?.[baseId])) return true;
+    if (isPublicAssetFileId(fileId)) return true;
+    for (const a of db.asli_studio_assets || []) {
+      if (a && extractLocalFileId(a.url) === fileId) return true;
+    }
+    const studioCfg = db.asli_studio_config || {};
+    if (
+      extractLocalFileId(studioCfg.hero_banner_url) === fileId ||
+      extractLocalFileId(studioCfg.studio_logo_url) === fileId
+    ) {
+      return true;
+    }
+    for (const lg of db.asli_studio_brand_kit?.logos || []) {
+      if (lg && extractLocalFileId(lg.url) === fileId) return true;
+    }
+    return false;
+  }
+
+  function isFileOwnedByOtherRoomOnly(fileId: string): boolean {
+    if (!fileId || isFileOwnedByActiveRoom(fileId)) return false;
+    const baseId = fileId.replace(/\.[^.]+$/, "");
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     try {
       const candidateSlugs = new Set<string>([
         DEFAULT_ROOM_SLUG,
         ...Object.keys(saas?.roomsMeta || {}),
       ]);
       for (const slug of candidateSlugs) {
+        if (slug === activeSlug) continue;
         const roomDb = slug === DEFAULT_ROOM_SLUG ? defaultDb : saas.getRoomDb(slug);
-        const hit = roomDb?.files?.[safeId] || (rawId ? roomDb?.files?.[rawId] : null);
-        if (hit) return hit;
+        if (roomDb?.files?.[fileId] || (baseId && roomDb?.files?.[baseId])) {
+          return true;
+        }
       }
     } catch {}
-    return null;
+    return false;
   }
 
   function sendCachedBufferResponse(
@@ -17211,19 +17257,6 @@ async function startServer() {
         return true;
       }
     }
-    for (const a of db.asli_studio_assets || []) {
-      if (a && extractLocalFileId(a.url) === fileId) return true;
-    }
-    const studioCfg = db.asli_studio_config || {};
-    if (
-      extractLocalFileId(studioCfg.hero_banner_url) === fileId ||
-      extractLocalFileId(studioCfg.studio_logo_url) === fileId
-    ) {
-      return true;
-    }
-    for (const lg of db.asli_studio_brand_kit?.logos || []) {
-      if (lg && extractLocalFileId(lg.url) === fileId) return true;
-    }
     return false;
   }
 
@@ -17231,6 +17264,9 @@ async function startServer() {
     const safeId = path.basename(String(req.params.id || "").trim());
     if (!safeId || safeId.startsWith(".")) {
       return res.status(400).json({ detail: "ID file tidak valid." });
+    }
+    if (isFileOwnedByOtherRoomOnly(safeId)) {
+      return res.status(403).json({ detail: "Akses ditolak: berkas ini milik workspace room lain." });
     }
     const isPublicAsset = isPublicAssetFileId(safeId);
     if (!isPublicAsset) {

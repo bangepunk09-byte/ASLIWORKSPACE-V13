@@ -12,7 +12,7 @@ import { upsertAccountInVault, syncWorkspaceMirror } from "../lib/persistentMirr
 import { upsertConversationInCache } from "../lib/workspaceCaches";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
-import { DatePicker } from "../components/ui/date-picker";
+import { DatePicker, BirthDatePicker } from "../components/ui/date-picker";
 import { Switch } from "../components/ui/switch";
 import { DEFAULT_ORG_LEVELS, inferUserOrgLevel, getOrgLevelMeta } from "../lib/orgLevels";
 import {
@@ -22,6 +22,7 @@ import {
   getContractPeriodLabel,
   validateContractDatesClient,
   formatShortDateId,
+  formatBirthDateId,
 } from "../lib/hrUtils";
 import { useDraftPersistence, mergeRestoredForm } from "../hooks/useDraft";
 
@@ -93,7 +94,6 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       ...p,
       org_level: inferUserOrgLevel(p, orgLevels),
       custom: { ...(p?.custom_fields || {}), ...(p?.custom || {}) },
-      skillsText: normalizeSkillsList(p?.skills).join(", "),
     }),
     [p]
   );
@@ -157,14 +157,11 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       "job_title",
       "department",
       "division",
-      "bio",
       "work_mode",
       "city",
-      "office",
       "custom_location",
-      "share_location",
       "custom",
-      ...(isAdmin ? ["org_level", "team", "manager_id"] : []),
+      ...(isAdmin ? ["org_level", "manager_id"] : []),
     ];
     const body = Object.fromEntries(keys.filter((k) => f[k] !== undefined).map((k) => [k, f[k]]));
     if (body.department !== undefined && body.division === undefined) body.division = body.department;
@@ -176,7 +173,6 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
     if (body.picture && !body.avatar) body.avatar = body.picture;
     if (body.avatar && !body.picture) body.picture = body.avatar;
     if (body.custom) body.custom_fields = body.custom;
-    body.skills = (f.skillsText || "").split(",").map((s) => s.trim()).filter(Boolean);
     setSaving(true);
     try {
       const { data } = await api.patch(`/users/${p.user_id}`, body);
@@ -276,7 +272,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
               </Field>
             </>
           )}
-          <Field label={`${tr("profile_field_birth", "Tanggal Lahir")} *`}><DatePicker showQuickPresets={false} value={f.birth_date || ""} onChange={(val) => setF({ ...f, birth_date: val })} placeholder="Pilih tanggal lahir" className={inp} data-testid="profile-birth-date-input" /></Field>
+          <Field label={`${tr("profile_field_birth", "Tanggal Lahir")} *`}><BirthDatePicker value={f.birth_date || ""} onChange={(val) => setF({ ...f, birth_date: val })} placeholder="Pilih tanggal & bulan lahir" className={inp} data-testid="profile-birth-date-input" /></Field>
           <Field label={`${tr("profile_field_join", "Tanggal Masuk")} *`}><DatePicker showQuickPresets={false} value={f.join_date || ""} onChange={(val) => setF({ ...f, join_date: val })} placeholder="Pilih tanggal masuk" className={inp} data-testid="profile-join-date-input" /></Field>
           <Field label={`${tr("profile_field_job", "Jabatan")} *`}><input value={f.job_title || ""} onChange={set("job_title")} placeholder="mis. Product Designer" className={inp} data-testid="profile-title-input" /></Field>
           <Field label={`${tr("profile_field_division", "Divisi")} *`}>
@@ -298,17 +294,12 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
                 ))}
               </AppSelect>
             </Field>
-            <Field label={tr("profile_field_team", "Tim")}><input value={f.team || ""} onChange={set("team")} className={inp} /></Field>
             <Field label={tr("profile_field_manager", "Reporting Line")}><AppSelect value={f.manager_id || ""} onChange={set("manager_id")} placeholder={tr("profile_field_no_manager", "Tidak ada")} className={inp}><option value="">{tr("profile_field_no_manager", "Tidak ada")}</option>{users.filter((u) => u.user_id !== p.user_id).map((u) => <option key={u.user_id} value={u.user_id}>{u.name}</option>)}</AppSelect></Field>
           </>}
           <Field label={tr("profile_field_workmode", "Mode Kerja")}><AppSelect value={f.work_mode || ""} onChange={set("work_mode")} placeholder={tr("profile_field_workmode_ph", "Pilih mode kerja")} className={inp} data-testid="profile-workmode-select">{MODES.map((m) => <option key={m}>{m}</option>)}</AppSelect></Field>
           <Field label={tr("profile_field_city", "Kota")}><input value={f.city || ""} onChange={set("city")} className={inp} data-testid="profile-city-input" /></Field>
-          <Field label={tr("profile_field_office", "Kantor")}><input value={f.office || ""} onChange={set("office")} className={inp} /></Field>
           {(f.work_mode === "Custom" || f.work_mode === "Kustom") && <Field label={tr("profile_field_custom_loc", "Lokasi Kustom")}><input value={f.custom_location || ""} onChange={set("custom_location")} className={inp} /></Field>}
         </div>
-        <label className="flex items-center justify-between rounded-xl bg-surface2 p-3 text-sm">{tr("profile_share_location", "Bagikan lokasi kerja saya dengan rekan tim")}<Switch checked={f.share_location !== false} onCheckedChange={set("share_location")} data-testid="profile-share-location" /></label>
-        <Field label={tr("profile_field_skills", "Keahlian")}><input value={f.skillsText || ""} onChange={set("skillsText")} placeholder={tr("profile_field_skills_ph", "Pisahkan dengan koma")} className={inp} data-testid="profile-skills-input" /></Field>
-        <Field label={tr("profile_field_bio", "Biodata")}><textarea value={f.bio || ""} onChange={set("bio")} className={`${inp} h-20 py-2`} data-testid="profile-bio-input" /></Field>
         {(ws?.profile_fields || []).length > 0 && <div className="grid gap-3 sm:grid-cols-2">{(ws?.profile_fields || []).map((cf) => <Field key={cf.key} label={cf.name}><CustomInput f={cf} value={f.custom?.[cf.key]} onChange={(v) => setF({ ...f, custom: { ...(f.custom || {}), [cf.key]: v } })} /></Field>)}</div>}
         <AccentButton onClick={save} disabled={saving} data-testid="profile-save-btn">{saving ? "Menyimpan…" : tr("profile_save_btn", "Simpan Profil")}</AccentButton>
       </DialogContent>
@@ -981,10 +972,10 @@ export default function Profile() {
     ...(isContractOrProbation(p.employment_status) && (p.contract_start || p.contract_end)
       ? [[Calendar, `Periode ${getContractPeriodLabel(p.employment_status)}`, `${formatShortDateId(p.contract_start)} – ${formatShortDateId(p.contract_end)}`, "employment_status"]]
       : []),
-    [Calendar, tr("profile_info_birth", "Tanggal Lahir"), p.birth_date ? formatShortDateId(p.birth_date) : "", "birth_date"],
+    [Calendar, tr("profile_info_birth", "Tanggal Lahir"), p.birth_date ? formatBirthDateId(p.birth_date) : "", "birth_date"],
     [Calendar, tr("profile_info_join", "Tanggal Masuk"), p.join_date ? formatShortDateId(p.join_date) : "", "join_date"],
-    [MapPin, tr("profile_info_location", "Lokasi"), [safeScalar(p.office), safeScalar(p.city), safeScalar((p.work_mode === "Custom" || p.work_mode === "Kustom") ? p.custom_location : p.work_mode)].filter(Boolean).join(" · ")],
-    [Users2, tr("profile_info_division", "Divisi / Tim"), [safeScalar(p.division), safeScalar(p.team)].filter(Boolean).join(" / ")],
+    [MapPin, tr("profile_info_location", "Lokasi"), [safeScalar(p.city), safeScalar((p.work_mode === "Custom" || p.work_mode === "Kustom") ? p.custom_location : p.work_mode)].filter(Boolean).join(" · ")],
+    [Users2, tr("profile_info_division", "Divisi"), safeScalar(p.division || p.department)],
   ].filter((x) => x[2] && canSeeField(x[3] ? fv[x[3]] : "everyone"));
   return (
     <div
@@ -1135,12 +1126,6 @@ export default function Profile() {
               </button>
             </section>
           )}
-          <section className="card min-w-0 overflow-hidden p-4 sm:p-5"><h3 className="mb-3 text-sm font-bold">{tr("profile_about_title", "Tentang")}</h3><p className="text-sm text-sub break-words">{safeScalar(p.bio) || tr("profile_no_bio", "Belum ada biodata.")}</p>
-            {(() => {
-              const skillsList = normalizeSkillsList(p.skills);
-              return skillsList.length > 0 ? <div className="mt-4 flex flex-wrap gap-1.5">{skillsList.map((s, idx) => <span key={`${s}_${idx}`} className="rounded-full bg-soft-purple px-2.5 py-1 text-xs font-medium">{s}</span>)}</div> : null;
-            })()}</section>
-
           <section className="card min-w-0 overflow-hidden space-y-3 p-4 sm:p-5" data-testid="profile-contact-info">
             {info.map(([I, l, v]) => <div key={l} className="flex items-center gap-2.5 sm:gap-3 text-sm min-w-0"><I size={15} className="text-sub shrink-0" /><span className="w-24 sm:w-28 shrink-0 text-sub">{l}</span><span className="min-w-0 flex-1 truncate font-medium">{v}</span></div>)}
             {mgr && <button onClick={() => navigate(withRoom(`/people/${mgr.user_id}`))} className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl bg-surface2 p-2 text-left text-sm"><Avatar user={mgr} size={28} showStatus={false} /><span className="min-w-0"><span className="block text-[11px] text-sub">{tr("profile_reports_to", "Melapor ke")}</span><span className="block truncate font-semibold">{safeScalar(mgr.name) || "Manajer"}</span></span></button>}
