@@ -1,3 +1,5 @@
+import { STUDIO_FONT_FAMILY_NAMES } from "./fontLibrary";
+
 export type StudioModuleId = "graphic" | "photo" | "video" | "presentation" | "document" | "email";
 
 export interface BrandColor {
@@ -50,6 +52,63 @@ export interface StudioFolder {
   created_at?: string;
 }
 
+export type StudioRole = "owner" | "editor" | "commenter" | "viewer";
+export type StudioCollaboratorRole = "editor" | "commenter" | "viewer";
+
+export interface StudioCollaborator {
+  user_id: string;
+  role: StudioCollaboratorRole;
+  name?: string;
+  email?: string;
+  avatar_url?: string | null;
+  title?: string;
+  added_by?: string;
+  added_at?: string;
+}
+
+export interface StudioShareSettings {
+  visibility: "private" | "workspace" | "link";
+  allow_comments: boolean;
+  share_token?: string;
+  link_enabled?: boolean;
+  link_role?: StudioCollaboratorRole;
+}
+
+export interface StudioMemberOption {
+  user_id: string;
+  name: string;
+  email: string;
+  avatar_url?: string | null;
+  role?: string;
+  department?: string;
+}
+
+export interface StudioPresenceUser {
+  client_id: string;
+  user_id: string;
+  name: string;
+  avatar_url?: string | null;
+  role: StudioRole;
+  color: string;
+  x?: number | null;
+  y?: number | null;
+  artboardId?: string | null;
+  selectedIds?: string[];
+  editingNodeId?: string | null;
+  lastActive?: number;
+}
+
+export interface StudioComment {
+  id: string;
+  text: string;
+  author_id: string;
+  author_name: string;
+  author_avatar?: string | null;
+  resolved?: boolean;
+  created_at: string;
+  artboard_id?: string | null;
+}
+
 export interface StudioProjectSummary {
   id: string;
   name: string;
@@ -63,11 +122,17 @@ export interface StudioProjectSummary {
     artboard: { width: number; height: number; background?: any };
     nodes: any[];
   } | null;
-  share_settings?: { visibility: "private" | "workspace" | "link"; allow_comments: boolean; share_token?: string };
+  share_settings?: StudioShareSettings;
+  collaborators?: StudioCollaborator[];
+  my_role?: StudioRole;
+  is_owner?: boolean;
+  revision?: number;
   versions_count?: number;
   comments_count?: number;
   created_by?: string;
   created_by_name?: string;
+  owner_name?: string;
+  owner_avatar?: string | null;
   updated_at?: string;
   created_at?: string;
 }
@@ -75,15 +140,7 @@ export interface StudioProjectSummary {
 export interface StudioProject extends StudioProjectSummary {
   data: any;
   versions?: Array<{ id: string; label: string; saved_by: string; saved_at: string; data: any }>;
-  comments?: Array<{
-    id: string;
-    text: string;
-    author_id: string;
-    author_name: string;
-    author_avatar?: string | null;
-    resolved?: boolean;
-    created_at: string;
-  }>;
+  comments?: StudioComment[];
 }
 
 export interface StudioTemplate {
@@ -238,6 +295,8 @@ export interface GraphicNode {
   basic?: PhotoBasicAdjustments;
   color?: PhotoColorCorrection;
   filters?: PhotoFilterSettings;
+  harmonize?: PhotoHarmonizeSettings;
+  relight?: PhotoRelightSettings;
 }
 
 export interface Artboard {
@@ -405,6 +464,57 @@ export interface PhotoLayer {
   gradientTo?: string;
 }
 
+export interface BackdropColorProfile {
+  meanRgb: [number, number, number];
+  topRgb: [number, number, number];
+  bottomRgb: [number, number, number];
+  shadowRgb: [number, number, number];
+  highlightRgb: [number, number, number];
+  meanLab: [number, number, number]; // [L (0..100), a, b]
+  stdLab: [number, number, number];
+  p05L: number;
+  p95L: number;
+  lightDirX: number; // -1..1 detected dominant light direction
+  lightDirY: number; // -1..1
+  label?: string;
+}
+
+export interface PhotoHarmonizeSettings {
+  enabled: boolean;
+  strength: number; // 0..100 overall mix
+  colorMatch: number; // 0..100 Lab color cast & temp transfer
+  toneMatch: number; // 0..100 luminance, shadow floor & contrast match
+  lightWrap: number; // 0..100 edge backdrop light wrap
+  autoDirectionLight: boolean;
+  customTint?: string; // optional manual tint override
+  backdropProfile?: BackdropColorProfile | null;
+}
+
+export type RelightPresetId =
+  | "custom"
+  | "studio_beauty"
+  | "golden_hour"
+  | "neon_dual"
+  | "dramatic_noir"
+  | "cool_moonlight";
+
+export interface PhotoRelightSettings {
+  enabled: boolean;
+  preset: RelightPresetId;
+  lightX: number; // -1..1
+  lightY: number; // -1..1
+  lightZ: number; // 0.2..1.5
+  keyIntensity: number; // 0..150
+  keyColor: string;
+  softness: number; // 10..100
+  ambient: number; // -80..80
+  relief: number; // 0..100
+  rimEnabled: boolean;
+  rimAngle: number; // 0..360 deg
+  rimIntensity: number; // 0..120
+  rimColor: string;
+}
+
 export interface PhotoProjectData {
   imageSrc: string;
   imageWidth: number;
@@ -418,6 +528,8 @@ export interface PhotoProjectData {
   basic: PhotoBasicAdjustments;
   color: PhotoColorCorrection;
   filters: PhotoFilterSettings;
+  harmonize?: PhotoHarmonizeSettings;
+  relight?: PhotoRelightSettings;
   layers: PhotoLayer[];
 }
 
@@ -587,40 +699,7 @@ export interface DocumentProjectData {
 // ==========================================
 // SHARED CONSTANTS & UTILITIES
 // ==========================================
-export const STUDIO_FONTS = [
-  "DM Sans",
-  "Plus Jakarta Sans",
-  "Montserrat",
-  "Poppins",
-  "Outfit",
-  "Manrope",
-  "Syne",
-  "Space Grotesk",
-  "Unbounded",
-  "Anton",
-  "Bebas Neue",
-  "Oswald",
-  "Barlow Condensed",
-  "Big Shoulders Display",
-  "Archivo Black",
-  "Playfair Display",
-  "Cormorant Garamond",
-  "Bodoni Moda",
-  "Fraunces",
-  "Cinzel",
-  "DM Serif Display",
-  "Instrument Serif",
-  "Libre Baskerville",
-  "Lora",
-  "Dancing Script",
-  "Pacifico",
-  "Sacramento",
-  "Caveat",
-  "Space Mono",
-  "JetBrains Mono",
-  "Georgia",
-  "system-ui",
-];
+export const STUDIO_FONTS: string[] = STUDIO_FONT_FAMILY_NAMES;
 
 export const PRESENTATION_THEMES: PresentationTheme[] = [
   {
@@ -770,6 +849,33 @@ export const DEFAULT_PHOTO_FILTERS: PhotoFilterSettings = {
   emboss: 0,
   findEdges: 0,
   glowingEdges: 0,
+};
+
+export const DEFAULT_PHOTO_HARMONIZE: PhotoHarmonizeSettings = {
+  enabled: false,
+  strength: 78,
+  colorMatch: 75,
+  toneMatch: 62,
+  lightWrap: 48,
+  autoDirectionLight: true,
+  backdropProfile: null,
+};
+
+export const DEFAULT_PHOTO_RELIGHT: PhotoRelightSettings = {
+  enabled: false,
+  preset: "studio_beauty",
+  lightX: 0.45,
+  lightY: -0.55,
+  lightZ: 0.72,
+  keyIntensity: 80,
+  keyColor: "#FFF2DF",
+  softness: 58,
+  ambient: -10,
+  relief: 55,
+  rimEnabled: true,
+  rimAngle: 215,
+  rimIntensity: 38,
+  rimColor: "#7DD3FC",
 };
 
 export function uid(prefix = "id"): string {

@@ -233,7 +233,7 @@ export default function ProfileCompletionReminderModal() {
     }
   };
 
-  if (!open || !me?.user_id) return null;
+  if (!me?.user_id) return null;
 
   const pct = Math.round((liveStatus.filledCount / liveStatus.totalCount) * 100);
 
@@ -379,7 +379,7 @@ export default function ProfileCompletionReminderModal() {
               type="button"
               disabled={saving}
               onClick={handleSnooze}
-              className="inline-flex h-9 items-center rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer disabled:opacity-50"
+              className="inline-flex h-9 items-center rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer disabled:opacity-50"
             >
               Ingatkan Nanti
             </button>
@@ -387,7 +387,7 @@ export default function ProfileCompletionReminderModal() {
               type="submit"
               disabled={saving}
               data-testid="reminder-save-profile-btn"
-              className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-5 text-xs font-bold cursor-pointer disabled:opacity-60"
+              className="btn-accent inline-flex h-9 items-center gap-1.5 px-5 text-xs font-bold cursor-pointer disabled:opacity-60"
             >
               {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
               <span>{saving ? "Menyimpan..." : "Simpan & Lengkapi"}</span>

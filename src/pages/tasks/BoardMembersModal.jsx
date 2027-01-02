@@ -6,6 +6,7 @@ import { useApp } from "../../context/AppContext";
 import { Avatar } from "../../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
+import HoldToConfirmButton from "../../components/ui/HoldToConfirmButton";
 
 export default function BoardMembersModal({ board, boards = [], onSwitchBoard, onClose, onUpdated }) {
   const { users, me, isAdmin, t } = useApp();
@@ -346,16 +347,19 @@ export default function BoardMembersModal({ board, boards = [], onSwitchBoard, o
                           </button>
                         </>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => handleRemove(u.user_id, u.name)}
-                        className="btn-ghost rounded-lg p-1.5 text-[#FF5364] hover:bg-[#FF5364]/10 transition-colors cursor-pointer"
+                      <HoldToConfirmButton
+                        variant="icon"
+                        tone="danger"
+                        holdDurationMs={750}
+                        ringSize={28}
+                        onConfirm={() => handleRemove(u.user_id, u.name)}
+                        className="btn-ghost flex h-7 w-7 items-center justify-center rounded-lg p-1.5 text-[#FF5364] hover:bg-[#FF5364]/10 transition-colors cursor-pointer"
                         title={t("board_members_revoke_title", "Cabut akses")}
-                        aria-label={`${t("board_members_revoke_title", "Cabut akses")} ${u.name}`}
+                        ariaLabel={`${t("board_members_revoke_title", "Cabut akses")} ${u.name}`}
                         data-testid={`remove-invited-${u.user_id}`}
                       >
                         <Trash2 size={14} />
-                      </button>
+                      </HoldToConfirmButton>
                     </div>
                   </div>
                 ))}

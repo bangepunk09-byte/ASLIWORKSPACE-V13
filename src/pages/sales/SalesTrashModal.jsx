@@ -18,6 +18,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "../../components/ui/dialog";
+import HoldToConfirmButton from "../../components/ui/HoldToConfirmButton";
 import {
   formatIdrCurrency,
   formatShortDateId,
@@ -449,10 +450,14 @@ export default function SalesTrashModal({
             >
               {t("common_cancel", "Batal")}
             </button>
-            <button
-              type="button"
+            <HoldToConfirmButton
+              tone="danger"
+              holdDurationMs={950}
+              busy={Boolean(busyActionKey)}
               disabled={Boolean(busyActionKey)}
-              onClick={handleConfirmPermanentDelete}
+              onConfirm={handleConfirmPermanentDelete}
+              holdLabel="Tahan untuk hapus..."
+              title="Hapus permanen"
               className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-rose-600 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
             >
               {busyActionKey ? (
@@ -467,7 +472,7 @@ export default function SalesTrashModal({
                     ? t("sales_trash_btn_confirm_empty", "Ya, Kosongkan Trash")
                     : t("sales_trash_btn_confirm_perm", "Ya, Hapus Permanen")}
               </span>
-            </button>
+            </HoldToConfirmButton>
           </div>
         </DialogContent>
       </Dialog>

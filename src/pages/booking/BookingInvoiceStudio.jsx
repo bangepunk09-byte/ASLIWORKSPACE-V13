@@ -566,7 +566,7 @@ export default function BookingInvoiceStudio({
             <button
               type="button"
               onClick={() => handleDeleteInvoice(selectedId)}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-red-300 bg-surface2 text-red-600 hover:bg-red-50 dark:border-red-900 cursor-pointer"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-red-300 bg-surface2 text-red-600 hover:bg-red-50 dark:border-red-900 cursor-pointer"
               title="Hapus invoice"
             >
               <Trash2 size={14} />
@@ -576,7 +576,7 @@ export default function BookingInvoiceStudio({
             type="button"
             disabled={saving}
             onClick={handleSave}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface2 px-4 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap disabled:opacity-50 cursor-pointer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface2 px-4 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap disabled:opacity-50 cursor-pointer"
           >
             <Save size={14} />
             {saving ? "Menyimpan..." : selectedId ? "Simpan Perubahan" : "Simpan Invoice"}
@@ -585,7 +585,7 @@ export default function BookingInvoiceStudio({
             type="button"
             disabled={exporting}
             onClick={handleExportPdf}
-            className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold whitespace-nowrap disabled:opacity-50 cursor-pointer"
+            className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold whitespace-nowrap disabled:opacity-50 cursor-pointer"
           >
             <Download size={14} />
             {exporting ? "Membuat PDF..." : "Export PDF"}

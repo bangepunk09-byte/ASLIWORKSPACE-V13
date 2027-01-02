@@ -465,7 +465,7 @@ export default function BillingPanel() {
             type="button"
             onClick={() => loadBilling({ manual: true, force: true })}
             disabled={refreshing}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
             <span>{tr("admin_billing_refresh_btn", "Segarkan")}</span>
@@ -637,7 +637,7 @@ export default function BillingPanel() {
                         <button
                           type="submit"
                           disabled={!valid || savingCustomCode}
-                          className="h-9 whitespace-nowrap rounded-xl bg-brand px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                          className="h-9 whitespace-nowrap rounded-full bg-brand px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
                           data-testid="billing-save-custom-invite-btn"
                         >
                           {savingCustomCode ? tr("common_saving", "Menyimpan...") : tr("common_save", "Simpan")}
@@ -645,7 +645,7 @@ export default function BillingPanel() {
                         <button
                           type="button"
                           onClick={() => setEditingCode(false)}
-                          className="h-9 whitespace-nowrap rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+                          className="h-9 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
                         >
                           {tr("common_cancel", "Batal")}
                         </button>
@@ -682,11 +682,11 @@ export default function BillingPanel() {
           </div>
 
           {/* Cycle Switcher */}
-          <div className="inline-flex rounded-xl bg-surface2 p-1 border border-border shrink-0">
+          <div className="inline-flex rounded-full bg-surface2 p-1 border border-border shrink-0">
             <button
               type="button"
               onClick={() => setCycle("monthly")}
-              className={`whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+              className={`whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                 cycle === "monthly" ? "bg-surface text-ink shadow-xs" : "text-sub hover:text-ink"
               }`}
             >
@@ -695,7 +695,7 @@ export default function BillingPanel() {
             <button
               type="button"
               onClick={() => setCycle("annual")}
-              className={`whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+              className={`whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                 cycle === "annual" ? "bg-surface text-ink shadow-xs" : "text-sub hover:text-ink"
               }`}
             >
@@ -777,7 +777,7 @@ export default function BillingPanel() {
                     <button
                       type="button"
                       disabled
-                      className="h-10 w-full rounded-xl border border-border bg-surface2/70 text-xs font-bold text-sub flex items-center justify-center gap-1.5 cursor-default"
+                      className="h-10 w-full rounded-full border border-border bg-surface2/70 text-xs font-bold text-sub flex items-center justify-center gap-1.5 cursor-default"
                     >
                       <Check size={14} />
                       <span>{tr("admin_billing_current_plan_btn", "Paket Aktif Saat Ini")}</span>
@@ -787,7 +787,7 @@ export default function BillingPanel() {
                       type="button"
                       disabled={!isAdmin}
                       onClick={() => handleOpenUpgrade(p)}
-                      className={`h-10 w-full rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-50 ${
+                      className={`h-10 w-full rounded-full text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-50 ${
                         isPopular
                           ? "btn-accent shadow-xs"
                           : "bg-ink text-surface hover:opacity-90"
@@ -862,7 +862,7 @@ export default function BillingPanel() {
                         type="button"
                         disabled={busyConfirm}
                         onClick={() => handleConfirmSandboxPaid(tx.id)}
-                        className="whitespace-nowrap rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                        className="whitespace-nowrap rounded-full bg-emerald-600 hover:bg-emerald-700 px-3.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
                       >
                         {tr("admin_billing_mark_paid_btn", "Konfirmasi Lunas")}
                       </button>
@@ -872,7 +872,7 @@ export default function BillingPanel() {
                         href={tx.snap_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-brand px-3 py-1.5 text-[11px] font-bold text-white"
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-brand px-3.5 py-1.5 text-[11px] font-bold text-white"
                       >
                         <span>{tr("admin_billing_pay_btn", "Bayar")}</span>
                         <ExternalLink size={11} />
@@ -958,7 +958,7 @@ export default function BillingPanel() {
                   type="button"
                   disabled={busyCheckout}
                   onClick={() => setCheckoutPlan(null)}
-                  className="h-10 rounded-xl border border-border bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
+                  className="h-10 rounded-full border border-border bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
                 >
                   {tr("common_cancel", "Batal")}
                 </button>
@@ -966,7 +966,7 @@ export default function BillingPanel() {
                   type="button"
                   disabled={busyCheckout}
                   onClick={handleStartCheckout}
-                  className="btn-accent h-10 rounded-xl px-5 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  className="btn-accent h-10 px-5 text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   {busyCheckout ? tr("admin_billing_creating_invoice", "Memproses Tagihan...") : tr("admin_billing_create_invoice_btn", "Buat Tagihan Pembayaran")}
                 </button>
@@ -1009,7 +1009,7 @@ export default function BillingPanel() {
                     href={safeSnapUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="btn-accent h-10 w-full rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2"
+                    className="btn-accent h-10 w-full text-xs sm:text-sm font-bold flex items-center justify-center gap-2"
                   >
                     <span>{tr("admin_billing_goto_gw", "Lanjutkan ke Halaman Pembayaran")} {activeInvoice.provider || "Gateway"}</span>
                     <ExternalLink size={15} />
@@ -1018,7 +1018,7 @@ export default function BillingPanel() {
                     type="button"
                     disabled={busyCheckStatus}
                     onClick={() => handleCheckLiveStatus(activeInvoice.transaction?.id)}
-                    className="h-9 w-full rounded-xl border border-border bg-surface hover:bg-surface2 text-xs font-bold text-ink flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="h-9 w-full rounded-full border border-border bg-surface hover:bg-surface2 text-xs font-bold text-ink flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw size={13} className={busyCheckStatus ? "animate-spin" : ""} />
                     <span>{busyCheckStatus ? tr("admin_billing_checking_status", "Memeriksa Status...") : tr("admin_billing_check_status_btn", "Cek Status Pembayaran")}</span>
@@ -1033,7 +1033,7 @@ export default function BillingPanel() {
                     type="button"
                     disabled={busyConfirm}
                     onClick={() => handleConfirmSandboxPaid(activeInvoice.transaction?.id)}
-                    className="h-10 w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+                    className="h-10 w-full rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
                     data-testid="confirm-sandbox-payment-btn"
                   >
                     <CheckCircle2 size={16} />

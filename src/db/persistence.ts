@@ -568,36 +568,45 @@ export async function saveUploadedFileToPostgres(params: {
   mimetype: string;
   sizeBytes: number;
   buffer: Buffer;
-}) {
+}): Promise<boolean> {
   if (!isPostgresSocketReachable()) {
-    return;
+    return false;
   }
-  try {
-    const contentBase64 = params.buffer.toString('base64');
-    await pgDb
-      .insert(uploadedFiles)
-      .values({
-        id: params.id,
-        filename: params.filename,
-        originalName: params.originalName || params.filename,
-        mimetype: params.mimetype || 'application/octet-stream',
-        sizeBytes: params.sizeBytes || params.buffer.length,
-        contentBase64,
-        createdAt: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: uploadedFiles.id,
-        set: {
+  const contentBase64 = params.buffer.toString('base64');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await pgDb
+        .insert(uploadedFiles)
+        .values({
+          id: params.id,
           filename: params.filename,
           originalName: params.originalName || params.filename,
           mimetype: params.mimetype || 'application/octet-stream',
           sizeBytes: params.sizeBytes || params.buffer.length,
           contentBase64,
-        },
-      });
-  } catch (error) {
-    markPostgresUnavailable();
+          createdAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: uploadedFiles.id,
+          set: {
+            filename: params.filename,
+            originalName: params.originalName || params.filename,
+            mimetype: params.mimetype || 'application/octet-stream',
+            sizeBytes: params.sizeBytes || params.buffer.length,
+            contentBase64,
+          },
+        });
+      return true;
+    } catch (error) {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 120));
+        continue;
+      }
+      console.warn('[PostgreSQL] Failed saving uploaded file:', params.id, error);
+      return false;
+    }
   }
+  return false;
 }
 
 export async function getUploadedFileFromPostgres(id: string) {

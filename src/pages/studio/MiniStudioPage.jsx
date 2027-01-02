@@ -32,6 +32,7 @@ import { useSmoothExpandWidth } from "../../lib/useSmoothExpandWidth";
 import { PageHeader, ExpandWidthButton, Avatar } from "../../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
+import HoldToConfirmButton from "../../components/ui/HoldToConfirmButton";
 import PortraitCropperModal from "../../components/PortraitCropperModal";
 import { lazyWithRetry } from "../../lib/lazyWithRetry";
 import { preloadRoute } from "../../lib/routePreload";
@@ -952,7 +953,7 @@ export default function MiniStudioPage() {
   return (
     <div
       ref={studioShellRef}
-      className="relative h-full w-full overflow-hidden bg-background"
+      className="animate-studio-fade-in relative h-full w-full overflow-hidden bg-background"
       data-studio-mode={studioMode}
     >
       {/* LAYER 1: MINI STUDIO (LIGHT/DARK ASLISPACE WORKSPACE) */}
@@ -1198,7 +1199,7 @@ export default function MiniStudioPage() {
                           setCropTargetEmp(emp);
                           setCropperOpen(true);
                         }}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
                       >
                         <Camera size={13} />
                         <span>{emp.has_portrait ? "Ganti Foto" : "Unggah Foto 3:4"}</span>
@@ -1206,7 +1207,7 @@ export default function MiniStudioPage() {
                       <button
                         type="button"
                         onClick={() => openBirthdayReview(emp)}
-                        className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold cursor-pointer"
+                        className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold cursor-pointer"
                       >
                         <Send size={13} />
                         <span>Review & Terbitkan</span>
@@ -1279,7 +1280,7 @@ export default function MiniStudioPage() {
                             setCropTargetEmp(emp);
                             setCropperOpen(true);
                           }}
-                          className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold cursor-pointer ${
+                          className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold cursor-pointer ${
                             isH3Urgent
                               ? "border-amber-400/70 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300"
                               : "border-border bg-surface text-ink hover:bg-surface2"
@@ -1291,7 +1292,7 @@ export default function MiniStudioPage() {
                         <button
                           type="button"
                           onClick={() => openBirthdayReview(emp)}
-                          className="inline-flex h-9 items-center gap-1 rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+                          className="inline-flex h-9 items-center gap-1 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
                         >
                           <span>Pratinjau</span>
                         </button>
@@ -1331,7 +1332,7 @@ export default function MiniStudioPage() {
                       <button
                         type="button"
                         onClick={() => navigate(`${roomPrefix}/beranda/${emp.published_post_id}`)}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
                       >
                         <ExternalLink size={12} />
                         <span>Lihat di Beranda</span>
@@ -1574,7 +1575,7 @@ export default function MiniStudioPage() {
                           setAnnivSlideIdx(idx);
                           setActiveAnnivSlotIdx(null);
                         }}
-                        className={`inline-flex h-9 items-center rounded-xl border px-3.5 text-xs font-bold tabular-nums cursor-pointer transition-colors ${
+                        className={`inline-flex h-9 items-center rounded-full border px-3.5 text-xs font-bold tabular-nums cursor-pointer transition-colors ${
                           safeAnnivSlideIdx === idx
                             ? "border-brand bg-brand text-white"
                             : "border-border bg-surface2/50 text-sub hover:text-ink"
@@ -1692,7 +1693,7 @@ export default function MiniStudioPage() {
                                   disabled={idx === 0}
                                   onClick={() => moveAnnivParticipant(emp.user_id, -1)}
                                   title="Geser urutan ke atas"
-                                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:text-ink disabled:opacity-30 cursor-pointer"
+                                  className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-ink disabled:opacity-30 cursor-pointer"
                                 >
                                   <ArrowUp size={13} />
                                 </button>
@@ -1701,7 +1702,7 @@ export default function MiniStudioPage() {
                                   disabled={idx === annivEmployees.length - 1}
                                   onClick={() => moveAnnivParticipant(emp.user_id, 1)}
                                   title="Geser urutan ke bawah"
-                                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:text-ink disabled:opacity-30 cursor-pointer"
+                                  className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-ink disabled:opacity-30 cursor-pointer"
                                 >
                                   <ArrowDown size={13} />
                                 </button>
@@ -1713,7 +1714,7 @@ export default function MiniStudioPage() {
                                 setCropTargetEmp(emp);
                                 setCropperOpen(true);
                               }}
-                              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold cursor-pointer ${
+                              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold cursor-pointer ${
                                 emp.has_portrait
                                   ? "border-border bg-surface text-sub hover:text-ink"
                                   : "border-amber-400/70 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
@@ -1759,16 +1760,20 @@ export default function MiniStudioPage() {
                         type="button"
                         disabled={downloadingAnniv || publishingAnniv || annivSlides.length === 0 || !activeAnnivTemplate}
                         onClick={handleDownloadAllAnnivSlides}
-                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer disabled:opacity-50"
+                        className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer disabled:opacity-50"
                       >
                         {downloadingAnniv ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                         <span>{downloadingAnniv ? "Mengunduh..." : `Unduh ${annivSlides.length} PNG`}</span>
                       </button>
-                      <button
-                        type="button"
+                      <HoldToConfirmButton
+                        tone="brand"
+                        holdDurationMs={850}
+                        busy={publishingAnniv}
                         disabled={publishingAnniv || annivSlides.length === 0 || !activeAnnivTemplate}
-                        onClick={handlePublishAnniversary}
-                        className="btn-accent inline-flex h-9 items-center gap-2 rounded-xl px-4 text-xs font-bold cursor-pointer disabled:opacity-60"
+                        onConfirm={handlePublishAnniversary}
+                        holdLabel="Tahan untuk terbit..."
+                        title="Terbitkan slide ke Beranda"
+                        className="btn-accent inline-flex h-9 items-center gap-2 px-4 text-xs font-bold cursor-pointer disabled:opacity-60"
                         data-testid="publish-anniversary-btn"
                       >
                         {publishingAnniv ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
@@ -1777,7 +1782,7 @@ export default function MiniStudioPage() {
                             ? annivPublishProgress || "Menerbitkan..."
                             : `Terbitkan ${annivSlides.length} Slide via ${assistantName}`}
                         </span>
-                      </button>
+                      </HoldToConfirmButton>
                     </div>
                   </div>
                 </div>
@@ -1850,7 +1855,7 @@ export default function MiniStudioPage() {
                         setCropTargetEmp(reviewBdayEmp);
                         setCropperOpen(true);
                       }}
-                      className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
+                      className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
                     >
                       <Camera size={12} />
                       <span>Unggah Foto 3:4 Sekarang</span>
@@ -1892,15 +1897,19 @@ export default function MiniStudioPage() {
                     type="button"
                     disabled={publishingBday}
                     onClick={() => setReviewBdayEmp(null)}
-                    className="h-9 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+                    className="h-9 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
                   >
                     Batal
                   </button>
-                  <button
-                    type="button"
+                  <HoldToConfirmButton
+                    tone="brand"
+                    holdDurationMs={850}
+                    busy={publishingBday}
                     disabled={publishingBday}
-                    onClick={handlePublishBirthday}
-                    className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold cursor-pointer disabled:opacity-60"
+                    onConfirm={handlePublishBirthday}
+                    holdLabel="Tahan untuk terbit..."
+                    title="Terbitkan ucapan ulang tahun ke Beranda"
+                    className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold cursor-pointer disabled:opacity-60"
                     data-testid="confirm-publish-birthday-btn"
                   >
                     {publishingBday ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
@@ -1911,7 +1920,7 @@ export default function MiniStudioPage() {
                         ? `Terbitkan Kartu via ${assistantName}`
                         : `Terbitkan Teks via ${assistantName}`}
                     </span>
-                  </button>
+                  </HoldToConfirmButton>
                 </div>
               </div>
             </div>
@@ -1978,19 +1987,23 @@ export default function MiniStudioPage() {
               type="button"
               disabled={publishingCustom}
               onClick={() => setCustomPublishDraft(null)}
-              className="h-9 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+              className="h-9 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
             >
               Batal
             </button>
-            <button
-              type="button"
+            <HoldToConfirmButton
+              tone="brand"
+              holdDurationMs={850}
+              busy={publishingCustom}
               disabled={publishingCustom}
-              onClick={handlePublishCustomTemplate}
-              className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold cursor-pointer disabled:opacity-60"
+              onConfirm={handlePublishCustomTemplate}
+              holdLabel="Tahan untuk terbit..."
+              title="Terbitkan desain ke Beranda"
+              className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold cursor-pointer disabled:opacity-60"
             >
               {publishingCustom ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
               <span>{publishingCustom ? "Menerbitkan..." : `Terbitkan via ${assistantName}`}</span>
-            </button>
+            </HoldToConfirmButton>
           </div>
         </DialogContent>
       </Dialog>
@@ -2017,24 +2030,26 @@ export default function MiniStudioPage() {
         >
           <Suspense
             fallback={
-              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-background text-ink">
+              <div className="animate-studio-fade-in flex h-full w-full flex-col items-center justify-center gap-3 bg-background text-ink">
                 <Loader2 size={22} className="animate-spin text-brand" />
                 <span className="text-xs font-medium text-sub">Memuat ruang kerja aslistudio...</span>
               </div>
             }
           >
-            <AsliStudioConsole
-              embedded
-              isActive={isAsliMode}
-              onSwitchToMiniStudio={(e) => handleSwitchStudioMode("mini", e)}
-              modeSwitcher={
-                <StudioModeSwitcher
-                  mode={studioMode}
-                  onSelect={handleSwitchStudioMode}
-                  onPreloadAsliStudio={handlePreloadAsliStudio}
-                />
-              }
-            />
+            <div className="animate-studio-fade-in h-full w-full">
+              <AsliStudioConsole
+                embedded
+                isActive={isAsliMode}
+                onSwitchToMiniStudio={(e) => handleSwitchStudioMode("mini", e)}
+                modeSwitcher={
+                  <StudioModeSwitcher
+                    mode={studioMode}
+                    onSelect={handleSwitchStudioMode}
+                    onPreloadAsliStudio={handlePreloadAsliStudio}
+                  />
+                }
+              />
+            </div>
           </Suspense>
         </div>
       )}

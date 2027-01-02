@@ -987,7 +987,7 @@ export default function MarketingHub() {
                   type="button"
                   disabled={!hasActiveFilter}
                   onClick={handleResetFilters}
-                  className="btn-ghost h-9 w-full lg:w-auto px-3.5 rounded-xl border border-border text-xs font-semibold text-sub hover:text-ink inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-40"
+                  className="btn-ghost h-9 w-full lg:w-auto px-3.5 border border-border text-xs font-semibold text-sub hover:text-ink inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-40"
                   title="Reset semua filter"
                 >
                   <RotateCcw size={12} />

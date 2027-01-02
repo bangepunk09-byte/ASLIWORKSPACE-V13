@@ -988,7 +988,7 @@ export default function StickyNotesWidget({ densityStyles }) {
                   playSound("pop");
                   setDraftPinned((p) => !p);
                 }}
-                className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer ${
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
                   draftPinned
                     ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                     : "bg-surface2 text-sub hover:text-ink"
@@ -1083,7 +1083,7 @@ export default function StickyNotesWidget({ densityStyles }) {
                   <button
                     type="button"
                     onClick={appendPointFromInput}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer shrink-0"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer shrink-0"
                     data-testid="note-add-point-btn"
                   >
                     <Plus size={14} /> {t("notes_add_point_btn", "Tambah Poin")}
@@ -1096,14 +1096,14 @@ export default function StickyNotesWidget({ densityStyles }) {
               <button
                 type="button"
                 onClick={() => setEditorOpen(false)}
-                className="h-10 rounded-xl border bg-surface px-4 text-xs font-bold text-sub hover:text-ink cursor-pointer"
+                className="h-10 rounded-full border bg-surface px-4 text-xs font-bold text-sub hover:text-ink cursor-pointer"
               >
                 {t("common_cancel", "Batal")}
               </button>
               <button
                 type="submit"
                 disabled={savingNote}
-                className="btn-accent h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer"
+                className="btn-accent h-10 px-5 text-xs font-bold text-white cursor-pointer"
                 data-testid="note-save-btn"
               >
                 {savingNote ? t("notes_saving", "Menyimpan...") : editingNote ? t("notes_save_changes", "Simpan Perubahan") : t("notes_save_new", "Simpan Sticky Note")}
@@ -1276,7 +1276,7 @@ export default function StickyNotesWidget({ densityStyles }) {
                 <button
                   type="button"
                   onClick={() => setSendNote(null)}
-                  className="h-9 rounded-xl border bg-surface px-4 text-xs font-bold text-sub cursor-pointer"
+                  className="h-9 rounded-full border bg-surface px-4 text-xs font-bold text-sub cursor-pointer"
                 >
                   {t("common_cancel", "Batal")}
                 </button>
@@ -1286,7 +1286,7 @@ export default function StickyNotesWidget({ densityStyles }) {
                     sendingGroup ||
                     (sendTargetType === "group" ? !selectedGroupId : !selectedUserId)
                   }
-                  className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                  className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
                   data-testid="confirm-send-note-group-btn"
                 >
                   <Send size={13} />

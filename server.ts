@@ -164,6 +164,7 @@ async function startServer() {
   const server = createServer(app);
   const wss = new WebSocketServer({ noServer: true });
   const liveQuizWss = new WebSocketServer({ noServer: true });
+  const studioWss = new WebSocketServer({ noServer: true });
   const hmrWss = new WebSocketServer({
     noServer: true,
     handleProtocols: (protocols) => {
@@ -182,6 +183,10 @@ async function startServer() {
     } else if (pathname === '/api/live-quiz/ws') {
       liveQuizWss.handleUpgrade(request, socket, head, (ws) => {
         liveQuizWss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/api/asli-studio/ws') {
+      studioWss.handleUpgrade(request, socket, head, (ws) => {
+        studioWss.emit('connection', ws, request);
       });
     } else {
       // Accept Vite HMR or auxiliary WebSocket upgrades cleanly so @vite/client never throws "WebSocket closed without opened"
@@ -17199,18 +17204,20 @@ async function startServer() {
       size: req.file.size
     };
     invalidateUploadedFilesCache();
-    // Persist binary to PostgreSQL in the background after fast local disk write so uploads return immediately
-    void saveUploadedFileToPostgres({
-      id: fileId,
-      filename,
-      originalName: req.file.originalname,
-      mimetype: req.file.mimetype || "application/octet-stream",
-      sizeBytes: req.file.size,
-      buffer: req.file.buffer,
-    }).catch((e) => {
+    // Persist binary to PostgreSQL before returning so avatars/assistant photos survive restarts
+    try {
+      await saveUploadedFileToPostgres({
+        id: fileId,
+        filename,
+        originalName: req.file.originalname,
+        mimetype: req.file.mimetype || "application/octet-stream",
+        sizeBytes: req.file.size,
+        buffer: req.file.buffer,
+      });
+    } catch (e) {
       console.warn("Failed to persist uploaded file in PostgreSQL:", e);
-    });
-    saveDbToFile();
+    }
+    saveDbToFile(true);
     res.json({
       id: fileId,
       name: req.file.originalname,
@@ -17227,6 +17234,8 @@ async function startServer() {
     if (
       extractLocalFileId(wsObj.logo_file_id) === fileId ||
       wsObj.logo_file_id === fileId ||
+      extractLocalFileId(wsObj.assistant_avatar) === fileId ||
+      wsObj.assistant_avatar === fileId ||
       extractLocalFileId(wsObj.favicon_file_id) === fileId ||
       wsObj.favicon_file_id === fileId ||
       extractLocalFileId(wsObj.login_image_file_id) === fileId ||
@@ -17384,6 +17393,7 @@ async function startServer() {
       res.setHeader("Content-Type", mimeLower || "image/png");
       return res.sendFile(resolvedPath);
     }
+    res.setHeader("Cache-Control", "no-store");
     res.redirect("/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png");
   });
 
@@ -17417,6 +17427,7 @@ async function startServer() {
       res.setHeader("Content-Type", mimeLower || "image/png");
       return res.sendFile(resolvedPath);
     }
+    res.setHeader("Cache-Control", "no-store");
     res.redirect("/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg");
   });
 
@@ -24401,6 +24412,13 @@ async function startServer() {
   registerMiniStudioRoutes(app, salesPipelineDepsRef);
   registerAsliStudioRoutes(app, {
     ...salesPipelineDepsRef,
+    studioWss,
+    getActiveRoomSlug: () => roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG,
+    resolveRoomSlug: (raw?: string | null) => saas.resolveRoomSlug(raw),
+    getRoomDb: (slug: string) => saas.getRoomDb(slug),
+    runInRoom: <T,>(slug: string, fn: () => T) => roomAls.run({ slug, db: saas.getRoomDb(slug) }, fn),
+    verifyAuthenticatedUserFromToken,
+    parseCookies,
     getPlatformStudioBanner: () => {
       const lb = saas.getPublicLoginBranding();
       return {
@@ -27960,17 +27978,36 @@ async function startServer() {
     } catch (e) {
       console.warn("[RoomBranding] Failed to write uploaded room branding image to disk:", e);
     }
-    void saveUploadedFileToPostgres({
-      id: fileId,
-      filename,
-      originalName: String(req.file.originalname || filename).slice(0, 140),
-      mimetype: mime,
-      sizeBytes: req.file.size,
-      buffer: req.file.buffer,
-    }).catch((e) => {
+    const targetRoomDb = cleanSlug === DEFAULT_ROOM_SLUG ? defaultDb : saas.getRoomDb(cleanSlug);
+    if (targetRoomDb) {
+      if (!targetRoomDb.files || typeof targetRoomDb.files !== "object") targetRoomDb.files = {};
+      targetRoomDb.files[fileId] = {
+        id: fileId,
+        name: String(req.file.originalname || filename).slice(0, 140),
+        filename,
+        mimetype: mime,
+        size: req.file.size,
+      };
+      invalidateUploadedFilesCache();
+    }
+    try {
+      await saveUploadedFileToPostgres({
+        id: fileId,
+        filename,
+        originalName: String(req.file.originalname || filename).slice(0, 140),
+        mimetype: mime,
+        sizeBytes: req.file.size,
+        buffer: req.file.buffer,
+      });
+    } catch (e) {
       console.warn("[RoomBranding] Failed to persist room branding image to PostgreSQL:", e);
-    });
+    }
 
+    if (cleanSlug === DEFAULT_ROOM_SLUG) {
+      saveDbToFile(true);
+    } else {
+      saas.scheduleSaveRoomDb(cleanSlug, true);
+    }
     saas.recordAudit({
       actor_email: owner.email,
       action: slot === "login_image" ? "UPLOAD_ROOM_LOGIN_IMAGE" : "UPLOAD_ROOM_LOGO",
@@ -28888,7 +28925,7 @@ async function startServer() {
   app.get("/api/platform-branding/file/:id", async (req, res) => {
     const rawId = String(req.params.id || "").trim();
     if (
-      !/^(loginlogo|favicon|loginhero|wrappedbanner|gamecover|gamelogo|gamemascot|gameplanet)_[a-zA-Z0-9_-]{6,80}$/.test(
+      !/^(loginlogo|favicon|loginhero|wrappedbanner|aslistudiobanner|gamecover|gamelogo|gamemascot|gameplanet)_[a-zA-Z0-9_-]{6,80}$/.test(
         rawId
       )
     ) {
@@ -28971,16 +29008,28 @@ async function startServer() {
     } catch (e) {
       console.warn("[PlatformBranding] Failed to write uploaded branding image to disk:", e);
     }
-    void saveUploadedFileToPostgres({
+    if (!defaultDb.files || typeof defaultDb.files !== "object") defaultDb.files = {};
+    defaultDb.files[fileId] = {
       id: fileId,
+      name: String(req.file.originalname || filename).slice(0, 140),
       filename,
-      originalName: String(req.file.originalname || filename).slice(0, 140),
       mimetype: mime,
-      sizeBytes: req.file.size,
-      buffer: req.file.buffer,
-    }).catch((e) => {
+      size: req.file.size,
+    };
+    invalidateUploadedFilesCache();
+    try {
+      await saveUploadedFileToPostgres({
+        id: fileId,
+        filename,
+        originalName: String(req.file.originalname || filename).slice(0, 140),
+        mimetype: mime,
+        sizeBytes: req.file.size,
+        buffer: req.file.buffer,
+      });
+    } catch (e) {
       console.warn("[PlatformBranding] Failed to persist branding image to PostgreSQL:", e);
-    });
+    }
+    saveDbToFile(true);
 
     const slotAuditAction: Record<string, string> = {
       favicon: "UPLOAD_PLATFORM_FAVICON",

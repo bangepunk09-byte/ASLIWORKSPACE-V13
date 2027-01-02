@@ -717,14 +717,14 @@ export default function BookingCreateModal({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface2 px-4 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap cursor-pointer"
+              className="inline-flex h-9 items-center justify-center rounded-full border border-border bg-surface2 px-4 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap cursor-pointer"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={saving || Boolean(liveConflict)}
-              className="btn-accent inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-5 text-xs font-bold disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              className="btn-accent inline-flex h-9 items-center justify-center gap-1.5 px-5 text-xs font-bold disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               <Save className="h-3.5 w-3.5 shrink-0" />
               <span>

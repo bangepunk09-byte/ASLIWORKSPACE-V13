@@ -11,7 +11,11 @@ import {
   type PhotoBasicAdjustments,
   type PhotoColorCorrection,
   type PhotoFilterSettings,
+  type PhotoHarmonizeSettings,
+  type PhotoRelightSettings,
 } from "../studioTypes";
+import { advancedRemoveBackgroundCanvas, type BgRemovalOptions } from "./bgRemovalEngine";
+import { applyHarmonizeToImageData, applyRelightToImageData } from "./harmonizeRelightEngine";
 
 export const BLEND_MODES: Array<{ value: BlendModeId; label: string }> = [
   { value: "source-over", label: "Normal" },
@@ -234,6 +238,8 @@ export function hasPhotoAdjustments(node: Partial<GraphicNode>): boolean {
     const f = node.filters;
     if (f.gaussianBlur > 0 || f.unsharpAmount > 0 || f.addNoise > 0 || f.emboss > 0 || f.findEdges > 0) return true;
   }
+  if (node.harmonize?.enabled) return true;
+  if (node.relight?.enabled) return true;
   return false;
 }
 
@@ -242,6 +248,8 @@ export interface PhotoProcessOptions {
   basic?: PhotoBasicAdjustments;
   color?: PhotoColorCorrection;
   filters?: PhotoFilterSettings;
+  harmonize?: PhotoHarmonizeSettings;
+  relight?: PhotoRelightSettings;
   straighten?: number;
   maxDim?: number;
 }
@@ -658,132 +666,44 @@ export function renderAdjustedPhotoCanvas(
     }
   }
 
+  // Apply 2.5D Surface Relighting and Adobe-style Harmonize composite integration
+  if (opts.relight?.enabled) {
+    applyRelightToImageData(imgData, opts.relight);
+  }
+  if (opts.harmonize?.enabled) {
+    applyHarmonizeToImageData(imgData, opts.harmonize);
+  }
+
+  // Refresh histogram when Relight or Harmonize modified tonal distribution
+  if (opts.relight?.enabled || opts.harmonize?.enabled) {
+    histR.fill(0);
+    histG.fill(0);
+    histB.fill(0);
+    for (let i = 0; i < px.length; i += 16) {
+      if (px[i + 3] === 0) continue;
+      histR[px[i] >> 2]++;
+      histG[px[i + 1] >> 2]++;
+      histB[px[i + 2] >> 2]++;
+    }
+  }
+
   ctx.putImageData(imgData, 0, 0);
   return { canvas: outCanvas, histogram: { r: histR, g: histG, b: histB } };
 }
 
 /**
- * Smart Local Cutout Engine (Background Removal):
- * Uses border color clustering + edge-aware region growing + soft alpha feathering.
+ * 10x Upgraded Local Cutout Engine (Background Removal):
+ * Delegates to CIE Lab geodesic fast-marching + Trimap local color-line alpha matting + edge despill.
  */
 export function smartRemoveBackgroundCanvas(
-  source: HTMLImageElement,
-  sensitivity = 34
+  source: HTMLImageElement | HTMLCanvasElement,
+  sensitivityOrOptions: number | BgRemovalOptions = 38
 ): { dataUrl: string; width: number; height: number } {
-  const w = Math.min(1800, source.naturalWidth || 1080);
-  const h = Math.min(1800, source.naturalHeight || 1080);
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-  ctx.drawImage(source, 0, 0, w, h);
-
-  const img = ctx.getImageData(0, 0, w, h);
-  const px = img.data;
-
-  // Sample average border colors at 4 corners & perimeter midpoints
-  const seeds: Array<[number, number, number]> = [];
-  const sampleCoords = [
-    [2, 2], [w - 3, 2], [2, h - 3], [w - 3, h - 3],
-    [Math.floor(w * 0.5), 2], [Math.floor(w * 0.5), h - 3],
-    [2, Math.floor(h * 0.5)], [w - 3, Math.floor(h * 0.5)],
-  ];
-  for (const [sx, sy] of sampleCoords) {
-    const idx = (Math.max(0, Math.min(h - 1, sy)) * w + Math.max(0, Math.min(w - 1, sx))) * 4;
-    if (px[idx + 3] > 20) {
-      seeds.push([px[idx], px[idx + 1], px[idx + 2]]);
-    }
-  }
-
-  const visited = new Uint8Array(w * h);
-  const bgMask = new Uint8Array(w * h); // 1 = definitely background
-  const queue = new Int32Array(w * h);
-  let head = 0;
-  let tail = 0;
-
-  const pushSeed = (x: number, y: number) => {
-    const pos = y * w + x;
-    if (!visited[pos]) {
-      visited[pos] = 1;
-      queue[tail++] = pos;
-    }
-  };
-
-  for (let x = 0; x < w; x += 2) {
-    pushSeed(x, 0);
-    pushSeed(x, h - 1);
-  }
-  for (let y = 0; y < h; y += 2) {
-    pushSeed(0, y);
-    pushSeed(w - 1, y);
-  }
-
-  const colorDist = (idx: number, ref: [number, number, number]) => {
-    const dr = px[idx] - ref[0];
-    const dg = px[idx + 1] - ref[1];
-    const db = px[idx + 2] - ref[2];
-    return Math.sqrt(dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11);
-  };
-
-  const thresh = Math.max(12, Math.min(72, sensitivity));
-
-  while (head < tail) {
-    const pos = queue[head++];
-    const idx = pos * 4;
-    if (px[idx + 3] < 16) {
-      bgMask[pos] = 1;
-    } else {
-      let minDist = 999;
-      for (const s of seeds) {
-        const d = colorDist(idx, s);
-        if (d < minDist) minDist = d;
-      }
-      if (minDist > thresh) continue;
-      bgMask[pos] = 1;
-    }
-
-    const x = pos % w;
-    const y = (pos - x) / w;
-    const neighbors = [
-      x > 0 ? pos - 1 : -1,
-      x < w - 1 ? pos + 1 : -1,
-      y > 0 ? pos - w : -1,
-      y < h - 1 ? pos + w : -1,
-    ];
-    for (const np of neighbors) {
-      if (np >= 0 && !visited[np]) {
-        const nIdx = np * 4;
-        const stepDiff =
-          Math.abs(px[idx] - px[nIdx]) +
-          Math.abs(px[idx + 1] - px[nIdx + 1]) +
-          Math.abs(px[idx + 2] - px[nIdx + 2]);
-        if (stepDiff < thresh * 2.2) {
-          visited[np] = 1;
-          queue[tail++] = np;
-        }
-      }
-    }
-  }
-
-  // Soft 1-pixel edge feather around background boundary
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const pos = y * w + x;
-      const idx = pos * 4;
-      if (bgMask[pos] === 1) {
-        px[idx + 3] = 0;
-      } else {
-        const bgNeighbors =
-          bgMask[pos - 1] + bgMask[pos + 1] + bgMask[pos - w] + bgMask[pos + w];
-        if (bgNeighbors > 0) {
-          px[idx + 3] = Math.round(px[idx + 3] * (1 - bgNeighbors * 0.16));
-        }
-      }
-    }
-  }
-
-  ctx.putImageData(img, 0, 0);
-  return { dataUrl: canvas.toDataURL("image/png"), width: w, height: h };
+  const opts: BgRemovalOptions =
+    typeof sensitivityOrOptions === "number"
+      ? { sensitivity: sensitivityOrOptions }
+      : sensitivityOrOptions;
+  return advancedRemoveBackgroundCanvas(source, opts);
 }
 
 /**

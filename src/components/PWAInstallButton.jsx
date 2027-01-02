@@ -45,7 +45,7 @@ export function PWAInstallButton({ variant = "default", compact = false }) {
         <button
           type="button"
           onClick={handleInstallClick}
-          className="inline-flex h-8 items-center gap-1 rounded-xl bg-brand px-2.5 text-[11px] font-bold text-white shadow-xs active:scale-95 transition-transform shrink-0"
+          className="inline-flex h-8 items-center gap-1 rounded-full bg-brand px-3 text-[11px] font-bold text-white shadow-xs active:scale-95 transition-transform shrink-0"
           aria-label={tr("pwa_install_aria", "Pasang Aplikasi PWA")}
           data-testid="pwa-install-mobile-btn"
         >
@@ -79,7 +79,7 @@ export function PWAInstallButton({ variant = "default", compact = false }) {
           <button
             type="button"
             onClick={handleInstallClick}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 active:scale-95 transition-all shrink-0"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 active:scale-95 transition-all shrink-0"
             data-testid="pwa-install-card-btn"
           >
             <Download size={14} />
@@ -90,7 +90,7 @@ export function PWAInstallButton({ variant = "default", compact = false }) {
         <button
           type="button"
           onClick={handleInstallClick}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 active:scale-95 transition-all shrink-0"
+          className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-xs hover:opacity-95 active:scale-95 transition-all shrink-0"
           data-testid="pwa-install-btn"
         >
           <Download size={15} />
@@ -126,7 +126,7 @@ export function PWAInstallButton({ variant = "default", compact = false }) {
                   href={fullTabUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-brand px-3 text-xs font-bold text-white shadow-xs hover:opacity-95"
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full bg-brand px-3.5 text-xs font-bold text-white shadow-xs hover:opacity-95"
                   data-testid="pwa-open-new-tab-link"
                 >
                   <ExternalLink size={14} />
@@ -172,7 +172,7 @@ export function PWAInstallButton({ variant = "default", compact = false }) {
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="h-10 w-full rounded-xl bg-brand text-xs font-bold text-white shadow-xs hover:opacity-95"
+              className="h-10 w-full rounded-full bg-brand text-xs font-bold text-white shadow-xs hover:opacity-95"
               data-testid="pwa-guide-close-btn"
             >
               {tr("pwa_guide_ok_btn", "Mengerti")}

@@ -865,7 +865,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                           toast.error(tr("task_invalid_url_err", "Masukkan URL yang valid"));
                         }
                       }}
-                      className="btn-ghost h-10 rounded-xl border bg-surface px-3.5 text-xs sm:text-sm font-semibold hover:bg-surface2 cursor-pointer whitespace-nowrap"
+                      className="btn-ghost h-10 border bg-surface px-3.5 text-xs sm:text-sm font-semibold hover:bg-surface2 cursor-pointer whitespace-nowrap"
                       data-testid="task-add-link-btn"
                     >
                       {tr("task_add_link_btn", "Tambah")}

@@ -716,7 +716,7 @@ export function StickerMaker({ onCreated, onClose }) {
                   type="button"
                   disabled={busy}
                   onClick={handleSaveImageSticker}
-                  className="btn-accent w-full h-9 rounded-xl text-xs font-bold shadow-xs disabled:opacity-50 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="btn-accent w-full h-9 text-xs font-bold shadow-xs disabled:opacity-50 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   data-testid="save-image-sticker-btn"
                 >
                   {busy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
@@ -789,7 +789,7 @@ export function StickerMaker({ onCreated, onClose }) {
               type="button"
               disabled={busy || !name.trim()}
               onClick={handleCreateCustomBadge}
-              className="btn-accent w-full h-9 rounded-xl text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+              className="btn-accent w-full h-9 text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
               data-testid="save-custom-sticker-btn"
             >
               {busy ? tr("chat_sticker_saving", "Menyimpan...") : tr("chat_sticker_save_btn", "Simpan & Kirim Stiker")}

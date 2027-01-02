@@ -1,14 +1,35 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, Loader2, Search, Trash2, Upload } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  HardDrive,
+  Library,
+  Loader2,
+  Search,
+  Star,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { toast } from "sonner";
-import { STUDIO_FONTS } from "../studioTypes";
+import HoldToConfirmButton from "../../../components/ui/HoldToConfirmButton";
+import {
+  STUDIO_FONT_LIBRARY,
+  discoverLocalDeviceFonts,
+  ensureStudioFontLoaded,
+  getCachedLocalDeviceFonts,
+  getStudioFontEntry,
+  isLocalFontAccessSupported,
+  loadFavoriteFonts,
+  toggleFavoriteFont,
+} from "../fontLibrary";
 import {
   installCustomFontFile,
   loadInstalledCustomFonts,
   removeCustomFont,
   type InstalledCustomFont,
 } from "../customFontsStore";
+import FontLibraryModal from "./FontLibraryModal";
 
 export interface FontPickerDropdownProps {
   value: string;
@@ -17,6 +38,27 @@ export interface FontPickerDropdownProps {
   ariaLabel?: string;
 }
 
+type DropdownSourceFilter =
+  | "all"
+  | "fontshare"
+  | "open_foundry"
+  | "google"
+  | "system"
+  | "local_device"
+  | "custom"
+  | "favorites";
+
+const FILTER_OPTIONS: Array<{ id: DropdownSourceFilter; label: string }> = [
+  { id: "all", label: "Semua" },
+  { id: "fontshare", label: "Fontshare" },
+  { id: "open_foundry", label: "Foundry" },
+  { id: "google", label: "Google" },
+  { id: "system", label: "Sistem" },
+  { id: "local_device", label: "Komputer" },
+  { id: "custom", label: "Custom" },
+  { id: "favorites", label: "Favorit" },
+];
+
 export default function FontPickerDropdown({
   value,
   onChange,
@@ -24,13 +66,18 @@ export default function FontPickerDropdown({
   ariaLabel,
 }: FontPickerDropdownProps) {
   const [open, setOpen] = useState(false);
+  const [libraryModalOpen, setLibraryModalOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<DropdownSourceFilter>("all");
   const [customFonts, setCustomFonts] = useState<InstalledCustomFont[]>([]);
+  const [localFonts, setLocalFonts] = useState<string[]>([]);
+  const [favorites, setFavorites] = useState<string[]>([]);
   const [installing, setInstalling] = useState(false);
+  const [scanningLocal, setScanningLocal] = useState(false);
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number; width: number }>({
     top: 0,
     left: 0,
-    width: 260,
+    width: 288,
   });
 
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -39,11 +86,19 @@ export default function FontPickerDropdown({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (value) ensureStudioFontLoaded(value);
+  }, [value]);
+
+  useEffect(() => {
     let active = true;
     const sync = () => {
       void loadInstalledCustomFonts().then((list) => {
         if (active) setCustomFonts(list);
       });
+      if (active) {
+        setFavorites(loadFavoriteFonts());
+        setLocalFonts(getCachedLocalDeviceFonts());
+      }
     };
     sync();
     window.addEventListener("aslistudio:fonts-changed", sync);
@@ -57,11 +112,11 @@ export default function FontPickerDropdown({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const menuWidth = Math.max(256, rect.width);
-    const menuHeight = 360;
+    const menuWidth = Math.max(288, rect.width);
+    const menuHeight = 420;
     const spaceBelow = window.innerHeight - rect.bottom - 12;
     const top =
-      spaceBelow >= menuHeight || spaceBelow >= 220
+      spaceBelow >= menuHeight || spaceBelow >= 230
         ? rect.bottom + 6
         : Math.max(12, rect.top - menuHeight - 6);
     const left = Math.max(12, Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth));
@@ -97,16 +152,57 @@ export default function FontPickerDropdown({
   }, [open]);
 
   const q = query.trim().toLowerCase();
+  const favSet = useMemo(() => new Set(favorites.map((x) => x.toLowerCase())), [favorites]);
 
-  const filteredCustom = useMemo(
-    () => customFonts.filter((f) => !q || f.family.toLowerCase().includes(q)),
-    [customFonts, q]
-  );
+  const filteredCustom = useMemo(() => {
+    if (
+      sourceFilter !== "all" &&
+      sourceFilter !== "custom" &&
+      sourceFilter !== "favorites"
+    ) {
+      return [];
+    }
+    return customFonts.filter((f) => {
+      if (sourceFilter === "favorites" && !favSet.has(f.family.toLowerCase())) return false;
+      return !q || f.family.toLowerCase().includes(q);
+    });
+  }, [customFonts, sourceFilter, favSet, q]);
 
-  const filteredBuiltin = useMemo(
-    () => STUDIO_FONTS.filter((f) => !q || f.toLowerCase().includes(q)),
-    [q]
-  );
+  const filteredBuiltin = useMemo(() => {
+    if (sourceFilter === "custom" || sourceFilter === "local_device") return [];
+    return STUDIO_FONT_LIBRARY.filter((entry) => {
+      if (sourceFilter === "favorites") {
+        if (!favSet.has(entry.family.toLowerCase())) return false;
+      } else if (sourceFilter !== "all" && entry.source !== sourceFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        entry.family.toLowerCase().includes(q) ||
+        entry.sourceLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [sourceFilter, favSet, q]);
+
+  const filteredLocal = useMemo(() => {
+    if (
+      sourceFilter !== "all" &&
+      sourceFilter !== "local_device" &&
+      sourceFilter !== "favorites"
+    ) {
+      return [];
+    }
+    return localFonts.filter((fam) => {
+      if (sourceFilter === "favorites" && !favSet.has(fam.toLowerCase())) return false;
+      return !q || fam.toLowerCase().includes(q);
+    });
+  }, [localFonts, sourceFilter, favSet, q]);
+
+  const selectFont = (family: string) => {
+    ensureStudioFontLoaded(family);
+    onChange(family);
+    setOpen(false);
+  };
 
   const handleInstallFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -130,8 +226,27 @@ export default function FontPickerDropdown({
     }
   };
 
-  const handleDeleteCustom = async (e: React.MouseEvent, font: InstalledCustomFont) => {
-    e.stopPropagation();
+  const handleLoadLocalDeviceFonts = async () => {
+    if (!isLocalFontAccessSupported()) {
+      toast.info("Browser belum mendukung akses font komputer. Gunakan Instal Font (.ttf/.otf/.woff2).");
+      return;
+    }
+    setScanningLocal(true);
+    try {
+      const res = await discoverLocalDeviceFonts();
+      setLocalFonts(res.families);
+      if (res.status === "granted") {
+        setSourceFilter("local_device");
+        toast.success(`${res.families.length} font komputer dimuat`);
+      } else if (res.status === "denied") {
+        toast.error("Izin akses font lokal ditolak.");
+      }
+    } finally {
+      setScanningLocal(false);
+    }
+  };
+
+  const handleDeleteCustom = async (font: InstalledCustomFont) => {
     await removeCustomFont(font.id);
     setCustomFonts((prev) => prev.filter((f) => f.id !== font.id));
     if (value === font.family) {
@@ -140,6 +255,10 @@ export default function FontPickerDropdown({
     toast.success(`Font "${font.family}" dihapus`);
   };
 
+  const activeMeta = getStudioFontEntry(value || "DM Sans");
+  const totalEmpty =
+    filteredCustom.length === 0 && filteredBuiltin.length === 0 && filteredLocal.length === 0;
+
   return (
     <>
       <button
@@ -147,6 +266,7 @@ export default function FontPickerDropdown({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={ariaLabel || "Pilih Font Family"}
+        title={activeMeta ? `${activeMeta.family} (${activeMeta.sourceLabel})` : value}
         className={`flex h-9 w-full items-center justify-between gap-2 rounded-full border border-border bg-surface px-3.5 text-left text-xs text-ink transition-colors hover:border-brand/50 cursor-pointer ${className}`}
       >
         <span
@@ -185,9 +305,9 @@ export default function FontPickerDropdown({
               width: popoverPos.width,
               zIndex: 9999,
             }}
-            className="animate-popover-enter flex max-h-[370px] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl"
+            className="animate-popover-enter flex max-h-[430px] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl"
           >
-            {/* Search & Install Font Header */}
+            {/* Search & Action Header */}
             <div className="space-y-2 border-b border-border bg-surface p-2.5">
               <div className="relative">
                 <Search size={13} className="pointer-events-none absolute left-3 top-2.5 text-sub" />
@@ -195,23 +315,56 @@ export default function FontPickerDropdown({
                   ref={searchRef}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Cari font..."
+                  placeholder="Cari font (Fontshare, Foundry, Google, Lokal)..."
                   className="h-8 w-full rounded-full border border-border bg-surface2 pl-8 pr-3 text-xs text-ink placeholder:text-sub outline-none focus:border-brand"
                 />
               </div>
 
-              <button
-                type="button"
-                disabled={installing}
-                onClick={() => fileInputRef.current?.click()}
-                className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full border border-dashed border-brand/50 bg-brand/8 px-3 text-[11px] font-semibold text-brand transition-colors hover:bg-brand hover:text-white disabled:opacity-50 cursor-pointer"
-              >
-                {installing ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
-                <span>{installing ? "Menginstal Font..." : "Instal Font (.ttf / .otf / .woff2)"}</span>
-              </button>
+              {/* Source filter strip */}
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
+                {FILTER_OPTIONS.map((opt) => {
+                  const active = sourceFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSourceFilter(opt.id)}
+                      className={`h-6 shrink-0 whitespace-nowrap rounded-full px-2.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? "bg-ink text-surface"
+                          : "bg-surface2 text-sub hover:text-ink"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={installing}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-dashed border-brand/50 bg-brand/8 px-2.5 text-[11px] font-semibold text-brand transition-colors hover:bg-brand hover:text-white disabled:opacity-50 cursor-pointer"
+                >
+                  {installing ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
+                  <span>{installing ? "Menginstal..." : "Instal Font"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={scanningLocal}
+                  onClick={() => void handleLoadLocalDeviceFonts()}
+                  title="Muat font dari komputer Anda"
+                  className="flex h-8 items-center justify-center gap-1 whitespace-nowrap rounded-full border border-border bg-surface2 px-2.5 text-[11px] font-semibold text-ink transition-colors hover:border-brand/50 disabled:opacity-50 cursor-pointer"
+                >
+                  {scanningLocal ? <Loader2 size={12} className="animate-spin" /> : <HardDrive size={12} />}
+                  <span>Komputer</span>
+                </button>
+              </div>
             </div>
 
-            {/* Font List with Live Typeface Preview */}
+            {/* Font List */}
             <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
               {filteredCustom.length > 0 && (
                 <div className="mb-1.5">
@@ -220,19 +373,15 @@ export default function FontPickerDropdown({
                   </div>
                   {filteredCustom.map((font) => {
                     const active = value === font.family;
+                    const isFav = favSet.has(font.family.toLowerCase());
                     return (
                       <div
                         key={font.id}
                         role="option"
                         aria-selected={active}
-                        onClick={() => {
-                          onChange(font.family);
-                          setOpen(false);
-                        }}
+                        onClick={() => selectFont(font.family)}
                         className={`group flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
-                          active
-                            ? "bg-brand/12 text-brand"
-                            : "text-ink hover:bg-surface2"
+                          active ? "bg-brand/12 text-brand" : "text-ink hover:bg-surface2"
                         }`}
                       >
                         <div className="min-w-0 flex-1">
@@ -242,18 +391,35 @@ export default function FontPickerDropdown({
                           >
                             {font.family}
                           </div>
-                          <div className="text-[10px] text-sub">Custom Font</div>
+                          <div className="text-[10px] text-sub">Custom Upload</div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1">
+                        <div
+                          className="flex shrink-0 items-center gap-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           {active && <Check size={14} className="text-brand" />}
                           <button
                             type="button"
-                            onClick={(e) => void handleDeleteCustom(e, font)}
-                            className="hidden h-6 w-6 items-center justify-center rounded-full text-sub hover:bg-surface hover:text-rose-500 group-hover:flex cursor-pointer"
-                            title="Hapus font terinstal"
+                            onClick={() => setFavorites(toggleFavoriteFont(font.family))}
+                            className={`flex h-6 w-6 items-center justify-center rounded-full cursor-pointer ${
+                              isFav ? "text-amber-500" : "hidden text-sub hover:text-amber-500 group-hover:flex"
+                            }`}
+                            title={isFav ? "Hapus dari Favorit" : "Favorit"}
+                          >
+                            <Star size={12} fill={isFav ? "currentColor" : "none"} />
+                          </button>
+                          <HoldToConfirmButton
+                            variant="icon"
+                            tone="danger"
+                            holdDurationMs={750}
+                            ringSize={24}
+                            title="Tahan untuk menghapus font"
+                            ariaLabel={`Hapus font ${font.family}`}
+                            onConfirm={() => handleDeleteCustom(font)}
+                            className="text-sub hover:text-rose-500"
                           >
                             <Trash2 size={12} />
-                          </button>
+                          </HoldToConfirmButton>
                         </div>
                       </div>
                     );
@@ -262,50 +428,139 @@ export default function FontPickerDropdown({
                 </div>
               )}
 
-              {filteredBuiltin.length === 0 && filteredCustom.length === 0 ? (
+              {totalEmpty ? (
                 <div className="py-6 text-center text-xs text-sub">Font tidak ditemukan</div>
               ) : (
-                filteredBuiltin.map((font) => {
-                  const active = value === font;
-                  return (
-                    <button
-                      key={font}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      onClick={() => {
-                        onChange(font);
-                        setOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
-                        active
-                          ? "bg-brand/12 text-brand"
-                          : "text-ink hover:bg-surface2"
-                      }`}
-                    >
-                      <span
-                        className="min-w-0 flex-1 truncate text-[15px] leading-snug"
-                        style={{ fontFamily: `"${font}", sans-serif` }}
+                <>
+                  {filteredBuiltin.map((entry) => {
+                    const active = value === entry.family;
+                    const isFav = favSet.has(entry.family.toLowerCase());
+                    return (
+                      <div
+                        key={`${entry.source}:${entry.family}`}
+                        role="option"
+                        aria-selected={active}
+                        onMouseEnter={() => ensureStudioFontLoaded(entry.family)}
+                        onClick={() => selectFont(entry.family)}
+                        className={`group flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
+                          active ? "bg-brand/12 text-brand" : "text-ink hover:bg-surface2"
+                        }`}
                       >
-                        {font}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span
-                          className="text-[11px] text-sub"
-                          style={{ fontFamily: `"${font}", sans-serif` }}
-                        >
-                          Aa
-                        </span>
-                        {active && <Check size={14} className="text-brand" />}
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className="truncate text-[14px] leading-snug"
+                            style={{ fontFamily: `"${entry.family}", sans-serif` }}
+                          >
+                            {entry.family}
+                          </div>
+                          <div className="text-[10px] text-sub">{entry.sourceLabel}</div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFavorites(toggleFavoriteFont(entry.family));
+                            }}
+                            className={`flex h-6 w-6 items-center justify-center rounded-full cursor-pointer ${
+                              isFav ? "text-amber-500" : "hidden text-sub hover:text-amber-500 group-hover:flex"
+                            }`}
+                            title={isFav ? "Hapus dari Favorit" : "Favorit"}
+                          >
+                            <Star size={12} fill={isFav ? "currentColor" : "none"} />
+                          </button>
+                          <span
+                            className="text-[11px] text-sub"
+                            style={{ fontFamily: `"${entry.family}", sans-serif` }}
+                          >
+                            Aa
+                          </span>
+                          {active && <Check size={14} className="text-brand" />}
+                        </div>
                       </div>
-                    </button>
-                  );
-                })
+                    );
+                  })}
+
+                  {filteredLocal.length > 0 && (
+                    <div className="mt-1.5">
+                      <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-sub">
+                        Font Komputer Anda ({filteredLocal.length})
+                      </div>
+                      {filteredLocal.map((fam) => {
+                        const active = value === fam;
+                        const isFav = favSet.has(fam.toLowerCase());
+                        return (
+                          <div
+                            key={`local:${fam}`}
+                            role="option"
+                            aria-selected={active}
+                            onClick={() => selectFont(fam)}
+                            className={`group flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
+                              active ? "bg-brand/12 text-brand" : "text-ink hover:bg-surface2"
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className="truncate text-[14px] leading-snug"
+                                style={{ fontFamily: `"${fam}", sans-serif` }}
+                              >
+                                {fam}
+                              </div>
+                              <div className="text-[10px] text-sub">Komputer Saya</div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setFavorites(toggleFavoriteFont(fam));
+                                }}
+                                className={`flex h-6 w-6 items-center justify-center rounded-full cursor-pointer ${
+                                  isFav ? "text-amber-500" : "hidden text-sub hover:text-amber-500 group-hover:flex"
+                                }`}
+                                title={isFav ? "Hapus dari Favorit" : "Favorit"}
+                              >
+                                <Star size={12} fill={isFav ? "currentColor" : "none"} />
+                              </button>
+                              {active && <Check size={14} className="text-brand" />}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
+            </div>
+
+            {/* Footer: Full Library Modal Launcher */}
+            <div className="border-t border-border bg-surface p-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setLibraryModalOpen(true);
+                }}
+                className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-border bg-surface2 text-xs font-semibold text-ink transition-colors hover:border-brand/50 hover:text-brand cursor-pointer"
+              >
+                <Library size={13} />
+                <span>Buka Font Library Lengkap</span>
+              </button>
             </div>
           </div>,
           document.body
         )}
+
+      <FontLibraryModal
+        open={libraryModalOpen}
+        onClose={() => setLibraryModalOpen(false)}
+        selectedFont={value}
+        onSelectFont={(family) => {
+          ensureStudioFontLoaded(family);
+          onChange(family);
+        }}
+        actionLabel="Terapkan Font"
+      />
     </>
   );
 }

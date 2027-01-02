@@ -177,7 +177,7 @@ export default function BookingOutletSettings({
           <button
             type="button"
             onClick={() => setNewOutletOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface2 px-3 py-2 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface2 px-3.5 py-2 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap"
           >
             <Store size={13} />
             + Tambah Outlet F&B
@@ -186,7 +186,7 @@ export default function BookingOutletSettings({
             type="button"
             disabled={saving}
             onClick={handleSaveOutlet}
-            className="btn-accent inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap"
+            className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap"
           >
             <Save size={14} />
             {saving ? "Menyimpan..." : "Simpan Pengaturan"}
@@ -211,7 +211,7 @@ export default function BookingOutletSettings({
           <button
             type="submit"
             disabled={creatingOutlet}
-            className="btn-accent rounded-xl px-4 py-2 text-xs font-bold whitespace-nowrap"
+            className="btn-accent px-4 py-2 text-xs font-bold whitespace-nowrap"
           >
             {creatingOutlet ? "Membuat..." : "Buat Outlet & Form Publik"}
           </button>

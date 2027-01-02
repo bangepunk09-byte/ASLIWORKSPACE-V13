@@ -1776,7 +1776,7 @@ export default function SalesPipeline() {
               activeKey={activePipelineId}
               persistKey="sales-pipeline-switcher"
               className="flex flex-wrap items-center gap-1.5 min-w-0"
-              indicatorClassName="rounded-xl bg-brand shadow-2xs"
+              indicatorClassName="rounded-full bg-brand shadow-2xs"
             >
               {effectivePipelines.map((p) => {
                 const active = p.id === activePipelineId;
@@ -1790,7 +1790,7 @@ export default function SalesPipeline() {
                     onMouseEnter={() => prefetchPipelineSibling(p)}
                     onFocus={() => prefetchPipelineSibling(p)}
                     data-testid={`sales-pipeline-tab-${p.id}`}
-                    className={`relative z-10 inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
+                    className={`relative z-10 inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
                       active
                         ? "border border-transparent text-white"
                         : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
@@ -1798,7 +1798,7 @@ export default function SalesPipeline() {
                   >
                     <span className="truncate max-w-[200px]">{p.name}</span>
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider transition-colors duration-200 ${
+                      className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider transition-colors duration-200 ${
                         active
                           ? "bg-white/20 text-white"
                           : isB2c
@@ -1819,7 +1819,7 @@ export default function SalesPipeline() {
                     )}
                     {typeof p.active_deals_count === "number" && (
                       <span
-                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums transition-colors duration-200 ${
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums transition-colors duration-200 ${
                           active
                             ? "bg-white/20 text-white"
                             : "bg-surface text-sub border border-border/70"
@@ -1845,7 +1845,7 @@ export default function SalesPipeline() {
               type="button"
               onClick={() => setPipelineManagerOpen(true)}
               data-testid="open-sales-pipeline-manager-btn"
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-surface2/60 px-3 text-xs font-bold text-ink transition hover:border-brand/40 hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface2/60 px-3.5 text-xs font-bold text-ink transition hover:border-brand/40 hover:bg-surface2 cursor-pointer"
             >
               <Settings2 className="h-3.5 w-3.5 text-brand" />
               <span>{t("sales_btn_manage_pipelines", "Atur Sub-Menu & Akses")}</span>
@@ -2143,13 +2143,13 @@ export default function SalesPipeline() {
         <SlidingTabsTrack
           activeKey={activeTab}
           className="flex w-full lg:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0"
-          indicatorClassName="rounded-xl bg-brand shadow-xs"
+          indicatorClassName="rounded-full bg-brand shadow-xs"
         >
           <button
             type="button"
             data-sliding-active={activeTab === "pipeline" ? "true" : "false"}
             onClick={() => setActiveTab("pipeline")}
-            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-4 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "pipeline"
                 ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
@@ -2162,7 +2162,7 @@ export default function SalesPipeline() {
             type="button"
             data-sliding-active={activeTab === "legal_invoice" ? "true" : "false"}
             onClick={() => setActiveTab("legal_invoice")}
-            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-4 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "legal_invoice"
                 ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
@@ -2175,7 +2175,7 @@ export default function SalesPipeline() {
             type="button"
             data-sliding-active={activeTab === "siklus_klien" ? "true" : "false"}
             onClick={() => setActiveTab("siklus_klien")}
-            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-4 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "siklus_klien"
                 ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"

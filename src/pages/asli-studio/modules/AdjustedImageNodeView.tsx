@@ -81,9 +81,11 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
         b: node.basic,
         c: node.color,
         f: node.filters,
+        hm: node.harmonize,
+        rl: node.relight,
         st: node.straighten,
       }),
-    [activeSrc, node.basicEnabled, node.basic, node.color, node.filters, node.straighten]
+    [activeSrc, node.basicEnabled, node.basic, node.color, node.filters, node.harmonize, node.relight, node.straighten]
   );
 
   // Load base & original images whenever src changes
@@ -199,6 +201,8 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
           basic: node.basic,
           color: node.color,
           filters: node.filters,
+          harmonize: node.harmonize,
+          relight: node.relight,
           straighten: node.straighten,
           maxDim: 420,
         });
@@ -212,6 +216,8 @@ const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
           basic: node.basic,
           color: node.color,
           filters: node.filters,
+          harmonize: node.harmonize,
+          relight: node.relight,
           straighten: node.straighten,
           maxDim: 1920,
         });

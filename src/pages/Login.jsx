@@ -191,17 +191,30 @@ export default function Login({ roomSlugOverride = null }) {
       return undefined;
     }
     let cancelled = false;
-    const probe = new Image();
-    probe.decoding = "async";
-    probe.onload = () => {
-      if (!cancelled) setStableLogoSrc(nextLogo);
+    let retryTimer = 0;
+    const loadProbe = (url, attempt) => {
+      const probe = new Image();
+      probe.decoding = "async";
+      probe.onload = () => {
+        if (!cancelled) setStableLogoSrc(nextLogo);
+      };
+      probe.onerror = () => {
+        if (cancelled) return;
+        if (attempt < 1) {
+          retryTimer = window.setTimeout(() => {
+            const sep = nextLogo.includes("?") ? "&" : "?";
+            loadProbe(`${nextLogo}${sep}_r=${Date.now()}`, attempt + 1);
+          }, 900);
+          return;
+        }
+        setStableLogoSrc((prev) => (prev ? prev : DEFAULT_PLATFORM_LOGIN_LOGO));
+      };
+      probe.src = url;
     };
-    probe.onerror = () => {
-      if (!cancelled) setStableLogoSrc(DEFAULT_PLATFORM_LOGIN_LOGO);
-    };
-    probe.src = nextLogo;
+    loadProbe(nextLogo, 0);
     return () => {
       cancelled = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, [targetLogoUrl, stableLogoSrc]);
 

@@ -489,7 +489,7 @@ export default function InstagramTrackerWidget() {
           <button
             type="button"
             onClick={() => setAddOpen(true)}
-            className="btn-accent mt-4 inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs sm:text-sm font-semibold text-white shadow-xs cursor-pointer"
+            className="btn-accent mt-4 inline-flex h-9 items-center gap-1.5 px-4 text-xs sm:text-sm font-semibold text-white shadow-xs cursor-pointer"
           >
             <Plus size={14} />
             <span>{tr("dash_ig_empty_cta", "Tambah Akun Instagram")}</span>
@@ -678,7 +678,7 @@ export default function InstagramTrackerWidget() {
                 type="button"
                 disabled={submittingAdd}
                 onClick={() => setAddOpen(false)}
-                className="h-10 rounded-xl border border-border bg-surface2/75 px-4 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                className="h-10 rounded-full border border-border bg-surface2/75 px-4 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2 cursor-pointer"
               >
                 {tr("common_cancel", "Batal")}
               </button>
@@ -686,7 +686,7 @@ export default function InstagramTrackerWidget() {
                 type="submit"
                 disabled={submittingAdd}
                 data-testid="ig-add-account-btn"
-                className="btn-accent inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-xs sm:text-sm font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer"
+                className="btn-accent inline-flex h-10 items-center justify-center gap-1.5 px-4 text-xs sm:text-sm font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer"
               >
                 {submittingAdd ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
                 <span>{submittingAdd ? tr("dash_ig_fetching_btn", "Mengambil Postingan...") : tr("dash_ig_show_post_btn", "Tampilkan Postingan")}</span>
@@ -747,14 +747,14 @@ export default function InstagramTrackerWidget() {
               <button
                 type="button"
                 onClick={() => setEditingAccount(null)}
-                className="h-10 rounded-xl border border-border bg-surface2/75 px-4 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                className="h-10 rounded-full border border-border bg-surface2/75 px-4 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2 cursor-pointer"
               >
                 {tr("common_cancel", "Batal")}
               </button>
               <button
                 type="submit"
                 disabled={savingEdit}
-                className="btn-accent h-10 rounded-xl px-4 text-xs sm:text-sm font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer"
+                className="btn-accent h-10 px-4 text-xs sm:text-sm font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer"
               >
                 {savingEdit ? tr("common_saving", "Menyimpan...") : tr("common_save", "Simpan")}
               </button>

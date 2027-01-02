@@ -10,6 +10,7 @@ import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { Avatar, Labels, PriorityBadge, PRIORITY, AccentButton, GhostButton } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
+import HoldToConfirmButton from "../../components/ui/HoldToConfirmButton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
 import { playSound } from "../../lib/sound";
 import { recordDeletedTaskIds } from "../../lib/persistentMirror";
@@ -801,15 +802,19 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-2">
             <GhostButton type="button" onClick={() => setConfirmSingleTask(null)} className="h-9 rounded-full px-4 text-xs font-semibold">{tr("archive_cancel_btn", "Batal")}</GhostButton>
-            <AccentButton
-              type="button"
+            <HoldToConfirmButton
+              tone="danger"
+              holdDurationMs={950}
+              busy={busyDelete}
               disabled={busyDelete}
-              onClick={deleteSingleArchivedTask}
-              className="h-9 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-4 text-xs font-semibold text-white"
+              onConfirm={deleteSingleArchivedTask}
+              holdLabel="Tahan..."
+              title="Hapus permanen tugas arsip"
+              className="inline-flex h-9 items-center justify-center rounded-full bg-[#FF5364] hover:bg-[#e64454] px-4 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
               data-testid="confirm-single-archive-delete-btn"
             >
               {tr("archive_confirm_single_btn", "Ya, Hapus Permanen")}
-            </AccentButton>
+            </HoldToConfirmButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -825,15 +830,19 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-2">
             <GhostButton type="button" onClick={() => setConfirmBulkDelete(false)} className="h-9 rounded-full px-4 text-xs font-semibold">{tr("archive_cancel_btn", "Batal")}</GhostButton>
-            <AccentButton
-              type="button"
+            <HoldToConfirmButton
+              tone="danger"
+              holdDurationMs={950}
+              busy={busyDelete}
               disabled={busyDelete}
-              onClick={deleteSelectedArchivedTasks}
-              className="h-9 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-4 text-xs font-semibold text-white"
+              onConfirm={deleteSelectedArchivedTasks}
+              holdLabel="Tahan untuk hapus..."
+              title="Hapus permanen semua tugas arsip terpilih"
+              className="inline-flex h-9 items-center justify-center rounded-full bg-[#FF5364] hover:bg-[#e64454] px-4 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
               data-testid="confirm-bulk-archive-delete-btn"
             >
               {tr("archive_delete_prefix", "Hapus")} {selectedIds.length} {tr("tasks_tasks_unit", "Tugas")}
-            </AccentButton>
+            </HoldToConfirmButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>

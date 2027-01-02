@@ -12,6 +12,7 @@ import {
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { RichCopyField, SearchBar } from "../../components/common";
+import HoldToConfirmButton from "../../components/ui/HoldToConfirmButton";
 import {
   DEFAULT_COPYWRITING,
   COPYWRITING_GROUPS,
@@ -422,15 +423,19 @@ export default function PlatformCopywritingPanel({ ownerHeaders }) {
                 <span className="text-xs font-semibold text-rose-700 dark:text-rose-200">
                   Reset semua teks ke default?
                 </span>
-                <button
-                  type="button"
+                <HoldToConfirmButton
+                  tone="danger"
+                  holdDurationMs={900}
+                  busy={resetting}
                   disabled={resetting}
-                  onClick={handleResetToDefault}
+                  onConfirm={handleResetToDefault}
+                  holdLabel="Tahan..."
+                  title="Reset semua copywriting ke default"
                   className="rounded-lg bg-rose-600 hover:bg-rose-700 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
                   data-testid="platform-confirm-reset-copywriting-btn"
                 >
                   {resetting ? "Mereset..." : "Ya, Reset Default"}
-                </button>
+                </HoldToConfirmButton>
                 <button
                   type="button"
                   disabled={resetting}

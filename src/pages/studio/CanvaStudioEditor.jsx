@@ -2366,7 +2366,7 @@ export default function CanvaStudioEditor({
                     type="button"
                     disabled={uploadingPng}
                     onClick={() => pngInputRef.current?.click()}
-                    className="btn-accent flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-60"
+                    className="btn-accent flex h-9 w-full items-center justify-center gap-1.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
                     {uploadingPng ? <Loader2 size={14} className="animate-spin" /> : <ImagePlus size={14} />}
                     <span>{uploadingPng ? "Mengunggah..." : "Unggah Objek PNG"}</span>

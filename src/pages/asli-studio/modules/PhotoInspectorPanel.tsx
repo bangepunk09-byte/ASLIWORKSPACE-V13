@@ -13,6 +13,8 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   Image as ImageIcon,
+  Layers2,
+  Lightbulb,
   Loader2,
   PaintBucket,
   RotateCcw,
@@ -33,14 +35,22 @@ import {
   DEFAULT_PHOTO_BASIC,
   DEFAULT_PHOTO_COLOR,
   DEFAULT_PHOTO_FILTERS,
+  DEFAULT_PHOTO_HARMONIZE,
+  DEFAULT_PHOTO_RELIGHT,
   type AiStatusInfo,
+  type BackdropColorProfile,
   type BlendModeId,
   type GraphicNode,
   type HslBandKey,
   type PhotoBasicAdjustments,
   type PhotoColorCorrection,
   type PhotoFilterSettings,
+  type PhotoHarmonizeSettings,
+  type PhotoRelightSettings,
 } from "../studioTypes";
+import RelightStagePad from "../components/RelightStagePad";
+import { DEFAULT_BG_REMOVAL_OPTIONS, type BgRemovalMode, type BgRemovalOptions } from "./bgRemovalEngine";
+import { HARMONIZE_SCENE_PRESETS, RELIGHT_PRESETS } from "./harmonizeRelightEngine";
 import { BLEND_MODES, HSL_BANDS, buildCurveSvgPath } from "./photoPixelEngine";
 
 export type RetouchToolId =
@@ -79,9 +89,10 @@ export interface PhotoInspectorSharedProps {
   onBrushColorChange: (v: string) => void;
   cloneSource: { x: number; y: number } | null;
   aiStatus: AiStatusInfo;
-  onRunAiRemoveBg?: (sensitivity: number) => Promise<void>;
+  onRunAiRemoveBg?: (options?: BgRemovalOptions | number) => Promise<void>;
   onRunAiExpand?: (aspectRatio: string, prompt: string) => Promise<void>;
-  aiBusy?: "remove_bg" | "expand" | null;
+  onRunHarmonize?: (customProfile?: BackdropColorProfile) => Promise<void>;
+  aiBusy?: "remove_bg" | "expand" | "harmonize" | null;
 }
 
 const IMAGE_FIT_OPTIONS = [
@@ -193,8 +204,8 @@ function EmptyImagePrompt({
 
 export const AdjustTabInspector = React.memo(function AdjustTabInspector(
   props: PhotoInspectorSharedProps & {
-    adjustMode: "basic" | "professional" | "retouching";
-    onAdjustModeChange: (m: "basic" | "professional" | "retouching") => void;
+    adjustMode: "basic" | "professional" | "studio" | "retouching";
+    onAdjustModeChange: (m: "basic" | "professional" | "studio" | "retouching") => void;
   }
 ) {
   const {
@@ -225,6 +236,7 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
     aiStatus,
     onRunAiRemoveBg,
     onRunAiExpand,
+    onRunHarmonize,
     aiBusy,
   } = props;
 
@@ -277,6 +289,8 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
       basic: { ...DEFAULT_PHOTO_BASIC },
       color: JSON.parse(JSON.stringify(DEFAULT_PHOTO_COLOR)),
       filters: { ...DEFAULT_PHOTO_FILTERS },
+      harmonize: { ...DEFAULT_PHOTO_HARMONIZE },
+      relight: { ...DEFAULT_PHOTO_RELIGHT },
       straighten: 0,
     });
   };
@@ -339,12 +353,13 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
 
   return (
     <div className="space-y-3 text-xs text-ink">
-      {/* 3-Way Segmented Control: Basic | Color | Retouch */}
-      <div className="grid grid-cols-3 gap-1 rounded-full border border-border bg-surface2 p-1">
+      {/* 4-Way Segmented Control: Basic | Color | AI & Light | Retouch */}
+      <div className="grid grid-cols-4 gap-1 rounded-full border border-border bg-surface2 p-1">
         {(
           [
             { id: "basic", label: "Basic" },
             { id: "professional", label: "Color" },
+            { id: "studio", label: "AI Studio" },
             { id: "retouching", label: "Retouch" },
           ] as const
         ).map((seg) => (
@@ -352,7 +367,7 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
             key={seg.id}
             type="button"
             onClick={() => onAdjustModeChange(seg.id)}
-            className={`h-8 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+            className={`h-8 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
               adjustMode === seg.id
                 ? "bg-brand text-white shadow-xs"
                 : "text-sub hover:bg-surface hover:text-ink"
@@ -1075,7 +1090,31 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
         </div>
       )}
 
-      {/* MODE 3: RETOUCHING BRUSHES + AI STUDIO */}
+      {/* MODE 3: AI STUDIO (10x CUTOUT, ADOBE-STYLE HARMONIZE, 3D RELIGHT & EXPAND) */}
+      {adjustMode === "studio" && (
+        <div className="space-y-3">
+          <AiPhotoStudioBlock
+            imageNode={imageNode}
+            onUpdateImageNode={onUpdateImageNode}
+            aiStatus={aiStatus}
+            onRunAiRemoveBg={onRunAiRemoveBg}
+            onRunAiExpand={onRunAiExpand}
+            aiBusy={aiBusy}
+          />
+          <HarmonizeInspectorBlock
+            imageNode={imageNode}
+            onUpdateImageNode={onUpdateImageNode}
+            onRunHarmonize={onRunHarmonize}
+            aiBusy={aiBusy}
+          />
+          <RelightInspectorBlock
+            imageNode={imageNode}
+            onUpdateImageNode={onUpdateImageNode}
+          />
+        </div>
+      )}
+
+      {/* MODE 4: RETOUCHING BRUSHES + EFFECTS */}
       {adjustMode === "retouching" && (
         <div className="space-y-3">
           <RetouchControlsBlock
@@ -1092,13 +1131,6 @@ export const AdjustTabInspector = React.memo(function AdjustTabInspector(
             brushColor={brushColor}
             onBrushColorChange={onBrushColorChange}
             cloneSource={cloneSource}
-          />
-          <AiPhotoStudioBlock
-            imageNode={imageNode}
-            aiStatus={aiStatus}
-            onRunAiRemoveBg={onRunAiRemoveBg}
-            onRunAiExpand={onRunAiExpand}
-            aiBusy={aiBusy}
           />
           <EffectsTabInspector selectedNode={imageNode} onUpdateNode={onUpdateImageNode} />
         </div>
@@ -1271,56 +1303,205 @@ function RetouchControlsBlock({
 
 function AiPhotoStudioBlock({
   imageNode,
+  onUpdateImageNode,
   aiStatus,
   onRunAiRemoveBg,
   onRunAiExpand,
   aiBusy,
-}: Pick<PhotoInspectorSharedProps, "imageNode" | "aiStatus" | "onRunAiRemoveBg" | "onRunAiExpand" | "aiBusy">) {
-  const [bgSensitivity, setBgSensitivity] = useState(34);
+}: Pick<PhotoInspectorSharedProps, "imageNode" | "onUpdateImageNode" | "aiStatus" | "onRunAiRemoveBg" | "onRunAiExpand" | "aiBusy">) {
+  const [bgMode, setBgMode] = useState<BgRemovalMode>(DEFAULT_BG_REMOVAL_OPTIONS.mode);
+  const [bgSensitivity, setBgSensitivity] = useState(DEFAULT_BG_REMOVAL_OPTIONS.sensitivity);
+  const [edgeFeather, setEdgeFeather] = useState(DEFAULT_BG_REMOVAL_OPTIONS.edgeFeather);
+  const [edgeShift, setEdgeShift] = useState(DEFAULT_BG_REMOVAL_OPTIONS.edgeShift);
+  const [despill, setDespill] = useState(DEFAULT_BG_REMOVAL_OPTIONS.despill);
+  const [fgProtect, setFgProtect] = useState(DEFAULT_BG_REMOVAL_OPTIONS.fgProtect);
+  const [removeHoles, setRemoveHoles] = useState(DEFAULT_BG_REMOVAL_OPTIONS.removeHoles);
+  const [bgAdvancedOpen, setBgAdvancedOpen] = useState(false);
+
   const [expandRatio, setExpandRatio] = useState("4:5");
   const [expandPrompt, setExpandPrompt] = useState("");
+
+  const triggerRemoveBg = () => {
+    onRunAiRemoveBg?.({
+      mode: bgMode,
+      sensitivity: bgSensitivity,
+      edgeFeather,
+      edgeShift,
+      despill,
+      fgProtect,
+      removeHoles,
+    });
+  };
 
   return (
     <div className="space-y-3 rounded-xl border border-border bg-surface2/50 p-3">
       <div className="flex items-center justify-between">
         <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-          <Sparkles size={13} className="text-brand" /> Smart Cutout &amp; Expand
+          <Scissors size={13} className="text-brand" /> Smart Cutout Pro (10x)
         </span>
-        <span className="text-[10px] font-medium text-sub">
-          {aiStatus.configured ? "Cloud AI" : "Local Engine"}
+        <span className="rounded-md bg-brand/10 px-1.5 py-0.5 text-[10px] font-semibold text-brand">
+          Local Alpha Matting
         </span>
       </div>
 
-      <div className="space-y-2 rounded-xl border border-border bg-surface p-2.5">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="flex items-center gap-1.5 font-medium text-ink">
-            <Scissors size={12} className="text-brand" /> Hapus Background
-          </span>
-          <span className="font-mono text-[10px] text-sub tabular-nums">{bgSensitivity}</span>
+      <div className="space-y-2.5 rounded-xl border border-border bg-surface p-2.5">
+        <div className="grid grid-cols-4 gap-1">
+          {(
+            [
+              { id: "auto", label: "Auto" },
+              { id: "portrait", label: "Potret" },
+              { id: "product", label: "Produk" },
+              { id: "chroma", label: "Chroma" },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setBgMode(m.id)}
+              className={`h-7 rounded-lg border text-[10px] font-semibold transition-colors cursor-pointer ${
+                bgMode === m.id
+                  ? "border-brand bg-brand text-white"
+                  : "border-border bg-surface2 text-ink hover:border-brand/50"
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
         </div>
-        <input
-          type="range"
-          min={14}
-          max={64}
-          value={bgSensitivity}
-          onChange={(e) => setBgSensitivity(Number(e.target.value))}
-          className="h-1.5 w-full cursor-pointer accent-[#FF5364]"
-        />
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-medium text-sub">Sensitivitas Cutout</span>
+            <span className="font-mono text-[10px] font-semibold text-ink tabular-nums">{bgSensitivity}</span>
+          </div>
+          <input
+            type="range"
+            min={14}
+            max={74}
+            value={bgSensitivity}
+            onChange={(e) => setBgSensitivity(Number(e.target.value))}
+            className="h-1.5 w-full cursor-pointer accent-[#FF5364]"
+          />
+        </div>
+
         <button
           type="button"
-          disabled={!imageNode || Boolean(aiBusy)}
-          onClick={() => onRunAiRemoveBg?.(bgSensitivity)}
-          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full bg-brand text-[11px] font-semibold text-white hover:bg-[#F14254] disabled:opacity-40 cursor-pointer"
+          onClick={() => setBgAdvancedOpen((v) => !v)}
+          className="flex w-full items-center justify-between rounded-lg border border-border/80 bg-surface2/60 px-2.5 py-1.5 text-[11px] font-medium text-sub hover:text-ink cursor-pointer"
         >
-          {aiBusy === "remove_bg" ? <Loader2 size={13} className="animate-spin" /> : <Scissors size={13} />}
-          <span>{aiBusy === "remove_bg" ? "Memproses..." : "Hapus Background Foto"}</span>
+          <span>Presisi Tepi, Rambut &amp; Despill</span>
+          {bgAdvancedOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
         </button>
+
+        {bgAdvancedOpen && (
+          <div className="space-y-2 rounded-lg border border-border bg-surface2/40 p-2 text-[11px]">
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-sub">
+                <span>Kehalusan Tepi / Rambut</span>
+                <span className="font-mono text-ink tabular-nums">{edgeFeather}px</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={8}
+                step={0.5}
+                value={edgeFeather}
+                onChange={(e) => setEdgeFeather(Number(e.target.value))}
+                className="h-1.5 w-full accent-[#FF5364]"
+              />
+            </div>
+
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-sub">
+                <span>Koreksi Tepi (Choke)</span>
+                <span className="font-mono text-ink tabular-nums">
+                  {edgeShift > 0 ? `+${edgeShift}` : edgeShift}px
+                </span>
+              </div>
+              <input
+                type="range"
+                min={-5}
+                max={5}
+                step={1}
+                value={edgeShift}
+                onChange={(e) => setEdgeShift(Number(e.target.value))}
+                className="h-1.5 w-full accent-[#FF5364]"
+              />
+            </div>
+
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-sub">
+                <span>Anti-Halo / Color Despill</span>
+                <span className="font-mono text-ink tabular-nums">{despill}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={despill}
+                onChange={(e) => setDespill(Number(e.target.value))}
+                className="h-1.5 w-full accent-[#FF5364]"
+              />
+            </div>
+
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-sub">
+                <span>Proteksi Subjek Tengah</span>
+                <span className="font-mono text-ink tabular-nums">{fgProtect}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={fgProtect}
+                onChange={(e) => setFgProtect(Number(e.target.value))}
+                className="h-1.5 w-full accent-[#FF5364]"
+              />
+            </div>
+
+            <label className="flex items-center justify-between pt-0.5 text-ink cursor-pointer">
+              <span>Hapus Lubang Dalam (Lengan/Handle)</span>
+              <input
+                type="checkbox"
+                checked={removeHoles}
+                onChange={(e) => setRemoveHoles(e.target.checked)}
+                className="accent-[#FF5364]"
+              />
+            </label>
+          </div>
+        )}
+
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            disabled={!imageNode || Boolean(aiBusy)}
+            onClick={triggerRemoveBg}
+            className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full bg-brand text-[11px] font-semibold text-white hover:bg-[#F14254] disabled:opacity-40 cursor-pointer"
+          >
+            {aiBusy === "remove_bg" ? <Loader2 size={13} className="animate-spin" /> : <Scissors size={13} />}
+            <span>{aiBusy === "remove_bg" ? "Memproses..." : imageNode?.retouchedSrc ? "Proses Ulang BG" : "Hapus Background"}</span>
+          </button>
+          {imageNode?.retouchedSrc && (
+            <button
+              type="button"
+              onClick={() => onUpdateImageNode({ retouchedSrc: undefined })}
+              className="flex h-8 items-center justify-center rounded-full border border-border bg-surface2 px-2.5 text-[11px] font-semibold text-ink hover:border-brand hover:text-brand cursor-pointer"
+              title="Kembalikan gambar asli"
+            >
+              <RotateCcw size={12} />
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* Expand Gambar (Outpaint) */}
       <div className="space-y-2 rounded-xl border border-border bg-surface p-2.5">
-        <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
-          <Expand size={12} className="text-brand" /> Expand Gambar (Outpaint)
-        </span>
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
+            <Expand size={12} className="text-brand" /> Expand Gambar (Outpaint)
+          </span>
+          <span className="text-[10px] text-sub">{aiStatus.configured ? "Cloud AI" : "Local"}</span>
+        </div>
         <div className="grid grid-cols-3 gap-1">
           {["4:5", "1:1", "16:9", "9:16", "3:2", "2:3"].map((ratio) => (
             <button
@@ -1353,6 +1534,308 @@ function AiPhotoStudioBlock({
           {aiBusy === "expand" ? <Loader2 size={13} className="animate-spin" /> : <Expand size={13} />}
           <span>{aiBusy === "expand" ? "Memperluas..." : `Expand ke ${expandRatio}`}</span>
         </button>
+      </div>
+    </div>
+  );
+}
+
+function HarmonizeInspectorBlock({
+  imageNode,
+  onUpdateImageNode,
+  onRunHarmonize,
+  aiBusy,
+}: Pick<PhotoInspectorSharedProps, "imageNode" | "onUpdateImageNode" | "onRunHarmonize" | "aiBusy">) {
+  const harmonize: PhotoHarmonizeSettings = {
+    ...DEFAULT_PHOTO_HARMONIZE,
+    ...(imageNode?.harmonize || {}),
+  };
+
+  const patchHarmonize = (patch: Partial<PhotoHarmonizeSettings>) => {
+    onUpdateImageNode({
+      harmonize: { ...harmonize, ...patch },
+    });
+  };
+
+  const prof = harmonize.backdropProfile;
+
+  return (
+    <div className="space-y-2.5 rounded-xl border border-border bg-surface2/50 p-3">
+      <div className="flex items-center justify-between">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <Layers2 size={13} className="text-brand" /> Harmonize (Adobe-Style)
+        </span>
+        <label className="flex items-center gap-1.5 text-[10px] font-semibold text-sub cursor-pointer">
+          <input
+            type="checkbox"
+            checked={harmonize.enabled}
+            onChange={(e) => {
+              if (e.target.checked && !harmonize.backdropProfile && onRunHarmonize) {
+                onRunHarmonize();
+              } else {
+                patchHarmonize({ enabled: e.target.checked });
+              }
+            }}
+            className="accent-[#FF5364]"
+          />
+          <span>Aktif</span>
+        </label>
+      </div>
+
+      <p className="text-[11px] leading-relaxed text-sub">
+        Samakan tone warna, bayangan, temperatur, dan pendaran cahaya tepi subjek agar menyatu dengan latar kanvas.
+      </p>
+
+      <button
+        type="button"
+        disabled={!imageNode || Boolean(aiBusy)}
+        onClick={() => onRunHarmonize?.()}
+        className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full bg-brand text-[11px] font-semibold text-white hover:bg-[#F14254] disabled:opacity-40 cursor-pointer"
+      >
+        {aiBusy === "harmonize" ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+        <span>{aiBusy === "harmonize" ? "Menganalisis Latar..." : prof ? "Resample & Harmonize Latar" : "Harmonize dengan Background"}</span>
+      </button>
+
+      {prof && (
+        <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-2.5 py-1.5">
+          <span className="truncate text-[10px] font-medium text-ink">
+            Target: {prof.label || "Kanvas Aktif"}
+          </span>
+          <div className="flex items-center gap-1">
+            {[prof.shadowRgb, prof.meanRgb, prof.highlightRgb].map((rgb, i) => (
+              <span
+                key={i}
+                className="h-4 w-4 rounded-full border border-border"
+                style={{ backgroundColor: `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` }}
+                title={i === 0 ? "Shadow Tone" : i === 1 ? "Midtone Ambient" : "Light Wrap Rim"}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Scene Atmosphere Quick Overrides */}
+      <div className="space-y-1">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-sub">Atau Pilih Suasana Latar</span>
+        <div className="grid grid-cols-5 gap-1">
+          {HARMONIZE_SCENE_PRESETS.map((sc) => (
+            <button
+              key={sc.id}
+              type="button"
+              onClick={() => onRunHarmonize?.(sc.profile)}
+              className={`group flex flex-col items-center gap-1 rounded-lg border p-1 text-center transition-colors cursor-pointer ${
+                prof?.label === sc.profile.label
+                  ? "border-brand bg-brand/10"
+                  : "border-border bg-surface hover:border-brand/50"
+              }`}
+              title={sc.label}
+            >
+              <span
+                className="h-4 w-full rounded-md border border-black/10"
+                style={{ background: `linear-gradient(135deg, ${sc.swatchA}, ${sc.swatchB})` }}
+              />
+              <span className="w-full truncate text-[9px] font-medium text-ink">{sc.label.split(" ")[0]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {harmonize.enabled && (
+        <div className="space-y-2 rounded-xl border border-border bg-surface p-2.5 text-[11px]">
+          {[
+            { k: "strength", label: "Kekuatan Harmonize" },
+            { k: "colorMatch", label: "Match Warna & Suhu" },
+            { k: "toneMatch", label: "Match Kontras & Shadow" },
+            { k: "lightWrap", label: "Edge Light-Wrap Tepi" },
+          ].map((ctrl) => (
+            <div key={ctrl.k} className="space-y-0.5">
+              <div className="flex justify-between text-sub">
+                <span>{ctrl.label}</span>
+                <span className="font-mono text-ink tabular-nums">{(harmonize as any)[ctrl.k]}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={(harmonize as any)[ctrl.k]}
+                onChange={(e) => patchHarmonize({ [ctrl.k]: Number(e.target.value) })}
+                className="h-1.5 w-full accent-[#FF5364]"
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RelightInspectorBlock({
+  imageNode,
+  onUpdateImageNode,
+}: Pick<PhotoInspectorSharedProps, "imageNode" | "onUpdateImageNode">) {
+  const relight: PhotoRelightSettings = {
+    ...DEFAULT_PHOTO_RELIGHT,
+    ...(imageNode?.relight || {}),
+  };
+
+  const patchRelight = (patch: Partial<PhotoRelightSettings>) => {
+    onUpdateImageNode({
+      relight: { ...relight, ...patch },
+    });
+  };
+
+  return (
+    <div className="space-y-2.5 rounded-xl border border-border bg-surface2/50 p-3">
+      <div className="flex items-center justify-between">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <Lightbulb size={13} className="text-brand" /> 3D Studio Relight
+        </span>
+        <label className="flex items-center gap-1.5 text-[10px] font-semibold text-sub cursor-pointer">
+          <input
+            type="checkbox"
+            checked={relight.enabled}
+            onChange={(e) => patchRelight({ enabled: e.target.checked })}
+            className="accent-[#FF5364]"
+          />
+          <span>Aktif</span>
+        </label>
+      </div>
+
+      {/* Presets */}
+      <div className="flex flex-wrap gap-1">
+        {RELIGHT_PRESETS.map((p) => {
+          const active = relight.enabled && relight.preset === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => patchRelight({ enabled: true, ...p.settings })}
+              className={`rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+                active
+                  ? "border-brand bg-brand text-white"
+                  : "border-border bg-surface text-ink hover:border-brand/50"
+              }`}
+              title={p.desc}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Interactive Draggable Light Stage */}
+      <RelightStagePad
+        lightX={relight.lightX}
+        lightY={relight.lightY}
+        keyColor={relight.keyColor}
+        keyIntensity={relight.keyIntensity}
+        rimEnabled={relight.rimEnabled}
+        rimAngle={relight.rimAngle}
+        rimColor={relight.rimColor}
+        onChangeLightPos={(x, y) => patchRelight({ enabled: true, preset: "custom", lightX: x, lightY: y })}
+      />
+
+      <div className="space-y-2 rounded-xl border border-border bg-surface p-2.5 text-[11px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sub">Warna Key Light</span>
+          <div className="flex items-center gap-1.5">
+            {["#FFF2DF", "#FFFFFF", "#FB923C", "#F43F8E", "#60A5FA"].map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                onClick={() => patchRelight({ enabled: true, keyColor: hex })}
+                className={`h-5 w-5 rounded-full border cursor-pointer ${
+                  relight.keyColor.toUpperCase() === hex ? "border-brand ring-1 ring-brand" : "border-border"
+                }`}
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+            <input
+              type="color"
+              value={relight.keyColor}
+              onChange={(e) => patchRelight({ enabled: true, keyColor: e.target.value })}
+              className="h-6 w-6 cursor-pointer rounded-full border border-border bg-transparent"
+            />
+          </div>
+        </div>
+
+        {[
+          { k: "keyIntensity", label: "Intensitas Key Light", min: 0, max: 150, suffix: "%" },
+          { k: "softness", label: "Sebaran Softbox", min: 15, max: 100, suffix: "%" },
+          { k: "ambient", label: "Ambient Shadow Fill", min: -70, max: 70, suffix: "" },
+          { k: "relief", label: "Kontur Relief 3D", min: 0, max: 100, suffix: "%" },
+        ].map((ctrl) => (
+          <div key={ctrl.k} className="space-y-0.5">
+            <div className="flex justify-between text-sub">
+              <span>{ctrl.label}</span>
+              <span className="font-mono text-ink tabular-nums">
+                {(relight as any)[ctrl.k]}
+                {ctrl.suffix}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={ctrl.min}
+              max={ctrl.max}
+              value={(relight as any)[ctrl.k]}
+              onChange={(e) => patchRelight({ enabled: true, [ctrl.k]: Number(e.target.value) })}
+              className="h-1.5 w-full accent-[#FF5364]"
+            />
+          </div>
+        ))}
+
+        {/* Rim / Backlight Section */}
+        <div className="space-y-2 border-t border-border pt-2">
+          <label className="flex items-center justify-between font-medium text-ink cursor-pointer">
+            <span>Rim / Backlight Tepi</span>
+            <input
+              type="checkbox"
+              checked={relight.rimEnabled}
+              onChange={(e) => patchRelight({ enabled: true, rimEnabled: e.target.checked })}
+              className="accent-[#FF5364]"
+            />
+          </label>
+          {relight.rimEnabled && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sub">Warna Rim</span>
+                <input
+                  type="color"
+                  value={relight.rimColor}
+                  onChange={(e) => patchRelight({ enabled: true, rimColor: e.target.value })}
+                  className="h-6 w-6 cursor-pointer rounded-full border border-border bg-transparent"
+                />
+              </div>
+              <div className="space-y-0.5">
+                <div className="flex justify-between text-sub">
+                  <span>Sudut Rim Light</span>
+                  <span className="font-mono text-ink tabular-nums">{relight.rimAngle}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  value={relight.rimAngle}
+                  onChange={(e) => patchRelight({ enabled: true, rimAngle: Number(e.target.value) })}
+                  className="h-1.5 w-full accent-[#FF5364]"
+                />
+              </div>
+              <div className="space-y-0.5">
+                <div className="flex justify-between text-sub">
+                  <span>Intensitas Rim</span>
+                  <span className="font-mono text-ink tabular-nums">{relight.rimIntensity}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={120}
+                  value={relight.rimIntensity}
+                  onChange={(e) => patchRelight({ enabled: true, rimIntensity: Number(e.target.value) })}
+                  className="h-1.5 w-full accent-[#FF5364]"
+                />
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -1401,6 +1884,7 @@ export const RetouchTabInspector = React.memo(function RetouchTabInspector(props
 
       <AiPhotoStudioBlock
         imageNode={imageNode}
+        onUpdateImageNode={onUpdateImageNode}
         aiStatus={aiStatus}
         onRunAiRemoveBg={onRunAiRemoveBg}
         onRunAiExpand={onRunAiExpand}

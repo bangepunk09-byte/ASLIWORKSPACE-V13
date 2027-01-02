@@ -41,6 +41,7 @@ import {
   RadarWaitingStage,
 } from "./LiveQuizVisuals";
 import { generatePodiumShareFile } from "./podiumShareCard";
+import HoldToConfirmButton from "../../components/ui/HoldToConfirmButton";
 
 function formatClockMmSs(ms) {
   const totalSec = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
@@ -752,16 +753,20 @@ export default function LiveQuizHost({
           </button>
 
           {status !== "finished" && (
-            <button
-              type="button"
-              onClick={() => runHostAction("end", "akhiri permainan")}
+            <HoldToConfirmButton
+              tone="danger"
+              holdDurationMs={850}
+              busy={Boolean(actionBusy)}
               disabled={Boolean(actionBusy)}
+              onConfirm={() => runHostAction("end", "akhiri permainan")}
+              holdLabel="Tahan..."
+              title="Akhiri sesi kuis sekarang"
               className="inline-flex h-9 items-center gap-1.5 rounded-full bg-rose-500 px-3.5 sm:px-4 text-xs font-extrabold text-white shadow-sm transition-colors hover:bg-rose-600 disabled:opacity-50 cursor-pointer"
               data-testid="host-end-game-btn"
             >
               <Square size={11} className="fill-current" />
               <span className="hidden sm:inline">Akhiri</span>
-            </button>
+            </HoldToConfirmButton>
           )}
         </div>
       </header>

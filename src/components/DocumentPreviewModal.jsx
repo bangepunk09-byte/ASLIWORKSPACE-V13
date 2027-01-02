@@ -905,7 +905,7 @@ export default function DocumentPreviewModal({ file, onClose }) {
             <button
               type="button"
               onClick={() => setWrapText((w) => !w)}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 wrapText ? "bg-white/25 text-white" : "bg-white/10 text-white/80 hover:bg-white/20"
               }`}
               title="Bungkus baris teks"
@@ -918,7 +918,7 @@ export default function DocumentPreviewModal({ file, onClose }) {
           <button
             type="button"
             onClick={handleDownload}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand hover:opacity-95 px-3 sm:px-3.5 text-xs font-bold text-white shadow-md transition-all cursor-pointer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand hover:opacity-95 px-3.5 sm:px-4 text-xs font-bold text-white shadow-md transition-all cursor-pointer"
             data-testid="doc-preview-download-btn"
           >
             <Download size={15} />
@@ -928,7 +928,7 @@ export default function DocumentPreviewModal({ file, onClose }) {
           <button
             type="button"
             onClick={() => onClose?.()}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 hover:bg-rose-500 text-white transition-colors cursor-pointer"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/15 hover:bg-rose-500 text-white transition-colors cursor-pointer"
             aria-label="Tutup pratinjau"
             title="Tutup"
             data-testid="doc-preview-close-btn"
@@ -964,7 +964,7 @@ export default function DocumentPreviewModal({ file, onClose }) {
               <button
                 type="button"
                 onClick={handleDownload}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand px-5 text-xs font-bold text-white hover:opacity-95 cursor-pointer"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white hover:opacity-95 cursor-pointer"
               >
                 <Download size={15} /> Unduh File
               </button>
@@ -1085,7 +1085,7 @@ export default function DocumentPreviewModal({ file, onClose }) {
                   <button
                     type="button"
                     onClick={() => setShowNotes((v) => !v)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
                   >
                     <StickyNote size={13} />
                     <span>{showNotes ? "Sembunyikan Catatan Presenter" : "Lihat Catatan Presenter"}</span>
@@ -1116,7 +1116,7 @@ export default function DocumentPreviewModal({ file, onClose }) {
                     key={s.name}
                     type="button"
                     onClick={() => setActiveSheetIdx(idx)}
-                    className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                    className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                       idx === activeSheetIdx
                         ? "bg-brand text-white"
                         : "bg-white/15 text-white/80 hover:bg-white/25"
@@ -1226,7 +1226,7 @@ export default function DocumentPreviewModal({ file, onClose }) {
                 <button
                   type="button"
                   onClick={handleDownload}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand px-5 text-xs font-bold text-white hover:opacity-95 cursor-pointer"
+                  className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white hover:opacity-95 cursor-pointer"
                 >
                   <Download size={15} /> Unduh Dokumen
                 </button>
@@ -1251,7 +1251,7 @@ export default function DocumentPreviewModal({ file, onClose }) {
               <button
                 type="button"
                 onClick={handleDownload}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand px-5 text-xs font-bold text-white hover:opacity-95 cursor-pointer"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white hover:opacity-95 cursor-pointer"
               >
                 <Download size={15} /> Unduh File
               </button>

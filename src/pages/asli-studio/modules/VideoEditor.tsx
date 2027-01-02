@@ -27,7 +27,9 @@ import {
   VolumeX,
 } from "lucide-react";
 import { AppSelect } from "../../../components/ui/select";
-import { STUDIO_FONTS, uid, type StudioAsset, type VideoClip, type VideoProjectData, type VideoTransitionType } from "../studioTypes";
+import { uid, type StudioAsset, type VideoClip, type VideoProjectData, type VideoTransitionType } from "../studioTypes";
+import FontPickerDropdown from "../components/FontPickerDropdown";
+import { ensureStudioFontLoaded } from "../fontLibrary";
 import { triggerDownload } from "../studioExporters";
 
 const VIDEO_TRANSITIONS: Array<{ id: VideoTransitionType; label: string; badge: string }> = [
@@ -116,9 +118,12 @@ export default function VideoEditor({
     [data.clips, selectedClipId]
   );
 
-  // Preload images/videos referenced by clips
+  // Preload images/videos/fonts referenced by clips
   useEffect(() => {
     data.clips.forEach((clip) => {
+      if (clip.fontFamily) {
+        ensureStudioFontLoaded(clip.fontFamily);
+      }
       if (!clip.src) return;
       if (clip.type === "image" && !imageCacheRef.current.has(clip.src)) {
         const img = new Image();
@@ -1122,11 +1127,14 @@ export default function VideoEditor({
                       onChange={(e) => updateSelectedClip({ text: e.target.value })}
                       className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                     />
-                    <AppSelect
+                    <FontPickerDropdown
                       value={selectedClip.fontFamily || "DM Sans"}
-                      onValueChange={(v) => updateSelectedClip({ fontFamily: v })}
-                      options={STUDIO_FONTS.map((f) => ({ value: f, label: f }))}
-                      className="h-8 w-full text-xs"
+                      onChange={(v) => {
+                        ensureStudioFontLoaded(v);
+                        updateSelectedClip({ fontFamily: v });
+                      }}
+                      className="h-8 text-xs"
+                      ariaLabel="Font Video"
                     />
                     <div className="grid grid-cols-2 gap-2">
                       <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 p-1.5 dark:border-slate-700">

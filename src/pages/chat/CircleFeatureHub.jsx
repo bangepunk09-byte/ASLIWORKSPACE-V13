@@ -159,7 +159,7 @@ export default function CircleFeatureHub({ open, onOpenChange, onRunCommand, onF
                         <button
                           type="button"
                           onClick={() => onRunCommand?.(item.command)}
-                          className="btn-accent flex h-9 sm:h-8 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+                          className="btn-accent flex h-9 sm:h-8 flex-1 items-center justify-center gap-1.5 px-3 text-xs font-bold"
                           data-testid={`circle-run-${item.id}`}
                         >
                           <Play size={12} /> {tr("chat_hub_run_btn", "Jalankan")}
@@ -167,7 +167,7 @@ export default function CircleFeatureHub({ open, onOpenChange, onRunCommand, onF
                         <button
                           type="button"
                           onClick={() => onFillTemplate?.(item.template)}
-                          className="btn-ghost flex h-9 sm:h-8 items-center justify-center gap-1 rounded-xl border px-3 text-xs font-semibold text-ink"
+                          className="btn-ghost flex h-9 sm:h-8 items-center justify-center gap-1 border px-3 text-xs font-semibold text-ink"
                         >
                           <CornerDownLeft size={12} /> {tr("chat_hub_edit_btn", "Edit")}
                         </button>
@@ -177,7 +177,7 @@ export default function CircleFeatureHub({ open, onOpenChange, onRunCommand, onF
                         <button
                           type="button"
                           onClick={() => onFillTemplate?.(item.template)}
-                          className="btn-accent flex h-9 sm:h-8 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+                          className="btn-accent flex h-9 sm:h-8 flex-1 items-center justify-center gap-1.5 px-3 text-xs font-bold"
                           data-testid={`circle-fill-${item.id}`}
                         >
                           <CornerDownLeft size={12} /> {tr("chat_hub_use_tpl_btn", "Gunakan Template")}
@@ -185,7 +185,7 @@ export default function CircleFeatureHub({ open, onOpenChange, onRunCommand, onF
                         <button
                           type="button"
                           onClick={() => onFillTemplate?.(item.example)}
-                          className="btn-ghost flex h-9 sm:h-8 items-center justify-center rounded-xl border px-3 text-xs font-semibold text-ink"
+                          className="btn-ghost flex h-9 sm:h-8 items-center justify-center border px-3 text-xs font-semibold text-ink"
                         >
                           {tr("chat_hub_try_ex_btn", "Coba Contoh")}
                         </button>

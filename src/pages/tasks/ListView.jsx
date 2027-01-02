@@ -912,7 +912,7 @@ export function ColumnMenu({ cols, cfg, save }) {
             <button type="button" onClick={() => move(k, 1)} className="text-sub p-1 rounded-lg hover:bg-surface hover:text-ink cursor-pointer" aria-label="Geser ke bawah"><ArrowDown size={13} /></button>
             <button type="button" onClick={() => toggle(k)} className="text-sub p-1 rounded-lg hover:bg-surface hover:text-ink cursor-pointer" aria-label="Tampilkan atau sembunyikan kolom" data-testid={`toggle-col-${k}`}>{(cfg.hidden || []).includes(k) ? <EyeOff size={13} /> : <Eye size={13} />}</button></div>))}</div>
         {isManager && <div className="mt-2 flex gap-1 border-t pt-2"><input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("table_custom_col_ph", "Kolom kustom baru")} className="h-8 flex-1 rounded-lg border bg-surface2 px-3 text-xs" data-testid="custom-column-input" /><button type="button" onClick={add} disabled={!name.trim()} className="btn-accent flex h-8 w-8 items-center justify-center disabled:opacity-40 cursor-pointer" aria-label="Tambah kolom" data-testid="custom-column-add"><Plus size={14} /></button></div>}
-        <button type="button" onClick={() => save({ hidden: DEFAULT_HIDDEN, order: undefined })} className="btn-ghost mt-2 flex h-8 w-full items-center justify-center rounded-xl text-xs font-semibold text-[#FF5364] hover:bg-[#FF5364]/10 cursor-pointer">{t("table_reset_columns", "Reset Kolom")}</button>
+        <button type="button" onClick={() => save({ hidden: DEFAULT_HIDDEN, order: undefined })} className="btn-ghost mt-2 flex h-8 w-full items-center justify-center text-xs font-semibold text-[#FF5364] hover:bg-[#FF5364]/10 cursor-pointer">{t("table_reset_columns", "Reset Kolom")}</button>
       </PopoverContent></Popover>
   );
 }

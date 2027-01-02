@@ -711,6 +711,8 @@ export async function renderArtboardToCanvas(
             basic: node.basic,
             color: node.color,
             filters: node.filters,
+            harmonize: node.harmonize,
+            relight: node.relight,
             straighten: node.straighten,
             maxDim: targetDim,
           });

@@ -802,7 +802,7 @@ function ImageCropDialog({
               type="button"
               onClick={onCancel}
               disabled={busy}
-              className="inline-flex h-9 items-center whitespace-nowrap rounded-lg border border-border bg-surface px-3.5 text-xs font-semibold text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
+              className="inline-flex h-9 items-center whitespace-nowrap rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
             >
               Batal
             </button>
@@ -811,7 +811,7 @@ function ImageCropDialog({
                 type="button"
                 onClick={onUseAllOriginal}
                 disabled={busy}
-                className="inline-flex h-9 items-center whitespace-nowrap rounded-lg border border-border bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 cursor-pointer"
+                className="inline-flex h-9 items-center whitespace-nowrap rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink transition hover:bg-surface2 cursor-pointer"
               >
                 Semua Asli
               </button>
@@ -820,7 +820,7 @@ function ImageCropDialog({
               type="button"
               onClick={onUseOriginal}
               disabled={busy}
-              className="inline-flex h-9 items-center whitespace-nowrap rounded-lg border border-border bg-surface2/70 px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-9 items-center whitespace-nowrap rounded-full border border-border bg-surface2/70 px-4 text-xs font-semibold text-ink transition hover:bg-surface2 cursor-pointer"
               data-testid="crop-use-original-btn"
             >
               Gunakan Asli
@@ -829,7 +829,7 @@ function ImageCropDialog({
               type="button"
               onClick={handleApply}
               disabled={busy}
-              className="btn-accent inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-4 text-xs font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer"
+              className="btn-accent inline-flex h-9 items-center gap-1.5 whitespace-nowrap px-4 text-xs font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer"
               data-testid="crop-apply-btn"
             >
               <Check size={14} />

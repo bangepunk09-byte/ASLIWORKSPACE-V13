@@ -25,13 +25,14 @@ import {
 import { AppSelect } from "../../../components/ui/select";
 import {
   PRESENTATION_THEMES,
-  STUDIO_FONTS,
   uid,
   type PresentationProjectData,
   type PresentationSlide,
   type SlideElement,
   type StudioAsset,
 } from "../studioTypes";
+import FontPickerDropdown from "../components/FontPickerDropdown";
+import { ensureStudioFontLoaded } from "../fontLibrary";
 import { exportPresentationToPdf, exportPresentationToPptx } from "../studioExporters";
 
 export interface PresentationBuilderProps {
@@ -170,6 +171,16 @@ export default function PresentationBuilder({
       setActiveSlideId(data.slides[0].id);
     }
   }, [data.slides, activeSlideId]);
+
+  useEffect(() => {
+    const fams = new Set<string>();
+    for (const s of data.slides || []) {
+      for (const el of s.elements || []) {
+        if (el.fontFamily) fams.add(el.fontFamily);
+      }
+    }
+    fams.forEach((f) => ensureStudioFontLoaded(f));
+  }, [data.slides]);
 
   // Keep 1280x720 stage responsive
   useEffect(() => {
@@ -763,11 +774,14 @@ export default function PresentationBuilder({
                     onChange={(e) => updateSelectedEl({ text: e.target.value })}
                     className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                   />
-                  <AppSelect
+                  <FontPickerDropdown
                     value={selectedEl.fontFamily || "DM Sans"}
-                    onValueChange={(v) => updateSelectedEl({ fontFamily: v })}
-                    options={STUDIO_FONTS.map((f) => ({ value: f, label: f }))}
-                    className="h-8 w-full text-xs"
+                    onChange={(v) => {
+                      ensureStudioFontLoaded(v);
+                      updateSelectedEl({ fontFamily: v });
+                    }}
+                    className="h-8 text-xs"
+                    ariaLabel="Font Presentasi"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <label className="flex items-center gap-1 rounded border border-slate-200 px-2 py-1 dark:border-slate-700">

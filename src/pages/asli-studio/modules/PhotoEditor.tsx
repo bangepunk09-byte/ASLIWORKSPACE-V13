@@ -15,7 +15,10 @@ import {
   History,
   Image as ImageIcon,
   Layers,
+  Layers2,
   Lasso,
+  Lightbulb,
+  Loader2,
   Lock,
   MousePointer2,
   PaintBucket,
@@ -23,6 +26,7 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
+  Scissors,
   Sliders,
   Sparkles,
   SquareDashed,
@@ -42,6 +46,8 @@ import {
   DEFAULT_PHOTO_BASIC,
   DEFAULT_PHOTO_COLOR,
   DEFAULT_PHOTO_FILTERS,
+  DEFAULT_PHOTO_HARMONIZE,
+  DEFAULT_PHOTO_RELIGHT,
   hexToRgb,
   rgbToHex,
   uid,
@@ -50,10 +56,25 @@ import {
   type CurvePoint,
   type HslBandKey,
   type PhotoBasicAdjustments,
+  type PhotoHarmonizeSettings,
   type PhotoLayer,
   type PhotoProjectData,
+  type PhotoRelightSettings,
 } from "../studioTypes";
 import { triggerDownload } from "../studioExporters";
+import RelightStagePad from "../components/RelightStagePad";
+import {
+  advancedRemoveBackgroundCanvas,
+  DEFAULT_BG_REMOVAL_OPTIONS,
+  type BgRemovalMode,
+} from "./bgRemovalEngine";
+import {
+  analyzeBackdropCanvas,
+  applyHarmonizeToImageData,
+  applyRelightToImageData,
+  HARMONIZE_SCENE_PRESETS,
+  RELIGHT_PRESETS,
+} from "./harmonizeRelightEngine";
 
 type PhotoTool =
   | "move"
@@ -119,17 +140,6 @@ const HSL_BANDS: Array<{ value: HslBandKey; label: string; hueCenter: number }> 
   { value: "blues", label: "Blues", hueCenter: 240 },
   { value: "purples", label: "Purples", hueCenter: 280 },
   { value: "magentas", label: "Magentas", hueCenter: 320 },
-];
-
-const AI_TOOL_ITEMS = [
-  { name: "Background Removal", desc: "Pemisahan objek otomatis presisi rambut" },
-  { name: "Object Removal", desc: "Hapus objek mengganggu dengan content-aware" },
-  { name: "Generative Fill", desc: "Tambahkan elemen baru pada area terseleksi" },
-  { name: "Image Expansion", desc: "Perluas kanvas foto secara natural" },
-  { name: "Sky Replacement", desc: "Ganti langit otomatis dengan pencahayaan serasi" },
-  { name: "Portrait Retouching", desc: "Perhalus kulit & pencahayaan potret natural" },
-  { name: "Super Resolution Upscale", desc: "Tingkatkan resolusi 2x–4x tanpa blur" },
-  { name: "AI Relighting & Auto-Enhance", desc: "Keseimbangan cahaya & warna berbasis model AI" },
 ];
 
 function clamp255(v: number): number {
@@ -206,6 +216,15 @@ export default function PhotoEditor({
   const [cloneSource, setCloneSource] = useState<{ x: number; y: number } | null>(null);
   const [historyStates, setHistoryStates] = useState<Array<{ id: string; label: string; time: string; snapshot: PhotoProjectData }>>([]);
 
+  // Local AI Cutout controls
+  const [bgMode, setBgMode] = useState<BgRemovalMode>(DEFAULT_BG_REMOVAL_OPTIONS.mode);
+  const [bgSensitivity, setBgSensitivity] = useState(DEFAULT_BG_REMOVAL_OPTIONS.sensitivity);
+  const [bgEdgeFeather, setBgEdgeFeather] = useState(DEFAULT_BG_REMOVAL_OPTIONS.edgeFeather);
+  const [bgEdgeShift, setBgEdgeShift] = useState(DEFAULT_BG_REMOVAL_OPTIONS.edgeShift);
+  const [bgDespill, setBgDespill] = useState(DEFAULT_BG_REMOVAL_OPTIONS.despill);
+  const [bgRemoveHoles, setBgRemoveHoles] = useState(DEFAULT_BG_REMOVAL_OPTIONS.removeHoles);
+  const [bgBusy, setBgBusy] = useState(false);
+
   // Export settings
   const [expFormat, setExpFormat] = useState<"png" | "jpg" | "webp">("png");
   const [expQuality, setExpQuality] = useState(92);
@@ -223,6 +242,7 @@ export default function PhotoEditor({
   const retouchBufferRef = useRef<HTMLCanvasElement | null>(null);
   const sourceImgRef = useRef<HTMLImageElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const harmonizeBgInputRef = useRef<HTMLInputElement>(null);
   const paintStateRef = useRef<any>(null);
   const [imgLoadedTick, setImgLoadedTick] = useState(0);
 
@@ -555,6 +575,24 @@ export default function PhotoEditor({
             }
           }
         }
+      }
+    }
+
+    if (data.relight?.enabled) {
+      applyRelightToImageData(imgData, data.relight);
+    }
+    if (data.harmonize?.enabled) {
+      applyHarmonizeToImageData(imgData, data.harmonize);
+    }
+    if (data.relight?.enabled || data.harmonize?.enabled) {
+      histR.fill(0);
+      histG.fill(0);
+      histB.fill(0);
+      for (let i = 0; i < px.length; i += 16) {
+        if (px[i + 3] === 0) continue;
+        histR[px[i] >> 2]++;
+        histG[px[i + 1] >> 2]++;
+        histB[px[i + 2] >> 2]++;
       }
     }
 
@@ -1875,36 +1913,335 @@ export default function PhotoEditor({
             </div>
           )}
 
-          {/* TAB 6: HONEST AI PHOTO TOOLS STATUS */}
+          {/* TAB 6: LOCAL AI CUTOUT PRO, HARMONIZE & 3D RELIGHT */}
           {rightTab === "ai" && (
             <div className="space-y-3">
-              <div className="rounded-xl border border-amber-300/70 bg-amber-50/80 p-3 text-[11px] text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-200">
-                <div className="flex items-start gap-2">
-                  <AlertCircle size={15} className="mt-0.5 shrink-0" />
+              {/* 1. 10x Smart Cutout Pro */}
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-white">
+                    <Scissors size={13} className="text-[#FF5364]" /> Smart Cutout Pro (10x)
+                  </span>
+                  <span className="rounded bg-[#FF5364]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#FF5364]">
+                    Local Alpha Matting
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      { id: "auto", label: "Auto" },
+                      { id: "portrait", label: "Potret" },
+                      { id: "product", label: "Produk" },
+                      { id: "chroma", label: "Chroma" },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setBgMode(m.id)}
+                      className={`h-7 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                        bgMode === m.id
+                          ? "border-[#FF5364] bg-[#FF5364] text-white"
+                          : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-slate-500">
+                    <span>Sensitivitas Cutout</span>
+                    <span className="font-mono tabular-nums">{bgSensitivity}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={14}
+                    max={74}
+                    value={bgSensitivity}
+                    onChange={(e) => setBgSensitivity(Number(e.target.value))}
+                    className="w-full accent-[#FF5364]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-[10px] text-slate-500">
                   <div>
-                    <p className="font-bold">
-                      {aiStatus.configured ? "Layanan AI Terhubung" : "Memerlukan Integrasi Layanan AI"}
-                    </p>
-                    <p className="mt-1 leading-relaxed opacity-90">{aiStatus.message}</p>
+                    <span>Feather {bgEdgeFeather}px</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={8}
+                      step={0.5}
+                      value={bgEdgeFeather}
+                      onChange={(e) => setBgEdgeFeather(Number(e.target.value))}
+                      className="w-full accent-[#FF5364]"
+                    />
+                  </div>
+                  <div>
+                    <span>Choke {bgEdgeShift}px</span>
+                    <input
+                      type="range"
+                      min={-5}
+                      max={5}
+                      value={bgEdgeShift}
+                      onChange={(e) => setBgEdgeShift(Number(e.target.value))}
+                      className="w-full accent-[#FF5364]"
+                    />
+                  </div>
+                  <div>
+                    <span>Despill {bgDespill}%</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={bgDespill}
+                      onChange={(e) => setBgDespill(Number(e.target.value))}
+                      className="w-full accent-[#FF5364]"
+                    />
                   </div>
                 </div>
+
+                <label className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <span>Hapus Lubang Dalam</span>
+                  <input
+                    type="checkbox"
+                    checked={bgRemoveHoles}
+                    onChange={(e) => setBgRemoveHoles(e.target.checked)}
+                    className="accent-[#FF5364]"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  disabled={bgBusy || !retouchBufferRef.current}
+                  onClick={async () => {
+                    const src = sourceImgRef.current || retouchBufferRef.current;
+                    if (!src) return;
+                    setBgBusy(true);
+                    try {
+                      await new Promise((r) => setTimeout(r, 18));
+                      const res = advancedRemoveBackgroundCanvas(src, {
+                        mode: bgMode,
+                        sensitivity: bgSensitivity,
+                        edgeFeather: bgEdgeFeather,
+                        edgeShift: bgEdgeShift,
+                        despill: bgDespill,
+                        removeHoles: bgRemoveHoles,
+                      });
+                      const next = { ...data, imageSrc: res.dataUrl, imageWidth: res.width, imageHeight: res.height };
+                      pushHistory("Hapus Background (10x)", next);
+                      onChange(next);
+                    } finally {
+                      setBgBusy(false);
+                    }
+                  }}
+                  className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full bg-[#FF5364] text-[11px] font-semibold text-white hover:bg-[#F04456] disabled:opacity-40 cursor-pointer"
+                >
+                  {bgBusy ? <Loader2 size={13} className="animate-spin" /> : <Scissors size={13} />}
+                  <span>{bgBusy ? "Memproses Alpha Matting..." : "Hapus Background (Local Pro)"}</span>
+                </button>
               </div>
-              <div className="space-y-1.5">
-                {AI_TOOL_ITEMS.map((item) => (
-                  <div
-                    key={item.name}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50"
-                  >
+
+              {/* 2. Adobe-style Harmonize Scene */}
+              {(() => {
+                const harm: PhotoHarmonizeSettings = {
+                  ...DEFAULT_PHOTO_HARMONIZE,
+                  ...(data.harmonize || {}),
+                };
+                const updateHarm = (patch: Partial<PhotoHarmonizeSettings>) =>
+                  onChange({ ...data, harmonize: { ...harm, ...patch } });
+                return (
+                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-800 dark:text-slate-100">{item.name}</span>
-                      <span className="text-[10px] font-semibold text-slate-400">
-                        {aiStatus.configured ? "Siap" : "Perlu Integrasi"}
+                      <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-white">
+                        <Layers2 size={13} className="text-[#FF5364]" /> Harmonize (Adobe-Style)
                       </span>
+                      <input
+                        type="checkbox"
+                        checked={harm.enabled}
+                        onChange={(e) => updateHarm({ enabled: e.target.checked })}
+                        className="accent-[#FF5364] cursor-pointer"
+                      />
                     </div>
-                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{item.desc}</p>
+
+                    <input
+                      ref={harmonizeBgInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          const img = new Image();
+                          img.onload = () => {
+                            const c = document.createElement("canvas");
+                            c.width = 160;
+                            c.height = 160;
+                            c.getContext("2d")!.drawImage(img, 0, 0, 160, 160);
+                            const profile = analyzeBackdropCanvas(c, undefined, f.name);
+                            const next = { ...data, harmonize: { ...harm, enabled: true, backdropProfile: profile } };
+                            pushHistory(`Harmonize ${f.name}`, next);
+                            onChange(next);
+                          };
+                          img.src = String(reader.result || "");
+                        };
+                        reader.readAsDataURL(f);
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => harmonizeBgInputRef.current?.click()}
+                      className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white text-[11px] font-semibold text-slate-800 hover:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 cursor-pointer"
+                    >
+                      <Upload size={12} className="text-[#FF5364]" />
+                      <span>Sample Foto Background Target</span>
+                    </button>
+
+                    <div className="grid grid-cols-5 gap-1">
+                      {HARMONIZE_SCENE_PRESETS.map((sc) => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => updateHarm({ enabled: true, backdropProfile: sc.profile })}
+                          className={`flex flex-col items-center gap-1 rounded-lg border p-1 cursor-pointer ${
+                            harm.backdropProfile?.label === sc.profile.label
+                              ? "border-[#FF5364] bg-[#FF5364]/10"
+                              : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
+                          }`}
+                          title={sc.label}
+                        >
+                          <span
+                            className="h-3.5 w-full rounded"
+                            style={{ background: `linear-gradient(135deg, ${sc.swatchA}, ${sc.swatchB})` }}
+                          />
+                          <span className="w-full truncate text-[9px] font-medium">{sc.label.split(" ")[0]}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {harm.enabled && (
+                      <div className="space-y-1.5 pt-1 text-[11px]">
+                        {[
+                          { k: "strength", label: "Blend" },
+                          { k: "colorMatch", label: "Warna & Suhu" },
+                          { k: "toneMatch", label: "Tone & Shadow" },
+                          { k: "lightWrap", label: "Edge Light-Wrap" },
+                        ].map((ctrl) => (
+                          <div key={ctrl.k}>
+                            <div className="flex justify-between text-slate-500">
+                              <span>{ctrl.label}</span>
+                              <span className="font-mono">{(harm as any)[ctrl.k]}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={(harm as any)[ctrl.k]}
+                              onChange={(e) => updateHarm({ [ctrl.k]: Number(e.target.value) })}
+                              className="w-full accent-[#FF5364]"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                ))}
-              </div>
+                );
+              })()}
+
+              {/* 3. Interactive 3D Relight */}
+              {(() => {
+                const rel: PhotoRelightSettings = {
+                  ...DEFAULT_PHOTO_RELIGHT,
+                  ...(data.relight || {}),
+                };
+                const updateRel = (patch: Partial<PhotoRelightSettings>) =>
+                  onChange({ ...data, relight: { ...rel, ...patch } });
+                return (
+                  <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-white">
+                        <Lightbulb size={13} className="text-[#FF5364]" /> 3D Studio Relight
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={rel.enabled}
+                        onChange={(e) => updateRel({ enabled: e.target.checked })}
+                        className="accent-[#FF5364] cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-1">
+                      {RELIGHT_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => updateRel({ enabled: true, ...p.settings })}
+                          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold cursor-pointer ${
+                            rel.enabled && rel.preset === p.id
+                              ? "border-[#FF5364] bg-[#FF5364] text-white"
+                              : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <RelightStagePad
+                      lightX={rel.lightX}
+                      lightY={rel.lightY}
+                      keyColor={rel.keyColor}
+                      keyIntensity={rel.keyIntensity}
+                      rimEnabled={rel.rimEnabled}
+                      rimAngle={rel.rimAngle}
+                      rimColor={rel.rimColor}
+                      onChangeLightPos={(x, y) => updateRel({ enabled: true, preset: "custom", lightX: x, lightY: y })}
+                    />
+
+                    <div className="space-y-1.5 text-[11px]">
+                      {[
+                        { k: "keyIntensity", label: "Intensitas Key Light", min: 0, max: 150 },
+                        { k: "softness", label: "Softness", min: 15, max: 100 },
+                        { k: "ambient", label: "Ambient Shadow", min: -70, max: 70 },
+                        { k: "relief", label: "Relief 3D", min: 0, max: 100 },
+                        { k: "rimIntensity", label: "Rim Light", min: 0, max: 120 },
+                      ].map((ctrl) => (
+                        <div key={ctrl.k}>
+                          <div className="flex justify-between text-slate-500">
+                            <span>{ctrl.label}</span>
+                            <span className="font-mono">{(rel as any)[ctrl.k]}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={ctrl.min}
+                            max={ctrl.max}
+                            value={(rel as any)[ctrl.k]}
+                            onChange={(e) => updateRel({ enabled: true, [ctrl.k]: Number(e.target.value) })}
+                            className="w-full accent-[#FF5364]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {!aiStatus.configured && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-[10px] text-slate-500 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400">
+                  <div className="flex items-start gap-1.5">
+                    <AlertCircle size={13} className="mt-0.5 shrink-0" />
+                    <span>
+                      Background Removal 10x, Harmonize, dan 3D Relight berjalan 100% lokal di browser. Fitur Cloud Generatif opsional memerlukan integrasi API.
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

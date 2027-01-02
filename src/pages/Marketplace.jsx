@@ -534,7 +534,7 @@ export default function Marketplace() {
           <button
             type="button"
             onClick={() => navigate("/")}
-            className="inline-flex h-10 items-center gap-2 rounded-xl border bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
+            className="inline-flex h-10 items-center gap-2 rounded-full border bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
           >
             <ArrowLeft size={15} />
             <span>{mc("back_to_dashboard_btn", "Kembali ke Dashboard")}</span>
@@ -587,7 +587,7 @@ export default function Marketplace() {
             <button
               type="button"
               onClick={() => setCartOpen(true)}
-              className="relative inline-flex h-10 w-full lg:w-auto items-center justify-center gap-2 rounded-xl border bg-surface px-3 sm:px-3.5 text-xs sm:text-sm font-bold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+              className="relative inline-flex h-10 w-full lg:w-auto items-center justify-center gap-2 rounded-full border bg-surface px-3.5 sm:px-4 text-xs sm:text-sm font-bold text-ink hover:bg-surface2 transition-colors cursor-pointer"
               data-testid="open-cart-btn"
             >
               <ShoppingCart size={16} className="text-brand shrink-0" />
@@ -645,7 +645,7 @@ export default function Marketplace() {
                 if (tab !== tabItem.id) playSound("tab");
                 setTab(tabItem.id);
               }}
-              className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-xl px-4 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+              className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                 active
                   ? "bg-brand text-white shadow-xs"
                   : "border bg-surface text-sub hover:bg-surface2 hover:text-ink"
@@ -774,7 +774,7 @@ export default function Marketplace() {
                   key={cat}
                   type="button"
                   onClick={() => setCategory(cat)}
-                  className={`h-9 shrink-0 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`h-9 shrink-0 rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
                     active
                       ? "bg-ink text-surface"
                       : "border bg-surface text-sub hover:text-ink hover:bg-surface2"
@@ -915,7 +915,7 @@ export default function Marketplace() {
                         type="button"
                         disabled={soldOut}
                         onClick={() => addToCart(item)}
-                        className="h-9 rounded-xl bg-brand/10 hover:bg-brand text-brand hover:text-white px-3 text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer shrink-0"
+                        className="h-9 rounded-full bg-brand/10 hover:bg-brand text-brand hover:text-white px-3.5 text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer shrink-0"
                         data-testid={`add-cart-${item.id}`}
                       >
                         {mc("add_to_cart_label", "+ Keranjang")}
@@ -1019,14 +1019,14 @@ export default function Marketplace() {
                           <button
                             type="button"
                             onClick={() => handleOrderAction(ord.id, "cancel", t("mkt_order_cancel_by_buyer", "Dibatalkan pembeli"))}
-                            className="h-9 rounded-xl border px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                            className="h-9 rounded-full border px-3.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
                           >
                             {t("mkt_order_cancel_btn", "Batalkan")}
                           </button>
                           <button
                             type="button"
                             onClick={() => setPayingOrder(ord)}
-                            className="h-9 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 inline-flex items-center gap-1.5 cursor-pointer"
+                            className="h-9 rounded-full bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 inline-flex items-center gap-1.5 cursor-pointer"
                             data-testid={`pay-order-btn-${ord.id}`}
                           >
                             <CreditCard size={14} />
@@ -1039,7 +1039,7 @@ export default function Marketplace() {
                         <button
                           type="button"
                           onClick={() => handleOrderAction(ord.id, "complete")}
-                          className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-9 rounded-full bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
                           data-testid={`complete-order-btn-${ord.id}`}
                         >
                           <CheckCircle2 size={14} />
@@ -1051,7 +1051,7 @@ export default function Marketplace() {
                         <button
                           type="button"
                           onClick={() => setReviewingOrder(ord)}
-                          className="h-9 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 px-4 text-xs font-bold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-9 rounded-full border border-amber-300 bg-amber-50 dark:bg-amber-950/30 px-4 text-xs font-bold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Star size={14} />
                           <span>{t("mkt_order_give_review_btn", "Beri Ulasan")}</span>
@@ -1161,14 +1161,14 @@ export default function Marketplace() {
                           <button
                             type="button"
                             onClick={() => handleOrderAction(ord.id, "reject_payment", t("mkt_seller_invalid_proof_note", "Bukti transfer belum valid"))}
-                            className="h-9 rounded-xl border px-3 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1 cursor-pointer"
+                            className="h-9 rounded-full border px-3.5 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <XCircle size={14} /> {t("mkt_seller_reject_proof_btn", "Tolak Bukti")}
                           </button>
                           <button
                             type="button"
                             onClick={() => handleOrderAction(ord.id, "approve_payment")}
-                            className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                            className="h-9 rounded-full bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
                           >
                             <CheckCircle2 size={14} /> {t("mkt_seller_verify_payment_btn", "Verifikasi Pembayaran")}
                           </button>
@@ -1179,7 +1179,7 @@ export default function Marketplace() {
                         <button
                           type="button"
                           onClick={() => handleOrderAction(ord.id, "mark_ready")}
-                          className="h-9 rounded-xl bg-brand px-4 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-9 rounded-full bg-brand px-4 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Truck size={14} />
                           <span>
@@ -1194,7 +1194,7 @@ export default function Marketplace() {
                         <button
                           type="button"
                           onClick={() => handleOrderAction(ord.id, "complete")}
-                          className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-9 rounded-full bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <CheckCircle2 size={14} /> {t("mkt_seller_complete_order_btn", "Selesaikan Pesanan")}
                         </button>
@@ -1218,7 +1218,7 @@ export default function Marketplace() {
                   setEditingItem(null);
                   setFormOpen(true);
                 }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white cursor-pointer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-4 text-xs font-bold text-white cursor-pointer"
               >
                 <Plus size={14} /> {mc("seller_add_product_btn", "Tambah Produk")}
               </button>
@@ -1266,7 +1266,7 @@ export default function Marketplace() {
                           setEditingItem(item);
                           setFormOpen(true);
                         }}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border bg-surface2 text-sub hover:text-ink cursor-pointer"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border bg-surface2 text-sub hover:text-ink cursor-pointer"
                         aria-label={t("mkt_edit_product_btn", "Edit produk")}
                         title={t("mkt_edit_product_btn", "Edit produk")}
                       >
@@ -1275,7 +1275,7 @@ export default function Marketplace() {
                       <button
                         type="button"
                         onClick={() => setDeletingItem(item)}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 cursor-pointer"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-rose-200 dark:border-rose-900/50 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 cursor-pointer"
                         aria-label={t("mkt_delete_product_btn", "Hapus produk")}
                         title={t("mkt_delete_product_btn", "Hapus produk")}
                         data-testid={`seller-delete-btn-${item.id}`}

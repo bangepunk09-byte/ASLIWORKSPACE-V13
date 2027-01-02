@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   Check,
@@ -15,37 +16,47 @@ import {
   Layers,
   LayoutGrid,
   LayoutTemplate,
+  Library,
   List,
   Loader2,
+  Lock,
   Mail,
+  MessageSquare,
   Palette,
   PenTool,
   Plus,
   RotateCcw,
   Search,
   Settings2,
+  Share2,
   ShieldCheck,
   Sliders,
   Sparkles,
   Star,
   Trash2,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, fileUrl, uploadFile } from "../../lib/api";
 import { AppSelect } from "../../components/ui/select";
+import HoldToConfirmButton from "../../components/ui/HoldToConfirmButton";
 import { useApp } from "../../context/AppContext";
 import {
   type AiStatusInfo,
   type BrandKit,
   type GraphicProjectData,
   type StudioAsset,
+  type StudioCollaborator,
+  type StudioComment,
   type StudioConsoleConfig,
   type StudioFolder,
   type StudioModuleId,
   type StudioProject,
   type StudioProjectSummary,
+  type StudioRole,
+  type StudioShareSettings,
   type StudioTemplate,
 } from "./studioTypes";
 import {
@@ -68,7 +79,17 @@ import PresentationBuilder from "./modules/PresentationBuilder";
 import DocumentEditor from "./modules/DocumentEditor";
 import EmailBuilderEditor from "./modules/EmailBuilderEditor";
 import { createBlankEmailData } from "./email/emailTemplates";
-import { loadInstalledCustomFonts } from "./customFontsStore";
+import {
+  installCustomFontFile,
+  loadInstalledCustomFonts,
+  removeCustomFont,
+  type InstalledCustomFont,
+} from "./customFontsStore";
+import {
+  STUDIO_FONT_LIBRARY,
+  ensureStudioFontLoaded,
+  preloadFontLibraryShowcase,
+} from "./fontLibrary";
 import {
   deleteStudioDraftLocal,
   loadAllStudioDraftsLocal,
@@ -77,6 +98,10 @@ import {
   saveStudioSession,
 } from "./studioDraftStore";
 import UiUxTemplateThumb from "./components/UiUxTemplateThumb";
+import StudioShareModal from "./components/StudioShareModal";
+import StudioCommentsDrawer from "./components/StudioCommentsDrawer";
+import FontLibraryModal from "./components/FontLibraryModal";
+import { useStudioCollab } from "./useStudioCollab";
 import {
   UI_UX_TEMPLATES,
   UI_UX_CATEGORIES,
@@ -164,6 +189,50 @@ function StudioSafeImage({
       className={className}
       onError={() => setFailed(true)}
     />
+  );
+}
+
+function StudioPresenceAvatar({
+  name,
+  avatarUrl,
+  color,
+  title,
+  size = 28,
+}: {
+  name?: string;
+  avatarUrl?: string | null;
+  color?: string;
+  title?: string;
+  size?: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  const resolved = avatarUrl ? fileUrl(avatarUrl) : "";
+  useEffect(() => {
+    setFailed(false);
+  }, [resolved]);
+  return (
+    <div
+      title={title}
+      className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand/10 font-bold text-ink shadow-xs select-none"
+      style={{
+        width: size,
+        height: size,
+        fontSize: Math.max(9, Math.round(size * 0.37)),
+        ...(color ? { boxShadow: `0 0 0 2px ${color}` } : {}),
+      }}
+    >
+      {resolved && !failed ? (
+        <img
+          src={resolved}
+          alt={name || ""}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        (name || "U").trim().charAt(0).toUpperCase()
+      )}
+    </div>
   );
 }
 
@@ -258,7 +327,7 @@ export default function AsliStudioConsole({
   modeSwitcher,
   onSwitchToMiniStudio,
 }: AsliStudioConsoleProps = {}) {
-  const { me, ws, platformNotices } = useApp() as any;
+  const { me, ws, platformNotices, users: workspaceUsers } = useApp() as any;
 
   useEffect(() => {
     if (!embedded || isActive) {
@@ -266,17 +335,10 @@ export default function AsliStudioConsole({
     }
   }, [embedded, isActive]);
 
-  // Lazy-load extended Google Fonts + persisted user-installed custom fonts
+  // Lazy-load multi-source studio showcase fonts + persisted user-installed custom fonts
   useEffect(() => {
     loadInstalledCustomFonts().catch(() => {});
-    if (typeof document === "undefined") return;
-    if (document.getElementById("aslistudio-extended-fonts-v3")) return;
-    const link = document.createElement("link");
-    link.id = "aslistudio-extended-fonts-v3";
-    link.rel = "stylesheet";
-    link.href =
-      "https://fonts.googleapis.com/css2?family=Alex+Brush&family=Anton&family=Archivo+Black&family=Barlow+Condensed:wght@600;700;800&family=Bebas+Neue&family=Big+Shoulders+Display:wght@700;800&family=Bodoni+Moda:ital,wght@0,500;0,700;1,500;1,700&family=Caveat:wght@600;700&family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,700&family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=DM+Serif+Display:ital@0;1&family=Dancing+Script:wght@600;700&family=Fraunces:ital,wght@0,600;0,700;1,600;1,700&family=Great+Vibes&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,600;0,700;1,400;1,600&family=Manrope:wght@500;600;700;800&family=Montserrat:wght@400;500;600;700;800&family=Oswald:wght@500;600;700&family=Outfit:wght@500;600;700;800&family=Pacifico&family=Playfair+Display:ital,wght@0,500;0,700;1,500;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&family=Sacramento&family=Space+Grotesk:wght@500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@600;700;800&family=Unbounded:wght@500;700;800&display=swap";
-    document.head.appendChild(link);
+    preloadFontLibraryShowcase();
   }, []);
 
   // Bootstrap Data
@@ -352,6 +414,7 @@ export default function AsliStudioConsole({
 
   // Hub Navigation & Filtering
   const [hubSection, setHubSection] = useState<HubSection>("projects");
+  const [ownershipFilter, setOwnershipFilter] = useState<"all" | "mine" | "shared">("all");
   const [activeFolderId, setActiveFolderId] = useState<string>("all");
   const [templateCategory, setTemplateCategory] = useState<string>("Semua");
   const [hubUiUxCat, setHubUiUxCat] = useState<"Semua" | UiUxCategory>("Semua");
@@ -360,6 +423,10 @@ export default function AsliStudioConsole({
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
+
+  // Sharing & Real-time Comments State
+  const [shareModalTarget, setShareModalTarget] = useState<{ id: string; name: string } | null>(null);
+  const [commentsOpen, setCommentsOpen] = useState(false);
 
   // Metadata Stripper State (Homepage Quick Card + Dedicated Metadata View)
   const [strippingMeta, setStrippingMeta] = useState(false);
@@ -370,9 +437,13 @@ export default function AsliStudioConsole({
   const [configDraft, setConfigDraft] = useState<StudioConsoleConfig>(studioConfig);
   const [savingConfig, setSavingConfig] = useState(false);
 
-  // Brand Kit quick add
+  // Brand Kit quick add & Font Library
   const [newColorHex, setNewColorHex] = useState("#FF5722");
   const [newColorName, setNewColorName] = useState("");
+  const [fontLibraryOpen, setFontLibraryOpen] = useState(false);
+  const [fontLibraryTargetId, setFontLibraryTargetId] = useState<string | null>(null);
+  const [installedCustomFonts, setInstalledCustomFonts] = useState<InstalledCustomFont[]>([]);
+  const [installingBrandFont, setInstallingBrandFont] = useState(false);
 
   // Save As Template modal
   const [saveTplOpen, setSaveTplOpen] = useState(false);
@@ -383,18 +454,50 @@ export default function AsliStudioConsole({
   const dirtyProjectsRef = useRef<Map<string, StudioProject>>(new Map());
   const sessionRestoredRef = useRef(false);
   const lastUndoAtRef = useRef<number>(0);
+  const lastRemoteBroadcastRef = useRef<number>(0);
+  const remoteOpDebounceRef = useRef<any>(null);
+  const localLockedSelectionRef = useRef<{ ids: Set<string>; editingNodeId: string | null }>({
+    ids: new Set(),
+    editingNodeId: null,
+  });
+  const activeShareTokenMapRef = useRef<Map<string, string>>(new Map());
   const deviceImportRef = useRef<HTMLInputElement>(null);
   const metaDropInputRef = useRef<HTMLInputElement>(null);
   const assetUploadRef = useRef<HTMLInputElement>(null);
   const brandLogoUploadRef = useRef<HTMLInputElement>(null);
+  const fontUploadInputRef = useRef<HTMLInputElement>(null);
   const heroBannerUploadRef = useRef<HTMLInputElement>(null);
   const studioLogoUploadRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    const syncCustomFonts = () => {
+      void loadInstalledCustomFonts().then((list) => {
+        if (active) setInstalledCustomFonts(list);
+      });
+    };
+    syncCustomFonts();
+    window.addEventListener("aslistudio:fonts-changed", syncCustomFonts);
+    return () => {
+      active = false;
+      window.removeEventListener("aslistudio:fonts-changed", syncCustomFonts);
+    };
+  }, []);
 
   const activeProject = useMemo(
     () => (activeTabId ? openTabs.find((t) => t.id === activeTabId) || null : null),
     [openTabs, activeTabId]
   );
+
+  const activeProjectRole: StudioRole = useMemo(() => {
+    if (!activeProject) return "owner";
+    if (activeProject.my_role) return activeProject.my_role;
+    if (activeProject.created_by && me?.user_id && activeProject.created_by === me.user_id) {
+      return "owner";
+    }
+    return "owner";
+  }, [activeProject, me?.user_id]);
 
   const canAccessStudio = useMemo(() => {
     if (!me?.user_id) return false;
@@ -477,8 +580,17 @@ export default function AsliStudioConsole({
     }
   }, []);
 
-  // Persist Active Project (Backend + Local Draft Cleanup + Real Thumbnail Capture)
+  // Persist Active Project (RBAC-aware Backend + Local Draft Cleanup + Real Thumbnail Capture)
   const persistProjectNow = useCallback(async (proj: StudioProject) => {
+    const role: StudioRole =
+      proj.my_role ||
+      (proj.created_by && me?.user_id && proj.created_by === me.user_id ? "owner" : "owner");
+    if (role === "viewer" || role === "commenter") {
+      dirtyProjectsRef.current.delete(proj.id);
+      setSaveState("saved");
+      return;
+    }
+
     setSaveState("saving");
     saveStudioDraftLocal(proj, me?.user_id).catch(() => {});
     try {
@@ -494,11 +606,17 @@ export default function AsliStudioConsole({
           }
         : proj.thumbnail_meta || undefined;
 
-      const { data } = await api.patch(`/asli-studio/projects/${proj.id}`, {
-        name: proj.name,
+      const shareTok = activeShareTokenMapRef.current.get(proj.id);
+      const bodyPayload: any = {
         data: proj.data,
-        share_settings: proj.share_settings,
         ...(nextThumbnailMeta ? { thumbnail_meta: nextThumbnailMeta } : {}),
+      };
+      if (role === "owner") {
+        bodyPayload.name = proj.name;
+      }
+
+      const { data } = await api.patch(`/asli-studio/projects/${proj.id}`, bodyPayload, {
+        headers: shareTok ? { "X-Studio-Share-Token": shareTok } : undefined,
       });
       dirtyProjectsRef.current.delete(proj.id);
       setProjects((prev) =>
@@ -508,6 +626,7 @@ export default function AsliStudioConsole({
                 ...p,
                 name: data.name,
                 updated_at: data.updated_at,
+                revision: data.revision ?? p.revision,
                 thumbnail_meta: data.thumbnail_meta || nextThumbnailMeta || p.thumbnail_meta,
                 mini_preview: miniPreview || p.mini_preview || null,
               }
@@ -518,7 +637,7 @@ export default function AsliStudioConsole({
     } catch {
       setSaveState("dirty");
     }
-  }, [buildClientMiniPreview, generateStudioThumbnailUrl]);
+  }, [buildClientMiniPreview, generateStudioThumbnailUrl, me?.user_id]);
 
   const flushDirtyProjects = useCallback(() => {
     if (autosaveRef.current) {
@@ -614,6 +733,42 @@ export default function AsliStudioConsole({
             }
           }
         }
+
+        // Check URL for private share link invite (?studio_project=<id>&share_token=<token>)
+        try {
+          const urlParams = new URLSearchParams(window.location.search);
+          const sharedProjId = urlParams.get("studio_project");
+          const sharedToken = urlParams.get("share_token");
+          if (sharedProjId && sharedToken) {
+            activeShareTokenMapRef.current.set(sharedProjId, sharedToken);
+            try {
+              const { data: joinedProj } = await api.post(
+                `/asli-studio/projects/${sharedProjId}/join-link`,
+                { share_token: sharedToken }
+              );
+              const normalizedJoined = normalizeProjectForEditor(joinedProj);
+              setProjects((prev) =>
+                prev.some((p) => p.id === normalizedJoined.id)
+                  ? prev.map((p) => (p.id === normalizedJoined.id ? { ...p, ...normalizedJoined } : p))
+                  : [normalizedJoined, ...prev]
+              );
+              setOpenTabs((prev) =>
+                prev.some((t) => t.id === normalizedJoined.id) ? prev : [...prev, normalizedJoined]
+              );
+              setActiveTabId(normalizedJoined.id);
+              setEditorZoom(normalizedJoined.module === "email" ? 1 : 0.56);
+              toast.success(`Membuka desain bersama "${normalizedJoined.name}"`);
+            } catch (err: any) {
+              toast.error(err?.response?.data?.detail || "Tautan berbagi tidak valid atau sudah dinonaktifkan.");
+            } finally {
+              urlParams.delete("studio_project");
+              urlParams.delete("share_token");
+              const nextQs = urlParams.toString();
+              const cleanUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ""}${window.location.hash}`;
+              window.history.replaceState({}, "", cleanUrl);
+            }
+          }
+        } catch {}
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || "Gagal memuat data aslistudio.");
@@ -672,16 +827,318 @@ export default function AsliStudioConsole({
   }, [activeProject]);
 
   // Update Active Project Data with Undo Stack & Instant Local + Fast Cloud Autosave
+  // =========================================================================
+  // REAL-TIME COLLABORATION (WebSocket Room per Active Project)
+  // =========================================================================
+  const handleSelectionChange = useCallback((ids: string[], editingNodeId: string | null) => {
+    localLockedSelectionRef.current = { ids: new Set(ids), editingNodeId };
+  }, []);
+
+  const applyRemoteOpToData = useCallback((curr: any, opType: string, payload: any) => {
+    if (!curr || typeof curr !== "object") return curr;
+    const lockedIds = localLockedSelectionRef.current.ids;
+    const editingId = localLockedSelectionRef.current.editingNodeId;
+
+    if (opType === "project:replace_data") {
+      if (!payload || typeof payload !== "object") return curr;
+      // Preserve nodes currently locked/text-edited by local user to avoid overwriting live typing
+      if (Array.isArray(curr.nodes) && Array.isArray(payload.nodes) && editingId) {
+        const localEditingNode = curr.nodes.find((n: any) => n && n.id === editingId);
+        if (localEditingNode) {
+          return {
+            ...payload,
+            nodes: payload.nodes.map((n: any) => (n && n.id === editingId ? localEditingNode : n)),
+          };
+        }
+      }
+      return payload;
+    }
+
+    if (opType === "graphic:nodes_patch") {
+      const patches = Array.isArray(payload?.patches) ? payload.patches : [];
+      if (patches.length === 0 || !Array.isArray(curr.nodes)) return curr;
+      const map = new Map<string, any>();
+      for (const p of patches) {
+        if (!p?.id || !p.patch) continue;
+        // Skip incoming patch if local user is actively editing/dragging that node
+        if (p.id === editingId || lockedIds.has(p.id)) continue;
+        map.set(p.id, p.patch);
+      }
+      if (map.size === 0) return curr;
+      return {
+        ...curr,
+        nodes: curr.nodes.map((n: any) => {
+          const patch = map.get(n?.id);
+          if (!patch) return n;
+          const { id: _id, type: _type, ...safePatch } = patch;
+          return { ...n, ...safePatch };
+        }),
+      };
+    }
+
+    if (opType === "graphic:node_create") {
+      const node = payload?.node;
+      if (!node?.id || !Array.isArray(curr.nodes)) return curr;
+      if (curr.nodes.some((n: any) => n?.id === node.id)) return curr;
+      return { ...curr, nodes: [...curr.nodes, node] };
+    }
+
+    if (opType === "graphic:node_delete") {
+      const ids: string[] = Array.isArray(payload?.ids) ? payload.ids : payload?.id ? [payload.id] : [];
+      const idSet = new Set(ids.filter((id) => id !== editingId));
+      if (idSet.size === 0 || !Array.isArray(curr.nodes)) return curr;
+      return { ...curr, nodes: curr.nodes.filter((n: any) => n && !idSet.has(n.id)) };
+    }
+
+    if (opType === "graphic:nodes_reorder") {
+      const order: string[] = Array.isArray(payload?.order) ? payload.order : [];
+      if (order.length === 0 || !Array.isArray(curr.nodes)) return curr;
+      const map = new Map<string, any>(curr.nodes.map((n: any) => [n.id, n]));
+      const next: any[] = [];
+      for (const id of order) {
+        const n = map.get(id);
+        if (n) {
+          next.push(n);
+          map.delete(id);
+        }
+      }
+      for (const rest of map.values()) next.push(rest);
+      return { ...curr, nodes: next };
+    }
+
+    if (opType === "graphic:artboard_patch") {
+      const abId = payload?.id;
+      const patch = payload?.patch;
+      if (!abId || !patch || !Array.isArray(curr.artboards)) return curr;
+      return {
+        ...curr,
+        artboards: curr.artboards.map((a: any) => (a?.id === abId ? { ...a, ...patch, id: abId } : a)),
+      };
+    }
+
+    if (opType === "graphic:artboard_create") {
+      const ab = payload?.artboard;
+      if (!ab?.id || !Array.isArray(curr.artboards)) return curr;
+      if (curr.artboards.some((a: any) => a?.id === ab.id)) return curr;
+      return { ...curr, artboards: [...curr.artboards, ab] };
+    }
+
+    if (opType === "graphic:artboard_delete") {
+      const abId = payload?.id;
+      if (!abId || !Array.isArray(curr.artboards) || curr.artboards.length <= 1) return curr;
+      return {
+        ...curr,
+        artboards: curr.artboards.filter((a: any) => a?.id !== abId),
+        nodes: Array.isArray(curr.nodes) ? curr.nodes.filter((n: any) => n?.artboardId !== abId) : [],
+      };
+    }
+
+    return curr;
+  }, []);
+
+  const handleRemoteOp = useCallback(
+    (evt: { op_id: string; op_type: string; payload: any; revision: number }) => {
+      if (!activeTabId) return;
+      setOpenTabs((tabs) =>
+        tabs.map((tab) => {
+          if (tab.id !== activeTabId) return tab;
+          const nextData = applyRemoteOpToData(tab.data, evt.op_type, evt.payload);
+          if (nextData === tab.data) return tab;
+          return { ...tab, data: nextData, revision: evt.revision ?? tab.revision };
+        })
+      );
+    },
+    [activeTabId, applyRemoteOpToData]
+  );
+
+  const handleRemoteComment = useCallback(
+    (evt: { action: "created" | "updated" | "deleted"; comment: StudioComment; comments: StudioComment[] }) => {
+      if (!activeTabId) return;
+      setOpenTabs((tabs) =>
+        tabs.map((tab) =>
+          tab.id === activeTabId ? { ...tab, comments: evt.comments, comments_count: evt.comments.length } : tab
+        )
+      );
+      setProjects((prev) =>
+        prev.map((p) => (p.id === activeTabId ? { ...p, comments_count: evt.comments.length } : p))
+      );
+    },
+    [activeTabId]
+  );
+
+  const handleRemoteAccessChanged = useCallback(
+    (evt: {
+      role: StudioRole | null;
+      revoked: boolean;
+      reason?: string;
+      collaborators?: StudioCollaborator[];
+      share_settings?: StudioShareSettings;
+    }) => {
+      if (!activeTabId) return;
+      if (evt.revoked) {
+        toast.error(evt.reason || "Akses Anda ke desain ini telah dicabut.");
+        dirtyProjectsRef.current.delete(activeTabId);
+        setOpenTabs((prev) => prev.filter((t) => t.id !== activeTabId));
+        setProjects((prev) => prev.filter((p) => p.id !== activeTabId));
+        setActiveTabId(null);
+        setShareModalTarget(null);
+        setCommentsOpen(false);
+        return;
+      }
+      setOpenTabs((tabs) =>
+        tabs.map((t) =>
+          t.id === activeTabId
+            ? {
+                ...t,
+                ...(evt.role ? { my_role: evt.role, is_owner: evt.role === "owner" } : {}),
+                ...(evt.collaborators ? { collaborators: evt.collaborators } : {}),
+                ...(evt.share_settings ? { share_settings: evt.share_settings } : {}),
+              }
+            : t
+        )
+      );
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === activeTabId
+            ? {
+                ...p,
+                ...(evt.role ? { my_role: evt.role, is_owner: evt.role === "owner" } : {}),
+                ...(evt.collaborators ? { collaborators: evt.collaborators } : {}),
+                ...(evt.share_settings ? { share_settings: evt.share_settings } : {}),
+              }
+            : p
+        )
+      );
+      if (evt.role && activeProject?.my_role && evt.role !== activeProject.my_role) {
+        const label =
+          evt.role === "editor" ? "Editor" : evt.role === "commenter" ? "Komentator" : "Hanya Lihat";
+        toast.info(`Peran akses Anda diubah menjadi ${label}`);
+      }
+    },
+    [activeTabId, activeProject?.my_role]
+  );
+
+  const handleRemoteMetaUpdated = useCallback(
+    (patch: { name?: string }) => {
+      if (!activeTabId || !patch?.name) return;
+      setOpenTabs((tabs) => tabs.map((t) => (t.id === activeTabId ? { ...t, name: patch.name! } : t)));
+      setProjects((prev) => prev.map((p) => (p.id === activeTabId ? { ...p, name: patch.name! } : p)));
+    },
+    [activeTabId]
+  );
+
+  const handleReconnectResync = useCallback(async () => {
+    if (!activeTabId) return;
+    const shareTok = activeShareTokenMapRef.current.get(activeTabId);
+    try {
+      const { data } = await api.get(`/asli-studio/projects/${activeTabId}`, {
+        headers: shareTok ? { "X-Studio-Share-Token": shareTok } : undefined,
+      });
+      const fresh = normalizeProjectForEditor(data);
+      setOpenTabs((tabs) => tabs.map((t) => (t.id === activeTabId ? fresh : t)));
+    } catch {}
+  }, [activeTabId]);
+
+  const collab = useStudioCollab({
+    projectId: activeTabId,
+    shareToken: activeTabId ? activeShareTokenMapRef.current.get(activeTabId) || null : null,
+    enabled: Boolean(activeTabId && canAccessStudio),
+    onRemoteOp: handleRemoteOp,
+    onCommentEvent: handleRemoteComment,
+    onAccessChanged: handleRemoteAccessChanged,
+    onMetaUpdated: handleRemoteMetaUpdated,
+    onReconnectSync: handleReconnectResync,
+  });
+
+  const effectivePresence = useMemo(() => {
+    const userMap = new Map<string, any>();
+    if (Array.isArray(workspaceUsers)) {
+      for (const u of workspaceUsers) {
+        if (u?.user_id) userMap.set(String(u.user_id), u);
+      }
+    }
+    const meAvatar = me?.avatar || me?.picture || me?.avatar_url || null;
+    return collab.presence.map((u) => {
+      const live = u.user_id ? userMap.get(String(u.user_id)) : null;
+      const liveAvatar = live?.avatar || live?.picture || live?.avatar_url || null;
+      const isSelf = (collab.myClientId && u.client_id === collab.myClientId) || (me?.user_id && u.user_id === me.user_id);
+      const resolvedAvatar = u.avatar_url || liveAvatar || (isSelf ? meAvatar : null) || null;
+      const resolvedName = u.name || live?.name || (isSelf ? me?.name : "") || "Pengguna";
+      return {
+        ...u,
+        name: resolvedName,
+        avatar_url: resolvedAvatar,
+      };
+    });
+  }, [collab.presence, collab.myClientId, me?.user_id, me?.name, me?.avatar, me?.picture, me?.avatar_url, workspaceUsers]);
+
+  const emitDeltaOrSnapshot = useCallback(
+    (prevData: any, nextData: any) => {
+      if (activeProjectRole !== "owner" && activeProjectRole !== "editor") return;
+      const sendBroadcast = () => {
+        try {
+          if (
+            Array.isArray(prevData?.nodes) &&
+            Array.isArray(nextData?.nodes) &&
+            Array.isArray(prevData?.artboards) &&
+            Array.isArray(nextData?.artboards) &&
+            prevData.artboards.length === nextData.artboards.length &&
+            prevData.nodes.length === nextData.nodes.length
+          ) {
+            const changedPatches: Array<{ id: string; patch: any }> = [];
+            for (let i = 0; i < nextData.nodes.length; i++) {
+              const a = prevData.nodes[i];
+              const b = nextData.nodes[i];
+              if (a && b && a.id === b.id && a !== b) {
+                const diff: any = {};
+                let hasDiff = false;
+                for (const key of Object.keys(b)) {
+                  if (key === "id" || key === "type") continue;
+                  if (a[key] !== b[key]) {
+                    diff[key] = b[key];
+                    hasDiff = true;
+                  }
+                }
+                if (hasDiff) changedPatches.push({ id: b.id, patch: diff });
+              }
+            }
+            if (changedPatches.length > 0 && changedPatches.length <= 40) {
+              collab.sendOp("graphic:nodes_patch", { patches: changedPatches });
+              return;
+            }
+          }
+          collab.sendOp("project:replace_data", nextData);
+        } catch {}
+      };
+
+      const now = Date.now();
+      if (now - lastRemoteBroadcastRef.current >= 50) {
+        lastRemoteBroadcastRef.current = now;
+        sendBroadcast();
+      } else {
+        if (remoteOpDebounceRef.current) clearTimeout(remoteOpDebounceRef.current);
+        remoteOpDebounceRef.current = setTimeout(() => {
+          lastRemoteBroadcastRef.current = Date.now();
+          sendBroadcast();
+        }, 55);
+      }
+    },
+    [activeProjectRole, collab]
+  );
+
   const handleProjectDataChange = useCallback(
     (nextData: any) => {
       if (!activeTabId) return;
+      if (activeProjectRole === "viewer" || activeProjectRole === "commenter") return;
       const now = Date.now();
       const shouldPushUndo = now - lastUndoAtRef.current > 420;
       lastUndoAtRef.current = now;
 
+      let prevSnapshot: any = null;
       setOpenTabs((tabs) =>
         tabs.map((tab) => {
           if (tab.id !== activeTabId) return tab;
+          prevSnapshot = tab.data;
           if (shouldPushUndo) {
             setUndoMap((prev) => ({
               ...prev,
@@ -698,23 +1155,26 @@ export default function AsliStudioConsole({
           return updated;
         })
       );
+      if (prevSnapshot !== null) {
+        emitDeltaOrSnapshot(prevSnapshot, nextData);
+      }
     },
-    [activeTabId, persistProjectNow, me?.user_id]
+    [activeTabId, activeProjectRole, persistProjectNow, me?.user_id, emitDeltaOrSnapshot]
   );
 
   const handleRenameActiveProject = useCallback(
     (nextName: string) => {
-      if (!activeProject) return;
+      if (!activeProject || activeProjectRole !== "owner") return;
       const updated = { ...activeProject, name: nextName, updated_at: new Date().toISOString() };
       dirtyProjectsRef.current.set(updated.id, updated);
       setOpenTabs((tabs) => tabs.map((t) => (t.id === activeProject.id ? updated : t)));
       persistProjectNow(updated);
     },
-    [activeProject, persistProjectNow]
+    [activeProject, activeProjectRole, persistProjectNow]
   );
 
   const handleUndo = useCallback(() => {
-    if (!activeProject) return;
+    if (!activeProject || activeProjectRole === "viewer" || activeProjectRole === "commenter") return;
     const stack = undoMap[activeProject.id] || [];
     if (stack.length === 0) return;
     const prevData = stack[stack.length - 1];
@@ -723,11 +1183,12 @@ export default function AsliStudioConsole({
     const updated = { ...activeProject, data: prevData, updated_at: new Date().toISOString() };
     dirtyProjectsRef.current.set(updated.id, updated);
     setOpenTabs((tabs) => tabs.map((t) => (t.id === activeProject.id ? updated : t)));
+    collab.sendOp("project:replace_data", prevData);
     persistProjectNow(updated);
-  }, [activeProject, undoMap, persistProjectNow]);
+  }, [activeProject, activeProjectRole, undoMap, persistProjectNow, collab]);
 
   const handleRedo = useCallback(() => {
-    if (!activeProject) return;
+    if (!activeProject || activeProjectRole === "viewer" || activeProjectRole === "commenter") return;
     const stack = redoMap[activeProject.id] || [];
     if (stack.length === 0) return;
     const nextData = stack[stack.length - 1];
@@ -736,8 +1197,9 @@ export default function AsliStudioConsole({
     const updated = { ...activeProject, data: nextData, updated_at: new Date().toISOString() };
     dirtyProjectsRef.current.set(updated.id, updated);
     setOpenTabs((tabs) => tabs.map((t) => (t.id === activeProject.id ? updated : t)));
+    collab.sendOp("project:replace_data", nextData);
     persistProjectNow(updated);
-  }, [activeProject, redoMap, persistProjectNow]);
+  }, [activeProject, activeProjectRole, redoMap, persistProjectNow, collab]);
 
   // Open / Create Project in Figma Tab Bar
   const openProjectInTab = useCallback(
@@ -1133,6 +1595,69 @@ export default function AsliStudioConsole({
     } catch {}
   };
 
+  const handleApplyBrandFont = async (family: string, targetFontId?: string | null) => {
+    ensureStudioFontLoaded(family);
+    const existing = Array.isArray(brandKit.fonts) ? brandKit.fonts : [];
+    const nextFonts = targetFontId
+      ? existing.map((f) => (f.id === targetFontId ? { ...f, family } : f))
+      : existing.some((f) => f.family.toLowerCase() === family.toLowerCase())
+        ? existing
+        : [
+            ...existing,
+            {
+              id: `f_${Date.now()}`,
+              role: existing.length === 0 ? "Heading" : existing.length === 1 ? "Body" : "Accent",
+              family,
+              weight: existing.length === 0 ? 700 : 500,
+            },
+          ];
+    const nextKit = { ...brandKit, fonts: nextFonts };
+    setBrandKit(nextKit);
+    try {
+      await api.patch("/asli-studio/brand-kit", nextKit);
+      toast.success(`Font "${family}" disimpan ke Brand Kit`);
+    } catch {}
+  };
+
+  const handleRemoveBrandFont = async (id: string) => {
+    const nextKit = {
+      ...brandKit,
+      fonts: (brandKit.fonts || []).filter((f) => f.id !== id),
+    };
+    setBrandKit(nextKit);
+    try {
+      await api.patch("/asli-studio/brand-kit", nextKit);
+      toast.success("Font brand dihapus");
+    } catch {}
+  };
+
+  const handleInstallBrandFontFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setInstallingBrandFont(true);
+    try {
+      let lastFamily = "";
+      for (const file of Array.from(files)) {
+        const installed = await installCustomFontFile(file);
+        lastFamily = installed.family;
+      }
+      const list = await loadInstalledCustomFonts();
+      setInstalledCustomFonts(list);
+      if (lastFamily) {
+        toast.success(`Font "${lastFamily}" berhasil diinstal ke ASLI Studio`);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Gagal menginstal font.");
+    } finally {
+      setInstallingBrandFont(false);
+    }
+  };
+
+  const handleDeleteCustomFontItem = async (font: InstalledCustomFont) => {
+    await removeCustomFont(font.id);
+    setInstalledCustomFonts((prev) => prev.filter((f) => f.id !== font.id));
+    toast.success(`Font "${font.family}" dihapus`);
+  };
+
   // Log Export & Save Snapshot / Template
   const handleExportLogged = useCallback(
     async (format: string, detail: string) => {
@@ -1198,10 +1723,34 @@ export default function AsliStudioConsole({
   };
 
   // Filtered Lists for Hub
+  const isOwnedProject = useCallback(
+    (p: StudioProjectSummary) => {
+      if (typeof p.is_owner === "boolean") return p.is_owner;
+      return Boolean(me?.user_id && p.created_by === me.user_id);
+    },
+    [me?.user_id]
+  );
+
+  const ownershipCounts = useMemo(() => {
+    const alive = projects.filter((p) => !p.trashed);
+    let mine = 0;
+    let shared = 0;
+    for (const p of alive) {
+      if (isOwnedProject(p)) mine += 1;
+      else shared += 1;
+    }
+    return { all: alive.length, mine, shared };
+  }, [projects, isOwnedProject]);
+
   const activeProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return projects
       .filter((p) => !p.trashed)
+      .filter((p) => {
+        if (ownershipFilter === "mine") return isOwnedProject(p);
+        if (ownershipFilter === "shared") return !isOwnedProject(p);
+        return true;
+      })
       .filter((p) => {
         if (activeFolderId === "starred") return Boolean(p.starred);
         if (activeFolderId !== "all") return p.folder_id === activeFolderId;
@@ -1209,9 +1758,9 @@ export default function AsliStudioConsole({
       })
       .filter((p) => (!q ? true : p.name.toLowerCase().includes(q)))
       .sort((a, b) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime());
-  }, [projects, searchQuery, activeFolderId]);
+  }, [projects, searchQuery, activeFolderId, ownershipFilter, isOwnedProject]);
 
-  const trashedProjects = useMemo(() => projects.filter((p) => p.trashed), [projects]);
+  const trashedProjects = useMemo(() => projects.filter((p) => p.trashed && isOwnedProject(p)), [projects, isOwnedProject]);
 
   const allTemplates = useMemo(() => {
     const merged = [
@@ -1293,32 +1842,36 @@ export default function AsliStudioConsole({
 
   return (
     <div
-      className={`relative flex ${embedded ? "h-full" : "h-screen"} w-full flex-col overflow-hidden bg-background text-ink`}
+      className={`animate-studio-fade-in relative flex ${embedded ? "h-full" : "h-screen"} w-full flex-col overflow-hidden bg-background text-ink`}
     >
       {/* Smooth Crossfade Studio Opening Transition Overlay */}
-      {openingTransition && (
-        <div
-          className={`absolute inset-0 z-[120] flex flex-col items-center justify-center bg-background px-6 text-center transition-opacity duration-[420ms] ease-out ${
-            openingTransition.fading ? "pointer-events-none opacity-0" : "opacity-100"
-          }`}
-        >
-          <div
-            className={`flex w-full max-w-xs flex-col items-center transition-transform duration-[420ms] ease-out ${
-              openingTransition.fading ? "scale-[0.985]" : "scale-100"
-            }`}
+      <AnimatePresence>
+        {openingTransition && !openingTransition.fading && (
+          <motion.div
+            key="studio-opening-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{
+              opacity: 0,
+              pointerEvents: "none",
+              transition: { duration: 0.26, ease: [0.32, 0.72, 0, 1] },
+            }}
+            className="absolute inset-0 z-[120] flex flex-col items-center justify-center bg-background px-6 text-center will-change-[opacity]"
           >
-            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-white shadow-lg">
-              <PenTool size={24} />
+            <div className="flex w-full max-w-xs flex-col items-center">
+              <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-white shadow-lg">
+                <PenTool size={24} />
+              </div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-brand">aslistudio</p>
+              <h3 className="mt-1.5 max-w-full truncate text-base font-bold text-ink">{openingTransition.title}</h3>
+              <p className="mt-1 text-xs text-sub">{openingTransition.subtitle}</p>
+              <div className="mt-5 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
+                <div className="animate-studio-loader-progress h-full w-full rounded-full bg-brand" />
+              </div>
             </div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-brand">aslistudio</p>
-            <h3 className="mt-1.5 max-w-full truncate text-base font-bold text-ink">{openingTransition.title}</h3>
-            <p className="mt-1 text-xs text-sub">{openingTransition.subtitle}</p>
-            <div className="mt-5 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
-              <div className="animate-studio-loader-progress h-full w-full rounded-full bg-brand" />
-            </div>
-          </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
       {/* Hidden File Inputs */}
       <input
         ref={deviceImportRef}
@@ -1462,8 +2015,57 @@ export default function AsliStudioConsole({
             </button>
           </div>
 
-          {/* Right Controls: Customize + Mode Switcher */}
+          {/* Right Controls: Share/Comments (when active non-graphic tab) + Customize + Mode Switcher */}
           <div className="flex shrink-0 items-center gap-2.5 pl-2">
+            {activeProject && (
+              <>
+                {effectivePresence.length > 0 && (
+                  <div className="hidden items-center -space-x-1.5 sm:flex">
+                    {effectivePresence.slice(0, 4).map((u) => {
+                      const isSelf = collab.myClientId && u.client_id === collab.myClientId;
+                      const roleTxt =
+                        u.role === "owner"
+                          ? "Pemilik"
+                          : u.role === "editor"
+                            ? "Editor"
+                            : u.role === "commenter"
+                              ? "Komentator"
+                              : "Hanya Lihat";
+                      return (
+                        <StudioPresenceAvatar
+                          key={u.client_id}
+                          name={u.name}
+                          avatarUrl={u.avatar_url}
+                          color={u.color}
+                          title={`${u.name}${isSelf ? " (Anda)" : ""} · ${roleTxt}`}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCommentsOpen((v) => !v)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+                  title="Komentar"
+                >
+                  <MessageSquare size={14} />
+                  {(activeProject.comments_count || 0) > 0 && (
+                    <span className="font-mono text-[11px] tabular-nums">{activeProject.comments_count}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShareModalTarget({ id: activeProject.id, name: activeProject.name })
+                  }
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                >
+                  <Share2 size={13} />
+                  <span>Bagikan</span>
+                </button>
+              </>
+            )}
             {activeTabId === null && (
               <button
                 type="button"
@@ -1489,7 +2091,7 @@ export default function AsliStudioConsole({
       {activeProject ? (
         <div
           key={activeProject.id}
-          className="min-h-0 flex-1 overflow-hidden transition-opacity duration-[420ms] ease-out opacity-100"
+          className="animate-studio-fade-in min-h-0 flex-1 overflow-hidden"
         >
           {activeProject.module === "video" ? (
             <VideoEditor
@@ -1597,6 +2199,22 @@ export default function AsliStudioConsole({
               onSwitchProjectTab={(id) => setActiveTabId(id)}
               onCloseProjectTab={(id) => closeTab(id)}
               onNewProjectTab={() => createAndOpenProject("graphic", `Desain ${projects.length + 1}`)}
+              myRole={activeProjectRole}
+              collabStatus={collab.status}
+              presence={effectivePresence}
+              remoteCursors={collab.remoteCursors}
+              myClientId={collab.myClientId}
+              onCursorMove={collab.sendCursor}
+              onOpenShareModal={() =>
+                setShareModalTarget({ id: activeProject.id, name: activeProject.name })
+              }
+              onOpenComments={() => setCommentsOpen((v) => !v)}
+              commentsCount={
+                Array.isArray(activeProject.comments)
+                  ? activeProject.comments.filter((c) => !c.resolved).length
+                  : activeProject.comments_count || 0
+              }
+              onSelectionChange={handleSelectionChange}
             />
           )}
         </div>
@@ -1604,15 +2222,15 @@ export default function AsliStudioConsole({
         /* =================================================================== */
         /* SIDEBAR-FREE ASLISPACE STUDIO HUB (LIGHT & DARK MODE NATIVE)        */
         /* =================================================================== */
-        <div className="animate-route-enter flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+        <div className="animate-studio-fade-in flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
           {/* Scrollable Hub Content */}
           <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-10">
             {loading ? (
-              <div className="flex h-64 items-center justify-center">
+              <div className="animate-studio-fade-in flex h-64 items-center justify-center">
                 <Loader2 size={24} className="animate-spin text-brand" />
               </div>
             ) : (
-              <div className="mx-auto max-w-6xl space-y-6">
+              <div className="animate-studio-fade-in mx-auto max-w-6xl space-y-6">
                 {/* Inline Section Tabs + Search + Folder Dropdown + CTA (NO extra sidebar or stacked header!) */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-surface2/60 p-1">
@@ -1904,14 +2522,46 @@ export default function AsliStudioConsole({
 
                     {/* Recent Projects */}
                     <section className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-bold text-ink">
-                          {activeFolderId === "starred"
-                            ? "Project Berbintang"
-                            : activeFolderId !== "all"
-                              ? folders.find((f) => f.id === activeFolderId)?.name || "Folder"
-                              : "Project Terbaru"}
-                        </h2>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <h2 className="text-sm font-bold text-ink">
+                            {activeFolderId === "starred"
+                              ? "Project Berbintang"
+                              : activeFolderId !== "all"
+                                ? folders.find((f) => f.id === activeFolderId)?.name || "Folder"
+                                : "Desain Saya & Bersama"}
+                          </h2>
+                          {/* Ownership Filter Tabs: Semua / Milik Saya / Dibagikan */}
+                          <div className="inline-flex items-center rounded-full border border-border bg-surface p-0.5 text-[11px] font-semibold">
+                            {(
+                              [
+                                { id: "all", label: "Semua", count: ownershipCounts.all },
+                                { id: "mine", label: "Milik Saya", count: ownershipCounts.mine },
+                                { id: "shared", label: "Dibagikan", count: ownershipCounts.shared },
+                              ] as const
+                            ).map((t) => (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => setOwnershipFilter(t.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 transition-colors cursor-pointer ${
+                                  ownershipFilter === t.id
+                                    ? "bg-brand text-white shadow-xs"
+                                    : "text-sub hover:text-ink"
+                                }`}
+                              >
+                                <span>{t.label}</span>
+                                <span
+                                  className={`font-mono text-[10px] tabular-nums ${
+                                    ownershipFilter === t.id ? "text-white/80" : "text-sub/80"
+                                  }`}
+                                >
+                                  {t.count}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                         <span className="font-mono text-xs text-sub tabular-nums">
                           {activeProjects.length} project
                         </span>
@@ -1919,18 +2569,32 @@ export default function AsliStudioConsole({
 
                       {activeProjects.length === 0 ? (
                         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface py-14 text-center">
-                          <Frame size={28} className="mb-3 text-sub" />
-                          <p className="text-sm font-semibold text-ink">Belum ada project desain</p>
-                          <p className="mt-1 text-xs text-sub">
-                            Buat desain layout baru (1080×1350) atau unggah foto untuk langsung diedit.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => createAndOpenProject("graphic", "Desain Pertama")}
-                            className="mt-4 inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-semibold text-white hover:bg-brand/90 cursor-pointer"
-                          >
-                            <Plus size={14} /> Buat Desain Baru
-                          </button>
+                          {ownershipFilter === "shared" ? (
+                            <>
+                              <Users size={28} className="mb-3 text-sub" />
+                              <p className="text-sm font-semibold text-ink">
+                                Belum ada desain yang dibagikan kepada Anda
+                              </p>
+                              <p className="mt-1 max-w-sm text-xs text-sub">
+                                Semua desain di ASLI Studio bersifat privat. Saat rekan kerja membagikan desain ke akun Anda, desain tersebut akan tampil di tab ini.
+                              </p>
+                            </>
+                          ) : (
+                            <>
+                              <Frame size={28} className="mb-3 text-sub" />
+                              <p className="text-sm font-semibold text-ink">Belum ada project desain</p>
+                              <p className="mt-1 text-xs text-sub">
+                                Buat desain layout baru (1080×1350) atau unggah foto untuk langsung diedit.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => createAndOpenProject("graphic", "Desain Pertama")}
+                                className="mt-4 inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-semibold text-white hover:bg-brand/90 cursor-pointer"
+                              >
+                                <Plus size={14} /> Buat Desain Baru
+                              </button>
+                            </>
+                          )}
                         </div>
                       ) : viewMode === "grid" ? (
                         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -2080,42 +2744,114 @@ export default function AsliStudioConsole({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      toggleStarProject(proj);
+                                      setShareModalTarget({ id: proj.id, name: proj.name });
                                     }}
-                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-amber-500 cursor-pointer"
-                                    title="Bintang"
+                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-brand cursor-pointer"
+                                    title="Bagikan"
                                   >
-                                    <Star size={13} className={proj.starred ? "fill-amber-400 text-amber-400" : ""} />
+                                    <Share2 size={13} />
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      duplicateProject(proj);
-                                    }}
-                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-ink cursor-pointer"
-                                    title="Duplikasi"
-                                  >
-                                    <Copy size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      trashProject(proj.id);
-                                    }}
-                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-rose-500 cursor-pointer"
-                                    title="Pindahkan ke Sampah"
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
+                                  {isOwnedProject(proj) && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleStarProject(proj);
+                                      }}
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-amber-500 cursor-pointer"
+                                      title="Bintang"
+                                    >
+                                      <Star size={13} className={proj.starred ? "fill-amber-400 text-amber-400" : ""} />
+                                    </button>
+                                  )}
+                                  {(isOwnedProject(proj) || proj.my_role === "editor" || proj.my_role === "commenter") && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        duplicateProject(proj);
+                                      }}
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-ink cursor-pointer"
+                                      title="Duplikasi"
+                                    >
+                                      <Copy size={13} />
+                                    </button>
+                                  )}
+                                  {isOwnedProject(proj) && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        trashProject(proj.id);
+                                      }}
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface/90 text-sub shadow-sm backdrop-blur-sm hover:text-rose-500 cursor-pointer"
+                                      title="Pindahkan ke Sampah"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  )}
+                                </div>
+                                {/* Privacy / Shared role badge */}
+                                <div className="absolute left-2.5 top-2.5 z-10">
+                                  {!isOwnedProject(proj) ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-slate-900/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
+                                      <Users size={10} />
+                                      {proj.my_role === "editor"
+                                        ? "Editor"
+                                        : proj.my_role === "commenter"
+                                          ? "Komentator"
+                                          : "Hanya Lihat"}
+                                    </span>
+                                  ) : (proj.collaborators?.length || 0) > 0 || proj.share_settings?.link_enabled ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-brand/85 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
+                                      <Users size={10} />
+                                      Dibagikan
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-surface/85 px-2 py-0.5 text-[10px] font-semibold text-sub backdrop-blur-sm">
+                                      <Lock size={10} />
+                                      Privat
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                               <div className="p-3.5">
                                 <div className="truncate text-[13px] font-semibold text-ink">{proj.name}</div>
-                                <div className="mt-1 text-[11px] text-sub">
-                                  {formatDateShort(proj.updated_at)}
-                                  {proj.thumbnail_meta?.dims ? ` · ${proj.thumbnail_meta.dims}` : ""}
+                                <div className="mt-1.5 flex items-center justify-between gap-2">
+                                  <div className="min-w-0 truncate text-[11px] text-sub">
+                                    {!isOwnedProject(proj)
+                                      ? `Dari ${proj.owner_name || proj.created_by_name || "Rekan"}`
+                                      : `${formatDateShort(proj.updated_at)}${proj.thumbnail_meta?.dims ? ` · ${proj.thumbnail_meta.dims}` : ""}`}
+                                  </div>
+                                  {(proj.collaborators?.length || 0) > 0 && (
+                                    <div className="flex shrink-0 -space-x-1.5">
+                                      {(proj.collaborators || []).slice(0, 3).map((c) => {
+                                        const liveUser = Array.isArray(workspaceUsers)
+                                          ? workspaceUsers.find((u: any) => u?.user_id === c.user_id)
+                                          : null;
+                                        const avatarSrc =
+                                          c.avatar_url ||
+                                          liveUser?.avatar ||
+                                          liveUser?.picture ||
+                                          liveUser?.avatar_url ||
+                                          null;
+                                        return (
+                                          <StudioPresenceAvatar
+                                            key={c.user_id}
+                                            name={c.name || liveUser?.name || "Kolaborator"}
+                                            avatarUrl={avatarSrc}
+                                            size={20}
+                                            title={`${c.name || liveUser?.name || "Kolaborator"}`}
+                                          />
+                                        );
+                                      })}
+                                      {(proj.collaborators?.length || 0) > 3 && (
+                                        <div className="flex h-5 w-5 items-center justify-center rounded-full border border-surface bg-surface2 text-[8.5px] font-bold text-sub">
+                                          +{(proj.collaborators?.length || 0) - 3}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -2130,30 +2866,68 @@ export default function AsliStudioConsole({
                               className="flex items-center justify-between px-4 py-3 hover:bg-surface2/60 cursor-pointer"
                             >
                               <div className="min-w-0">
-                                <div className="truncate text-[13px] font-semibold text-ink">{proj.name}</div>
-                                <div className="text-[11px] text-sub">Diubah {formatDateShort(proj.updated_at)}</div>
+                                <div className="flex items-center gap-2">
+                                  <span className="truncate text-[13px] font-semibold text-ink">{proj.name}</span>
+                                  {!isOwnedProject(proj) ? (
+                                    <span className="shrink-0 rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand">
+                                      {proj.my_role === "editor"
+                                        ? "Editor"
+                                        : proj.my_role === "commenter"
+                                          ? "Komentator"
+                                          : "Hanya Lihat"}
+                                    </span>
+                                  ) : (proj.collaborators?.length || 0) > 0 ? (
+                                    <span className="shrink-0 rounded-full bg-surface2 px-2 py-0.5 text-[10px] font-semibold text-sub">
+                                      {proj.collaborators?.length} kolaborator
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-surface2 px-2 py-0.5 text-[10px] font-medium text-sub">
+                                      <Lock size={9} /> Privat
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-sub">
+                                  {!isOwnedProject(proj)
+                                    ? `Dari ${proj.owner_name || proj.created_by_name || "Rekan"} · `
+                                    : ""}
+                                  Diubah {formatDateShort(proj.updated_at)}
+                                </div>
                               </div>
                               <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    duplicateProject(proj);
+                                    setShareModalTarget({ id: proj.id, name: proj.name });
                                   }}
                                   className="rounded-full px-3 py-1.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
                                 >
-                                  Duplikasi
+                                  Bagikan
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    trashProject(proj.id);
-                                  }}
-                                  className="rounded-full px-3 py-1.5 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                                >
-                                  Hapus
-                                </button>
+                                {(isOwnedProject(proj) || proj.my_role === "editor" || proj.my_role === "commenter") && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      duplicateProject(proj);
+                                    }}
+                                    className="rounded-full px-3 py-1.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+                                  >
+                                    Duplikasi
+                                  </button>
+                                )}
+                                {isOwnedProject(proj) && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      trashProject(proj.id);
+                                    }}
+                                    className="rounded-full px-3 py-1.5 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                                  >
+                                    Hapus
+                                  </button>
+                                )}
                               </div>
                             </div>
                           ))}
@@ -2416,6 +3190,167 @@ export default function AsliStudioConsole({
                       </div>
                     </div>
 
+                    {/* Brand Fonts & Multi-Source Font Library */}
+                    <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h2 className="text-sm font-bold text-ink">Font Library &amp; Tipografi Brand</h2>
+                          <p className="text-xs text-sub">
+                            Koleksi Fontshare, Open Foundry, Google Fonts, font komputer Anda, dan unggah font kustom.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            ref={fontUploadInputRef}
+                            type="file"
+                            accept=".ttf,.otf,.woff,.woff2"
+                            multiple
+                            data-no-crop="1"
+                            className="hidden"
+                            onChange={(e) => {
+                              void handleInstallBrandFontFiles(e.target.files);
+                              e.target.value = "";
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={installingBrandFont}
+                            onClick={() => fontUploadInputRef.current?.click()}
+                            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-50 cursor-pointer"
+                          >
+                            {installingBrandFont ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                            <span>Instal Font</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFontLibraryTargetId(null);
+                              setFontLibraryOpen(true);
+                            }}
+                            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full bg-brand px-4 text-xs font-semibold text-white hover:bg-brand/90 cursor-pointer"
+                          >
+                            <Library size={13} />
+                            <span>Jelajahi Font Library</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Brand Kit Fonts */}
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {(brandKit.fonts || []).map((bf) => (
+                          <div
+                            key={bf.id}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface2/45 p-3.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11px] font-semibold uppercase tracking-wider text-sub">
+                                {bf.role} · Weight {bf.weight}
+                              </div>
+                              <div
+                                className="mt-1 truncate text-lg font-semibold text-ink"
+                                style={{ fontFamily: `"${bf.family}", sans-serif` }}
+                              >
+                                {bf.family}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFontLibraryTargetId(bf.id);
+                                  setFontLibraryOpen(true);
+                                }}
+                                className="h-8 whitespace-nowrap rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-ink hover:border-brand/50 cursor-pointer"
+                              >
+                                Ganti
+                              </button>
+                              {(brandKit.fonts || []).length > 1 && (
+                                <HoldToConfirmButton
+                                  variant="icon"
+                                  tone="danger"
+                                  holdDurationMs={750}
+                                  ringSize={28}
+                                  title="Tahan untuk menghapus font brand"
+                                  ariaLabel={`Hapus ${bf.family}`}
+                                  onConfirm={() => handleRemoveBrandFont(bf.id)}
+                                  className="text-sub hover:text-rose-500"
+                                >
+                                  <Trash2 size={13} />
+                                </HoldToConfirmButton>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Curated Non-Google + Custom Fonts Quick Strip */}
+                      <div className="space-y-2 border-t border-border/70 pt-3">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-ink">Pilihan Non-Google &amp; Font Kustom</span>
+                          <span className="text-[11px] text-sub">
+                            {STUDIO_FONT_LIBRARY.filter((f) => f.source !== "google").length} non-Google + {installedCustomFonts.length} kustom
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                          {installedCustomFonts.map((cf) => (
+                            <div
+                              key={cf.id}
+                              className="group relative flex flex-col justify-between rounded-xl border border-border bg-surface2/45 p-3"
+                            >
+                              <div className="flex items-start justify-between gap-1">
+                                <div className="min-w-0">
+                                  <div className="truncate text-xs font-semibold text-ink">{cf.family}</div>
+                                  <div className="text-[10px] text-sub">Custom Upload</div>
+                                </div>
+                                <HoldToConfirmButton
+                                  variant="icon"
+                                  tone="danger"
+                                  holdDurationMs={750}
+                                  ringSize={24}
+                                  title="Tahan untuk menghapus font"
+                                  ariaLabel={`Hapus font ${cf.family}`}
+                                  onConfirm={() => handleDeleteCustomFontItem(cf)}
+                                  className="text-sub hover:text-rose-500"
+                                >
+                                  <Trash2 size={11} />
+                                </HoldToConfirmButton>
+                              </div>
+                              <div
+                                className="mt-2 truncate text-base text-ink"
+                                style={{ fontFamily: `"${cf.family}", sans-serif` }}
+                              >
+                                Aa Bb 123
+                              </div>
+                            </div>
+                          ))}
+
+                          {STUDIO_FONT_LIBRARY.filter((f) => f.source === "fontshare" || f.source === "open_foundry")
+                            .slice(0, 6)
+                            .map((entry) => (
+                              <button
+                                key={`${entry.source}:${entry.family}`}
+                                type="button"
+                                onMouseEnter={() => ensureStudioFontLoaded(entry.family)}
+                                onClick={() => void handleApplyBrandFont(entry.family, null)}
+                                title={`Klik untuk menambahkan ${entry.family} (${entry.sourceLabel}) ke Brand Kit`}
+                                className="flex flex-col justify-between rounded-xl border border-border bg-surface2/45 p-3 text-left transition-colors hover:border-brand/50 cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate text-xs font-semibold text-ink">{entry.family}</div>
+                                  <div className="text-[10px] text-sub">{entry.sourceLabel}</div>
+                                </div>
+                                <div
+                                  className="mt-2 truncate text-base text-ink"
+                                  style={{ fontFamily: `"${entry.family}", sans-serif` }}
+                                >
+                                  Aa Bb 123
+                                </div>
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Brand Logos & Uploaded Assets */}
                     <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2532,13 +3467,15 @@ export default function AsliStudioConsole({
                               >
                                 <RotateCcw size={12} /> Pulihkan
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => deleteProjectPermanently(p.id)}
-                                className="h-9 rounded-full bg-rose-500/12 px-3.5 font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500 hover:text-white cursor-pointer"
+                              <HoldToConfirmButton
+                                tone="danger"
+                                holdDurationMs={950}
+                                holdLabel="Tahan..."
+                                onConfirm={() => deleteProjectPermanently(p.id)}
+                                className="h-9 rounded-full bg-rose-500/12 px-3.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500 hover:text-white"
                               >
                                 Hapus Permanen
-                              </button>
+                              </HoldToConfirmButton>
                             </div>
                           </div>
                         ))}
@@ -2556,15 +3493,27 @@ export default function AsliStudioConsole({
       {/* =================================================================== */}
       {/* STUDIO BANNER & LOGO CUSTOMIZER MODAL                               */}
       {/* =================================================================== */}
-      {customizeModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => setCustomizeModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg rounded-2xl border border-border bg-surface p-5 text-ink shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {customizeModalOpen && (
+          <motion.div
+            key="studio-customizer-backdrop"
+            role="dialog"
+            aria-modal="true"
+            data-motion-dialog="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: 0.18, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ opacity: 0, pointerEvents: "none", transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] } }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/48 p-4 backdrop-blur-[2px]"
+            onClick={() => setCustomizeModalOpen(false)}
           >
+            <motion.div
+              key="studio-customizer-card"
+              initial={{ opacity: 0, y: 8, scale: 0.972 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.21, ease: [0.22, 1, 0.36, 1] } }}
+              exit={{ opacity: 0, y: 4, scale: 0.976, transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] } }}
+              className="w-full max-w-lg rounded-2xl border border-border bg-surface p-5 text-ink shadow-2xl will-change-transform"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-sm font-bold text-ink">Kustomisasi Banner &amp; Logo aslistudio</h3>
               <button
@@ -2641,22 +3590,35 @@ export default function AsliStudioConsole({
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* =================================================================== */}
       {/* SAVE AS TEMPLATE MODAL                                              */}
       {/* =================================================================== */}
-      {saveTplOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => setSaveTplOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-2xl border border-border bg-surface p-5 text-xs text-ink shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {saveTplOpen && (
+          <motion.div
+            key="studio-save-tpl-backdrop"
+            role="dialog"
+            aria-modal="true"
+            data-motion-dialog="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: 0.18, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ opacity: 0, pointerEvents: "none", transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] } }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/48 p-4 backdrop-blur-[2px]"
+            onClick={() => setSaveTplOpen(false)}
           >
+            <motion.div
+              key="studio-save-tpl-card"
+              initial={{ opacity: 0, y: 8, scale: 0.972 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.21, ease: [0.22, 1, 0.36, 1] } }}
+              exit={{ opacity: 0, y: 4, scale: 0.976, transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] } }}
+              className="w-full max-w-sm rounded-2xl border border-border bg-surface p-5 text-xs text-ink shadow-2xl will-change-transform"
+              onClick={(e) => e.stopPropagation()}
+            >
             <h3 className="mb-3 text-sm font-bold text-ink">
               {activeProject?.module === "email"
                 ? "Simpan Sebagai Template Email"
@@ -2685,9 +3647,75 @@ export default function AsliStudioConsole({
                 Simpan Template
               </button>
             </div>
-          </div>
-        </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* =================================================================== */}
+      {/* SHARE & COLLABORATION MODAL                                         */}
+      {/* =================================================================== */}
+      <StudioShareModal
+        open={Boolean(shareModalTarget)}
+        projectId={shareModalTarget?.id || null}
+        projectName={shareModalTarget?.name || ""}
+        onClose={() => setShareModalTarget(null)}
+        onUpdated={({ collaborators, share_settings }) => {
+          const targetId = shareModalTarget?.id;
+          if (!targetId) return;
+          setProjects((prev) =>
+            prev.map((p) => (p.id === targetId ? { ...p, collaborators, share_settings } : p))
+          );
+          setOpenTabs((prev) =>
+            prev.map((t) => (t.id === targetId ? { ...t, collaborators, share_settings } : t))
+          );
+        }}
+      />
+
+      {/* =================================================================== */}
+      {/* LIVE COMMENTS DRAWER                                                */}
+      {/* =================================================================== */}
+      {activeProject && (
+        <StudioCommentsDrawer
+          open={commentsOpen}
+          projectId={activeProject.id}
+          comments={Array.isArray(activeProject.comments) ? activeProject.comments : []}
+          myRole={activeProjectRole}
+          myUserId={me?.user_id}
+          allowComments={activeProject.share_settings?.allow_comments !== false}
+          shareToken={activeShareTokenMapRef.current.get(activeProject.id) || null}
+          onCommentsChange={(nextComments) => {
+            setOpenTabs((tabs) =>
+              tabs.map((t) =>
+                t.id === activeProject.id
+                  ? { ...t, comments: nextComments, comments_count: nextComments.length }
+                  : t
+              )
+            );
+            setProjects((prev) =>
+              prev.map((p) =>
+                p.id === activeProject.id ? { ...p, comments_count: nextComments.length } : p
+              )
+            );
+          }}
+          onClose={() => setCommentsOpen(false)}
+        />
       )}
+
+      <FontLibraryModal
+        open={fontLibraryOpen}
+        onClose={() => {
+          setFontLibraryOpen(false);
+          setFontLibraryTargetId(null);
+        }}
+        selectedFont={
+          fontLibraryTargetId
+            ? (brandKit.fonts || []).find((f) => f.id === fontLibraryTargetId)?.family
+            : (brandKit.fonts || [])[0]?.family
+        }
+        onSelectFont={(family) => void handleApplyBrandFont(family, fontLibraryTargetId)}
+        actionLabel={fontLibraryTargetId ? "Pakai untuk Role Ini" : "Tambah ke Brand Kit"}
+      />
     </div>
   );
 }

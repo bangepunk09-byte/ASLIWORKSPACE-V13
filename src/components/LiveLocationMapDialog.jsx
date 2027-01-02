@@ -235,7 +235,7 @@ export function LiveLocationMapDialog({
                 onClick={onRefresh}
                 disabled={refreshing}
                 data-testid="map-dialog-refresh-btn"
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface hover:bg-surface2 px-3.5 text-xs font-semibold text-ink transition-colors disabled:opacity-60 cursor-pointer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface hover:bg-surface2 px-4 text-xs font-semibold text-ink transition-colors disabled:opacity-60 cursor-pointer"
               >
                 {refreshing ? (
                   <RefreshCw size={14} className="animate-spin text-brand" />
@@ -251,7 +251,7 @@ export function LiveLocationMapDialog({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="map-dialog-open-gmaps"
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand hover:opacity-95 px-4 text-xs font-semibold text-white transition-opacity ml-auto"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand hover:opacity-95 px-4 text-xs font-semibold text-white transition-opacity ml-auto"
               >
                 <span>{tr("common_map_open_gmaps", "Buka di Google Maps")}</span>
                 <ExternalLink size={13} />

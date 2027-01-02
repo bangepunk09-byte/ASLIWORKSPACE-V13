@@ -1631,14 +1631,14 @@ export function CheckpointPresetBar({
             <button
               type="button"
               onClick={closeBuilder}
-              className="h-8 rounded-lg border px-3 text-xs font-semibold text-sub hover:bg-surface2 cursor-pointer"
+              className="h-8 rounded-full border px-3.5 text-xs font-semibold text-sub hover:bg-surface2 cursor-pointer"
             >
               {tr("cp_tpl_cancel_btn", "Batal")}
             </button>
             <button
               type="button"
               onClick={handleSaveTemplate}
-              className="btn-accent h-8 rounded-lg px-3.5 text-xs font-semibold cursor-pointer"
+              className="btn-accent h-8 px-4 text-xs font-semibold cursor-pointer"
               data-testid="template-save-btn"
             >
               {editingTpl

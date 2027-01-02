@@ -915,7 +915,7 @@ function MobileNav({ openSearch, scrolled = false }) {
           <button
             type="button"
             onClick={openSearch}
-            className="btn-ghost flex h-10 w-10 items-center justify-center rounded-xl text-sub hover:text-ink"
+            className="btn-ghost flex h-10 w-10 items-center justify-center text-sub hover:text-ink"
             aria-label="Cari di Workspace"
             data-testid="mobile-search-btn"
           >
@@ -923,7 +923,7 @@ function MobileNav({ openSearch, scrolled = false }) {
           </button>
           <NavLink
             to={withRoom("/notifications")}
-            className="btn-ghost relative flex h-10 w-10 items-center justify-center rounded-xl text-sub hover:text-ink"
+            className="btn-ghost relative flex h-10 w-10 items-center justify-center text-sub hover:text-ink"
             aria-label="Notifikasi"
             data-testid="mobile-notifications-btn"
           >

@@ -1178,7 +1178,7 @@ export function PeopleAccess() {
                       type="button"
                       disabled={u.user_id === me?.user_id || !canManageTarget}
                       onClick={() => canManageTarget && handleDeleteClick(u)}
-                      className={`h-9 w-9 shrink-0 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`h-9 w-9 shrink-0 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                         u.user_id === me?.user_id || !canManageTarget
                           ? "text-slate-300 dark:text-slate-600 hover:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                           : "text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 dark:hover:border-rose-900/50"
@@ -1290,7 +1290,7 @@ export function PeopleAccess() {
               type="button"
               disabled={isDeleting}
               onClick={() => setDeleteTargetUser(null)}
-              className="h-10 px-4 rounded-xl border bg-surface hover:bg-surface2 text-xs font-semibold text-sub hover:text-ink transition-colors cursor-pointer"
+              className="h-10 px-4 rounded-full border bg-surface hover:bg-surface2 text-xs font-semibold text-sub hover:text-ink transition-colors cursor-pointer"
             >
               {tr("common_cancel", "Batal")}
             </button>
@@ -1298,7 +1298,7 @@ export function PeopleAccess() {
               type="button"
               disabled={isDeleting}
               onClick={handleConfirmDelete}
-              className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              className="h-10 px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               data-testid="confirm-delete-user-btn"
             >
               <Trash2 size={14} />
@@ -1325,7 +1325,7 @@ export function PeopleAccess() {
               <button
                 type="button"
                 onClick={() => setShowRecoveryKey(!showRecoveryKey)}
-                className="h-9 rounded-xl border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 flex items-center gap-1.5 cursor-pointer"
+                className="h-9 rounded-full border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 flex items-center gap-1.5 cursor-pointer"
                 data-testid="toggle-recovery-key-btn"
               >
                 {showRecoveryKey ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -1335,7 +1335,7 @@ export function PeopleAccess() {
                 type="button"
                 onClick={handleCopyRecoveryKey}
                 disabled={!recoveryKey}
-                className="h-9 rounded-xl border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="h-9 rounded-full border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 data-testid="copy-recovery-key-btn"
               >
                 {copiedRecoveryKey ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
@@ -1345,7 +1345,7 @@ export function PeopleAccess() {
                 type="button"
                 onClick={handleRegenerateRecoveryKey}
                 disabled={busyRecoveryKey}
-                className="h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-3 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="h-9 rounded-full bg-indigo-600 hover:bg-indigo-700 px-3.5 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 data-testid="regenerate-recovery-key-btn"
               >
                 <RefreshCw size={13} className={busyRecoveryKey ? "animate-spin" : ""} />
@@ -1420,14 +1420,14 @@ export function PeopleAccess() {
                   type="button"
                   disabled={busyResetPw}
                   onClick={() => setResetPwUser(null)}
-                  className="h-10 px-4 rounded-xl border bg-surface hover:bg-surface2 text-xs font-semibold text-sub hover:text-ink transition-colors cursor-pointer"
+                  className="h-10 px-4 rounded-full border bg-surface hover:bg-surface2 text-xs font-semibold text-sub hover:text-ink transition-colors cursor-pointer"
                 >
                   {tr("common_cancel", "Batal")}
                 </button>
                 <button
                   type="submit"
                   disabled={busyResetPw}
-                  className="h-10 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                  className="h-10 px-4 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                   data-testid="confirm-reset-pw-btn"
                 >
                   <KeyRound size={14} />
@@ -1754,7 +1754,7 @@ export function FeatureAccessAdmin() {
             type="button"
             onClick={() => setPipelineManagerOpen(true)}
             data-testid="admin-open-sales-pipeline-manager"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface2/60 px-3.5 text-xs font-bold text-ink transition-colors hover:border-brand/40 hover:bg-surface2 cursor-pointer"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface2/60 px-4 text-xs font-bold text-ink transition-colors hover:border-brand/40 hover:bg-surface2 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5 text-brand" />
             <span>{tr("admin_feat_sales_submenus_btn", "Kelola Sub-Menu Pipeline")}</span>
@@ -1776,7 +1776,7 @@ export function FeatureAccessAdmin() {
               )}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface2/50 p-1 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-full border border-border bg-surface2/50 p-1 shrink-0">
             {[
               { key: "all", label: tr("admin_feat_filter_all", "Semua"), count: humanUsers.length },
               { key: "hr", label: "HR & Karyawan", count: hrUsersCount },
@@ -1791,7 +1791,7 @@ export function FeatureAccessAdmin() {
                   type="button"
                   onClick={() => setFeatureAccessFilter(f.key)}
                   data-testid={`feature-access-filter-${f.key}`}
-                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
                     active
                       ? "bg-surface text-ink shadow-xs border border-border/80"
                       : "text-sub hover:text-ink"
@@ -1823,7 +1823,7 @@ export function FeatureAccessAdmin() {
                 setFeatureAccessFilter("all");
                 setFeatureAccessSearch("");
               }}
-              className="inline-flex h-8 items-center rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
             >
               {tr("common_reset_filter", "Reset Filter")}
             </button>
@@ -1882,7 +1882,7 @@ export function FeatureAccessAdmin() {
                                     ? `Klik untuk melepas akses ke ${p.name}`
                                     : `Klik untuk memberi akses ke ${p.name}`
                                 }
-                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                                   assigned
                                     ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/45 dark:text-emerald-300"
                                     : "border-border bg-surface2/60 text-sub hover:border-brand/40 hover:text-ink"
@@ -2457,14 +2457,14 @@ export function WeeklyReportCard() {
             <button
               type="button"
               onClick={() => setConfirmSendOpen(false)}
-              className="btn-ghost h-10 rounded-xl border px-4 text-xs font-semibold cursor-pointer"
+              className="btn-ghost h-10 border px-4 text-xs font-semibold cursor-pointer"
             >
               {tr("admin_cancel_btn", "Batal")}
             </button>
             <button
               type="button"
               onClick={executeSendWeeklyReport}
-              className="btn-accent h-10 rounded-xl px-4 text-xs font-bold cursor-pointer"
+              className="btn-accent h-10 px-5 text-xs font-bold cursor-pointer"
               data-testid="confirm-send-weekly-report-btn"
             >
               {tr("admin_report_confirm_send_btn", "Ya, Kirim Email Sekarang")}
@@ -3673,7 +3673,7 @@ export function AssistantBranding() {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading}
-              className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity disabled:opacity-50"
+              className="cursor-pointer rounded-full bg-brand px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity disabled:opacity-50"
               data-testid="upload-bot-avatar-btn"
             >
               {uploading ? tr("admin_uploading", "Mengunggah...") : tr("admin_assistant_upload_btn", "Ubah Foto Profil Bot")}
@@ -3708,7 +3708,7 @@ export function AssistantBranding() {
           type="button"
           onClick={save}
           disabled={saving || uploading}
-          className="btn-accent h-10 px-5 rounded-xl text-xs font-bold disabled:opacity-50"
+          className="btn-accent h-10 px-5 text-xs font-bold disabled:opacity-50"
           data-testid="assistant-save-btn"
         >
           {saving ? tr("admin_saving_short", "Menyimpan...") : tr("admin_assistant_save_btn", "Simpan Perubahan Assistant")}
@@ -4621,7 +4621,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
             <button
               type="submit"
               disabled={saving}
-              className="btn-accent h-10 px-5 rounded-xl text-xs font-bold disabled:opacity-50 cursor-pointer"
+              className="btn-accent h-10 px-5 text-xs font-bold disabled:opacity-50 cursor-pointer"
               data-testid="marketplace-config-save-btn"
             >
               {saving ? tr("admin_saving_short", "Menyimpan...") : tr("admin_mkt_save_btn", "Simpan Pengaturan Marketplace")}

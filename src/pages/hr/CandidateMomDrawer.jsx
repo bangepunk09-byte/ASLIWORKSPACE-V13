@@ -1185,14 +1185,14 @@ export default function CandidateMomDrawer({
               <button
                 type="button"
                 onClick={() => setShareMomOpen(false)}
-                className="h-9 rounded-xl border bg-surface px-4 text-xs font-bold text-sub cursor-pointer"
+                className="h-9 rounded-full border bg-surface px-4 text-xs font-bold text-sub cursor-pointer"
               >
                 {t("common_cancel", "Batal")}
               </button>
               <button
                 type="submit"
                 disabled={sendingMom || (shareTargetType === "group" ? !shareGroupId : !shareUserId)}
-                className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
                 data-testid="confirm-send-mom-btn"
               >
                 <Send size={13} />

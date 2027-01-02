@@ -364,7 +364,7 @@ export default function PortraitCropperModal({
             type="button"
             disabled={saving}
             onClick={() => onOpenChange(false)}
-            className="h-9 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer disabled:opacity-50"
+            className="h-9 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer disabled:opacity-50"
           >
             Batal
           </button>
@@ -372,7 +372,7 @@ export default function PortraitCropperModal({
             type="button"
             disabled={saving || !imgMeta}
             onClick={handleSave}
-            className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold cursor-pointer disabled:opacity-50"
+            className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold cursor-pointer disabled:opacity-50"
             data-testid="portrait-cropper-save-btn"
           >
             {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}

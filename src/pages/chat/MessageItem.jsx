@@ -11,6 +11,7 @@ import { Avatar, StatusBadge, PriorityBadge, fmtTime, ImageLightbox, VerifiedBad
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { AppSelect } from "../../components/ui/select";
+import HoldToConfirmButton from "../../components/ui/HoldToConfirmButton";
 import PollCard from "./PollCard";
 import ApprovalRequestCard from "./ApprovalRequestCard";
 import AssistantReportCard, { detectAssistantReport } from "./AssistantReportCard";
@@ -894,14 +895,30 @@ const AccessRequestCard = memo(function AccessRequestCard({ m }) {
                 </div>
               )}
               <div className="grid grid-cols-2 gap-2">
-                <button
-                  disabled={busy}
-                  onClick={handleApprove}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-xl font-bold text-xs text-white shadow-xs disabled:opacity-50 transition-colors ${isDeleteReq ? "bg-rose-600 hover:bg-rose-700" : isPasswordReset ? "bg-indigo-600 hover:bg-indigo-700" : "bg-emerald-600 hover:bg-emerald-700"}`}
-                  data-testid={`approve-access-btn-${req.id}`}
-                >
-                  {isDeleteReq ? tr("chat_access_approve_del", "Approve Hapus") : isPasswordReset ? tr("chat_access_approve_pw", "Approve Reset") : tr("chat_access_approve_login", "Approve Akses")}
-                </button>
+                {isDeleteReq ? (
+                  <HoldToConfirmButton
+                    tone="danger"
+                    holdDurationMs={900}
+                    busy={busy}
+                    disabled={busy}
+                    onConfirm={handleApprove}
+                    holdLabel="Tahan..."
+                    title="Setujui penghapusan employee"
+                    className="flex h-9 items-center justify-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 font-bold text-xs text-white shadow-xs disabled:opacity-50 transition-colors cursor-pointer"
+                    data-testid={`approve-access-btn-${req.id}`}
+                  >
+                    {tr("chat_access_approve_del", "Approve Hapus")}
+                  </HoldToConfirmButton>
+                ) : (
+                  <button
+                    disabled={busy}
+                    onClick={handleApprove}
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-xl font-bold text-xs text-white shadow-xs disabled:opacity-50 transition-colors ${isPasswordReset ? "bg-indigo-600 hover:bg-indigo-700" : "bg-emerald-600 hover:bg-emerald-700"}`}
+                    data-testid={`approve-access-btn-${req.id}`}
+                  >
+                    {isPasswordReset ? tr("chat_access_approve_pw", "Approve Reset") : tr("chat_access_approve_login", "Approve Akses")}
+                  </button>
+                )}
                 <button
                   disabled={busy}
                   onClick={handleReject}

@@ -25,12 +25,13 @@ import {
 } from "lucide-react";
 import { AppSelect } from "../../../components/ui/select";
 import {
-  STUDIO_FONTS,
   isSafeLinkUrl,
   uid,
   type DocumentProjectData,
   type StudioAsset,
 } from "../studioTypes";
+import FontPickerDropdown from "../components/FontPickerDropdown";
+import { ensureStudioFontLoaded } from "../fontLibrary";
 import {
   exportDocumentToDocx,
   exportDocumentToHtml,
@@ -83,6 +84,12 @@ export default function DocumentEditor({
       setActivePageId(data.pages[0].id);
     }
   }, [data.pages, activePageId]);
+
+  useEffect(() => {
+    if (data.defaultFont) {
+      ensureStudioFontLoaded(data.defaultFont);
+    }
+  }, [data.defaultFont]);
 
   // Extract Document Outline (H1/H2/H3) & Word/Char Stats
   const { outline, wordCount, charCount } = useMemo(() => {
@@ -231,14 +238,15 @@ export default function DocumentEditor({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Rich Formatting Toolbar */}
         <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-[#151C2C]">
-          <AppSelect
+          <FontPickerDropdown
             value={data.defaultFont}
-            onValueChange={(v) => {
+            onChange={(v) => {
+              ensureStudioFontLoaded(v);
               onChange({ ...data, defaultFont: v });
               execCmd("fontName", v);
             }}
-            options={STUDIO_FONTS.map((f) => ({ value: f, label: f }))}
-            className="h-7 w-36 text-xs"
+            className="!h-7 w-44 text-xs"
+            ariaLabel="Font Dokumen"
           />
           <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" />
           <button type="button" onClick={() => execCmd("formatBlock", "H1")} className="flex h-7 w-7 items-center justify-center rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" title="Heading 1"><Heading1 size={14} /></button>

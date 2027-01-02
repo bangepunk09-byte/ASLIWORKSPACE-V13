@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import DOMPurify from "dompurify";
 import {
   AlignCenter,
@@ -45,12 +46,14 @@ import {
   Layers2,
   LayoutGrid,
   LayoutTemplate,
+  Lightbulb,
   Link2,
   Link2Off,
   Loader2,
   Lock,
   Maximize2,
   Menu,
+  MessageSquare,
   Minus,
   MousePointer2,
   Palette,
@@ -62,6 +65,7 @@ import {
   RotateCcw,
   Scissors,
   Search,
+  Share2,
   ShieldCheck,
   Sliders,
   Sparkles,
@@ -85,9 +89,12 @@ import {
   DEFAULT_PHOTO_BASIC,
   DEFAULT_PHOTO_COLOR,
   DEFAULT_PHOTO_FILTERS,
+  DEFAULT_PHOTO_HARMONIZE,
+  DEFAULT_PHOTO_RELIGHT,
   uid,
   type AiStatusInfo,
   type Artboard,
+  type BackdropColorProfile,
   type BrandKit,
   type FillStyle,
   type GraphicNode,
@@ -95,6 +102,8 @@ import {
   type GraphicProjectData,
   type PathPoint,
   type StudioAsset,
+  type StudioPresenceUser,
+  type StudioRole,
 } from "../studioTypes";
 import { exportGraphicArtboards, triggerDownload } from "../studioExporters";
 import { createSampleStudioPhotoDataUrl } from "../studioTemplatesData";
@@ -113,8 +122,11 @@ import {
 import AdjustedImageNodeView from "./AdjustedImageNodeView";
 import StudioColorPicker from "../components/StudioColorPicker";
 import { AdjustTabInspector, type RetouchToolId } from "./PhotoInspectorPanel";
+import type { BgRemovalOptions } from "./bgRemovalEngine";
+import { sampleArtboardBackdropForNode } from "./harmonizeRelightEngine";
 import { smartExpandImageCanvas, smartRemoveBackgroundCanvas } from "./photoPixelEngine";
 import FontPickerDropdown from "../components/FontPickerDropdown";
+import { ensureStudioFontLoaded } from "../fontLibrary";
 import IconPackBrowser from "../components/IconPackBrowser";
 import ShapePackBrowser from "../components/ShapePackBrowser";
 import PatternPackBrowser from "../components/PatternPackBrowser";
@@ -183,6 +195,58 @@ export interface GraphicDesignEditorProps {
   onSwitchProjectTab?: (id: string) => void;
   onCloseProjectTab?: (id: string) => void;
   onNewProjectTab?: () => void;
+  myRole?: StudioRole;
+  collabStatus?: "idle" | "connecting" | "connected" | "reconnecting";
+  presence?: StudioPresenceUser[];
+  remoteCursors?: Map<string, StudioPresenceUser>;
+  myClientId?: string | null;
+  onCursorMove?: (payload: {
+    x: number | null;
+    y: number | null;
+    artboardId?: string | null;
+    selectedIds?: string[];
+    editingNodeId?: string | null;
+  }) => void;
+  onOpenShareModal?: () => void;
+  onOpenComments?: () => void;
+  commentsCount?: number;
+  onSelectionChange?: (selectedIds: string[], editingNodeId: string | null) => void;
+}
+
+function PresenceAvatarChip({
+  name,
+  avatarUrl,
+  color,
+  title,
+}: {
+  name?: string;
+  avatarUrl?: string | null;
+  color: string;
+  title: string;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
+  const av = avatarUrl ? fileUrl(avatarUrl) : "";
+  return (
+    <div
+      title={title}
+      className="relative flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-brand/10 text-[10.5px] font-bold text-ink shadow-xs ring-2 select-none"
+      style={{ borderColor: color, boxShadow: `0 0 0 2px ${color}` }}
+    >
+      {av && !imgFailed ? (
+        <img
+          src={av}
+          alt={name || ""}
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        (name || "U").trim().charAt(0).toUpperCase()
+      )}
+    </div>
+  );
 }
 
 function cssFill(fill?: FillStyle): string {
@@ -666,7 +730,18 @@ export default function GraphicDesignEditor({
   onSwitchProjectTab,
   onCloseProjectTab,
   onNewProjectTab,
+  myRole = "owner",
+  collabStatus = "idle",
+  presence = [],
+  remoteCursors,
+  myClientId = null,
+  onCursorMove,
+  onOpenShareModal,
+  onOpenComments,
+  commentsCount = 0,
+  onSelectionChange,
 }: GraphicDesignEditorProps) {
+  const isReadOnly = myRole === "viewer" || myRole === "commenter";
   const safeData: GraphicProjectData = useMemo(() => {
     const artboards =
       Array.isArray(data?.artboards) && data.artboards.length > 0
@@ -701,7 +776,7 @@ export default function GraphicDesignEditor({
         ? "layers"
         : "design"
   );
-  const [photoSubMode, setPhotoSubMode] = useState<"basic" | "professional" | "retouching">(() =>
+  const [photoSubMode, setPhotoSubMode] = useState<"basic" | "professional" | "studio" | "retouching">(() =>
     initialRightTab === "retouch" ? "retouching" : "basic"
   );
 
@@ -735,6 +810,25 @@ export default function GraphicDesignEditor({
     };
   }, []);
 
+  // Ensure any non-Google fonts (Fontshare, Open Foundry, etc.) used in loaded project load automatically
+  const usedFontFamiliesKey = useMemo(() => {
+    const set = new Set<string>();
+    for (const n of safeData.nodes) {
+      if (n.type === "text" && n.fontFamily) set.add(n.fontFamily);
+    }
+    for (const bf of brandKit.fonts || []) {
+      if (bf.family) set.add(bf.family);
+    }
+    return Array.from(set).sort().join("|");
+  }, [safeData.nodes, brandKit.fonts]);
+
+  useEffect(() => {
+    if (!usedFontFamiliesKey) return;
+    for (const fam of usedFontFamiliesKey.split("|")) {
+      if (fam) ensureStudioFontLoaded(fam);
+    }
+  }, [usedFontFamiliesKey]);
+
   // Canvas Pan, Marquee Selection & Spacebar
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [spacePressed, setSpacePressed] = useState(false);
@@ -763,7 +857,7 @@ export default function GraphicDesignEditor({
   const [brushHardness, setBrushHardness] = useState(65);
   const [brushColor, setBrushColor] = useState("#FF5364");
   const [cloneSource, setCloneSource] = useState<{ x: number; y: number } | null>(null);
-  const [aiBusy, setAiBusy] = useState<"remove_bg" | "expand" | null>(null);
+  const [aiBusy, setAiBusy] = useState<"remove_bg" | "expand" | "harmonize" | null>(null);
 
   // Left Drawer Filters & Custom Frame Inputs
   const [elementsSubTab, setElementsSubTab] = useState<"uiux" | "icons" | "shapes" | "patterns">("uiux");
@@ -1014,12 +1108,25 @@ export default function GraphicDesignEditor({
     return () => clearTimeout(t);
   }, [fitArtboardToScreen, safeData.artboards]);
 
+  // Notify collab hub about local selection & text editing (prevents remote overwrites on active nodes)
+  useEffect(() => {
+    onSelectionChange?.(selectedIds, editingTextId);
+    onCursorMove?.({
+      x: null,
+      y: null,
+      artboardId: activeArtboardId || null,
+      selectedIds,
+      editingNodeId: editingTextId,
+    });
+  }, [selectedIds, editingTextId, activeArtboardId, onSelectionChange, onCursorMove]);
+
   // Mutators
   const commit = useCallback(
     (next: GraphicProjectData) => {
+      if (isReadOnly) return;
       onChange(next);
     },
-    [onChange]
+    [onChange, isReadOnly]
   );
 
   const updateNodes = useCallback(
@@ -1032,6 +1139,9 @@ export default function GraphicDesignEditor({
   const updateSelectedNode = useCallback(
     (patch: Partial<GraphicNode>) => {
       if (!primarySelectedNode) return;
+      if (patch.fontFamily) {
+        ensureStudioFontLoaded(patch.fontFamily);
+      }
       updateNodes((nodes) => nodes.map((n) => (n.id === primarySelectedNode.id ? { ...n, ...patch } : n)));
     },
     [primarySelectedNode, updateNodes]
@@ -1937,20 +2047,29 @@ export default function GraphicDesignEditor({
       el.src = src;
     });
 
-  // AI Photo Actions (Remove Background & Expand Image)
+  // AI Photo Actions (10x Remove Background, Adobe-style Harmonize & Expand Image)
   const runAiRemoveBg = useCallback(
-    async (sensitivity = 34) => {
+    async (options: BgRemovalOptions | number = 38) => {
       if (!activeImageNode) return;
-      const src = activeImageNode.retouchedSrc || activeImageNode.src;
-      if (!src) return;
+      const baseSrc = activeImageNode.originalSrc || activeImageNode.src;
+      if (!baseSrc) return;
       setAiBusy("remove_bg");
       try {
-        const imgEl = await loadHtmlImage(src);
-        const res = smartRemoveBackgroundCanvas(imgEl, sensitivity);
+        await new Promise((r) => setTimeout(r, 18));
+        const resolvedSrc =
+          baseSrc.startsWith("data:") || baseSrc.startsWith("blob:") || baseSrc.startsWith("http")
+            ? baseSrc
+            : fileUrl(baseSrc);
+        const imgEl = await loadHtmlImage(resolvedSrc);
+        const res = smartRemoveBackgroundCanvas(imgEl, options);
         updateNodes((nodes) =>
-          nodes.map((n) => (n.id === activeImageNode.id ? { ...n, retouchedSrc: res.dataUrl } : n))
+          nodes.map((n) =>
+            n.id === activeImageNode.id
+              ? { ...n, originalSrc: n.originalSrc || n.src, retouchedSrc: res.dataUrl }
+              : n
+          )
         );
-        toast.success("Background foto berhasil dihapus");
+        toast.success("Background berhasil dihapus dengan presisi Alpha Matting");
       } catch (err: any) {
         toast.error(err?.message || "Gagal menghapus background");
       } finally {
@@ -1958,6 +2077,48 @@ export default function GraphicDesignEditor({
       }
     },
     [activeImageNode, updateNodes]
+  );
+
+  const runHarmonize = useCallback(
+    async (customProfile?: BackdropColorProfile) => {
+      if (!activeImageNode) return;
+      setAiBusy("harmonize");
+      try {
+        const profile =
+          customProfile ||
+          (await sampleArtboardBackdropForNode(activeArtboard, safeData.nodes, activeImageNode));
+        const prevHarmonize = {
+          ...DEFAULT_PHOTO_HARMONIZE,
+          ...(activeImageNode.harmonize || {}),
+        };
+        updateNodes((nodes) =>
+          nodes.map((n) =>
+            n.id === activeImageNode.id
+              ? {
+                  ...n,
+                  harmonize: {
+                    ...prevHarmonize,
+                    enabled: true,
+                    backdropProfile: profile,
+                  },
+                }
+              : n
+          )
+        );
+        setInspectorTab("photo");
+        setPhotoSubMode("studio");
+        toast.success(
+          customProfile
+            ? `Foto di-harmonize ke suasana ${customProfile.label || "pilihan"}`
+            : `Warna, tone & edge light-wrap diselaraskan ke ${activeArtboard.name}`
+        );
+      } catch (err: any) {
+        toast.error(err?.message || "Gagal melakukan harmonize dengan background");
+      } finally {
+        setAiBusy(null);
+      }
+    },
+    [activeImageNode, activeArtboard, safeData.nodes, updateNodes]
   );
 
   const runAiExpand = useCallback(
@@ -3301,28 +3462,95 @@ export default function GraphicDesignEditor({
             )}
           </div>
 
-          {/* Right: Undo, Redo, Preview ▶, Primary CTA Ekspor + Unified Studio Switcher */}
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={!canUndo}
-              onClick={onUndo}
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-sub hover:bg-surface2 hover:text-ink disabled:opacity-30 cursor-pointer"
-              title="Undo (Ctrl+Z)"
-            >
-              <Undo2 size={15} />
-            </button>
-            <button
-              type="button"
-              disabled={!canRedo}
-              onClick={onRedo}
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-sub hover:bg-surface2 hover:text-ink disabled:opacity-30 cursor-pointer"
-              title="Redo (Ctrl+Y)"
-            >
-              <Redo2 size={15} />
-            </button>
+          {/* Right: Presence Avatars, Comments, Share, Undo, Redo, Preview ▶, Primary CTA Ekspor + Unified Studio Switcher */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* Live Collaborator Avatars */}
+            {presence.length > 0 && (
+              <div className="hidden items-center sm:flex" title={`${presence.length} kolaborator aktif`}>
+                {collabStatus === "reconnecting" && (
+                  <span className="mr-2 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-600">
+                    Menyambung ulang...
+                  </span>
+                )}
+                <div className="flex -space-x-2">
+                  {presence.slice(0, 5).map((u) => {
+                    const isSelf = myClientId && u.client_id === myClientId;
+                    const roleTxt =
+                      u.role === "owner"
+                        ? "Pemilik"
+                        : u.role === "editor"
+                          ? "Editor"
+                          : u.role === "commenter"
+                            ? "Komentator"
+                            : "Hanya Lihat";
+                    return (
+                      <PresenceAvatarChip
+                        key={u.client_id}
+                        name={u.name}
+                        avatarUrl={u.avatar_url}
+                        color={u.color}
+                        title={`${u.name}${isSelf ? " (Anda)" : ""} · ${roleTxt}`}
+                      />
+                    );
+                  })}
+                  {presence.length > 5 && (
+                    <div className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface2 text-[10px] font-bold text-sub ring-2 ring-surface">
+                      +{presence.length - 5}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
-            <div className="mx-0.5 h-5 w-px bg-border" />
+            {onOpenComments && (
+              <button
+                type="button"
+                onClick={onOpenComments}
+                className="relative flex h-9 items-center gap-1 rounded-xl border border-border bg-surface px-2.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+                title="Komentar"
+              >
+                <MessageSquare size={14} />
+                {commentsCount > 0 && (
+                  <span className="font-mono text-[11px] tabular-nums">{commentsCount}</span>
+                )}
+              </button>
+            )}
+
+            {onOpenShareModal && (
+              <button
+                type="button"
+                onClick={onOpenShareModal}
+                className="flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                title="Bagikan Desain"
+              >
+                <Share2 size={13} />
+                <span className="hidden md:inline">Bagikan</span>
+              </button>
+            )}
+
+            {!isReadOnly && (
+              <>
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-sub hover:bg-surface2 hover:text-ink disabled:opacity-30 cursor-pointer"
+                  title="Undo (Ctrl+Z)"
+                >
+                  <Undo2 size={15} />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-sub hover:bg-surface2 hover:text-ink disabled:opacity-30 cursor-pointer"
+                  title="Redo (Ctrl+Y)"
+                >
+                  <Redo2 size={15} />
+                </button>
+                <div className="mx-0.5 h-5 w-px bg-border" />
+              </>
+            )}
 
             <button
               type="button"
@@ -3376,6 +3604,29 @@ export default function GraphicDesignEditor({
                 }
               : undefined
           }
+          onPointerMove={(e) => {
+            if (!onCursorMove || !viewportRef.current) return;
+            const rect = viewportRef.current.getBoundingClientRect();
+            const wx = (e.clientX - rect.left - pan.x) / Math.max(0.05, zoom);
+            const wy = (e.clientY - rect.top - pan.y) / Math.max(0.05, zoom);
+            onCursorMove({
+              x: wx,
+              y: wy,
+              artboardId: activeArtboardId || null,
+              selectedIds,
+              editingNodeId: editingTextId,
+            });
+          }}
+          onPointerLeave={() => {
+            if (!onCursorMove) return;
+            onCursorMove({
+              x: null,
+              y: null,
+              artboardId: activeArtboardId || null,
+              selectedIds,
+              editingNodeId: editingTextId,
+            });
+          }}
           onPointerDown={(e) => {
             setContextMenu(null);
             setOpenDropdown(null);
@@ -3386,7 +3637,7 @@ export default function GraphicDesignEditor({
               return;
             }
             if (e.button === 0 && e.target === e.currentTarget) {
-              if (activeTool === "select") {
+              if (activeTool === "select" && !isReadOnly) {
                 startMarqueeSelection(e);
               } else {
                 setSelectedIds([]);
@@ -3396,6 +3647,26 @@ export default function GraphicDesignEditor({
             }
           }}
         >
+          {/* Read-only / Commenter role banner */}
+          {isReadOnly && (
+            <div className="pointer-events-auto absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface/95 px-4 py-1.5 text-[11.5px] font-semibold text-ink shadow-md backdrop-blur-md">
+              <Eye size={13} className="text-brand" />
+              <span>
+                {myRole === "commenter"
+                  ? "Mode Komentar — Anda dapat meninjau & menambahkan komentar pada desain ini."
+                  : "Hanya Lihat — Anda tidak dapat mengubah desain ini."}
+              </span>
+              {myRole === "commenter" && onOpenComments && (
+                <button
+                  type="button"
+                  onClick={onOpenComments}
+                  className="ml-1 rounded-full bg-brand px-2.5 py-0.5 text-[10.5px] font-semibold text-white hover:bg-brand/90 cursor-pointer"
+                >
+                  Komentar
+                </button>
+              )}
+            </div>
+          )}
           {/* Native-Resolution Vector World Layer (No GPU Bitmap Scale Blur!) */}
           <div
             style={{
@@ -3842,6 +4113,73 @@ export default function GraphicDesignEditor({
                 </div>
               );
             })}
+
+            {/* Remote Collaborators' Selection Outlines & Live Cursors */}
+            {remoteCursors &&
+              remoteCursors.size > 0 &&
+              Array.from(remoteCursors.values()).map((rc) => {
+                const selectedNodes = (rc.selectedIds || [])
+                  .map((nid) => {
+                    const nd = safeData.nodes.find((n) => n.id === nid);
+                    if (!nd) return null;
+                    const ab = safeData.artboards.find((a) => a.id === nd.artboardId);
+                    if (!ab) return null;
+                    return { nd, ab };
+                  })
+                  .filter(Boolean) as Array<{ nd: GraphicNode; ab: Artboard }>;
+
+                return (
+                  <React.Fragment key={rc.client_id}>
+                    {selectedNodes.map(({ nd, ab }) => (
+                      <div
+                        key={`${rc.client_id}_sel_${nd.id}`}
+                        className="pointer-events-none absolute z-30 rounded-[2px]"
+                        style={{
+                          left: (ab.x + nd.x) * zoom - 2,
+                          top: (ab.y + nd.y) * zoom - 2,
+                          width: Math.max(2, nd.width * zoom + 4),
+                          height: Math.max(2, nd.height * zoom + 4),
+                          border: `1.5px solid ${rc.color}`,
+                          boxShadow: `0 0 0 1px rgba(255,255,255,0.45)`,
+                        }}
+                      >
+                        <div
+                          className="absolute -top-5 left-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[9.5px] font-bold text-white shadow-sm"
+                          style={{ backgroundColor: rc.color }}
+                        >
+                          {rc.name}
+                        </div>
+                      </div>
+                    ))}
+                    {typeof rc.x === "number" && typeof rc.y === "number" && (
+                      <div
+                        className="pointer-events-none absolute z-50 transition-transform duration-[55ms] ease-out"
+                        style={{
+                          left: 0,
+                          top: 0,
+                          transform: `translate(${rc.x * zoom}px, ${rc.y * zoom}px)`,
+                        }}
+                      >
+                        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" className="drop-shadow-md">
+                          <path
+                            d="M3 2L16.5 9.2L10.3 10.7L8.4 17L3 2Z"
+                            fill={rc.color}
+                            stroke="#FFFFFF"
+                            strokeWidth="1.5"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <div
+                          className="ml-3 -mt-1 inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold text-white shadow-md"
+                          style={{ backgroundColor: rc.color }}
+                        >
+                          {rc.name}
+                        </div>
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
           </div>
 
           {/* Live Marquee / Rubber-Band Multi-Selection Rectangle */}
@@ -3921,6 +4259,38 @@ export default function GraphicDesignEditor({
               type="button"
               onClick={() => {
                 setInspectorTab("photo");
+                setPhotoSubMode("studio");
+                if (!activeImageNode.relight?.enabled) {
+                  updateSelectedNode({
+                    relight: { ...DEFAULT_PHOTO_RELIGHT, ...(activeImageNode.relight || {}), enabled: true },
+                  });
+                }
+              }}
+              className={`flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold cursor-pointer ${
+                activeImageNode.relight?.enabled
+                  ? "bg-[#FF5364] text-white"
+                  : "text-ink hover:bg-surface2"
+              }`}
+            >
+              <Lightbulb size={12} /> Relight
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(aiBusy)}
+              onClick={() => runHarmonize()}
+              className={`flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-40 cursor-pointer ${
+                activeImageNode.harmonize?.enabled
+                  ? "bg-[#FF5364] text-white"
+                  : "text-ink hover:bg-surface2"
+              }`}
+            >
+              {aiBusy === "harmonize" ? <Loader2 size={12} className="animate-spin" /> : <Layers2 size={12} />}
+              Harmonize
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInspectorTab("photo");
                 setPhotoSubMode("retouching");
               }}
               className={`flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold cursor-pointer ${
@@ -3935,7 +4305,7 @@ export default function GraphicDesignEditor({
             <button
               type="button"
               disabled={Boolean(aiBusy)}
-              onClick={() => runAiRemoveBg(34)}
+              onClick={() => runAiRemoveBg({ mode: "auto", sensitivity: 38 })}
               className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold text-ink hover:bg-surface2 hover:text-ink disabled:opacity-40 cursor-pointer"
             >
               {aiBusy === "remove_bg" ? <Loader2 size={12} className="animate-spin" /> : <Scissors size={12} className="text-[#FF5364]" />}
@@ -6151,6 +6521,7 @@ export default function GraphicDesignEditor({
                 aiStatus={aiStatus}
                 onRunAiRemoveBg={runAiRemoveBg}
                 onRunAiExpand={runAiExpand}
+                onRunHarmonize={runHarmonize}
                 aiBusy={aiBusy}
               />
             )}
@@ -6517,15 +6888,27 @@ export default function GraphicDesignEditor({
       {/* =================================================================== */}
       {/* EXPORT MODAL (Triggered by Top-Right Ekspor Button)                 */}
       {/* =================================================================== */}
-      {exportModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={onCloseExportModal}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 text-ink shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {exportModalOpen && (
+          <motion.div
+            key="studio-export-backdrop"
+            role="dialog"
+            aria-modal="true"
+            data-motion-dialog="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: 0.18, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ opacity: 0, pointerEvents: "none", transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] } }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/48 p-4 backdrop-blur-[2px]"
+            onClick={onCloseExportModal}
           >
+            <motion.div
+              key="studio-export-card"
+              initial={{ opacity: 0, y: 8, scale: 0.972 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.21, ease: [0.22, 1, 0.36, 1] } }}
+              exit={{ opacity: 0, y: 4, scale: 0.976, transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] } }}
+              className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 text-ink shadow-2xl will-change-transform"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-ink">Ekspor Desain</h3>
@@ -6651,18 +7034,27 @@ export default function GraphicDesignEditor({
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* =================================================================== */}
       {/* FULLSCREEN PREVIEW MODAL (▶)                                        */}
       {/* =================================================================== */}
-      {previewOpen && (
-        <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0D0E12] p-6"
-          onClick={() => setPreviewOpen(false)}
-        >
+      <AnimatePresence>
+        {previewOpen && (
+          <motion.div
+            key="studio-preview-backdrop"
+            role="dialog"
+            aria-modal="true"
+            data-motion-dialog="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: 0.18, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ opacity: 0, pointerEvents: "none", transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] } }}
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0D0E12] p-6"
+            onClick={() => setPreviewOpen(false)}
+          >
           <div className="mb-4 flex w-full max-w-4xl items-center justify-between" onClick={(e) => e.stopPropagation()}>
             <span className="text-sm font-semibold text-white">
               Preview — {activeArtboard.name} ({activeArtboard.width}×{activeArtboard.height})
@@ -6767,21 +7159,34 @@ export default function GraphicDesignEditor({
               ))}
             </div>
           )}
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* =================================================================== */}
       {/* KEYBOARD SHORTCUTS MODAL                                            */}
       {/* =================================================================== */}
-      {shortcutsModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => setShortcutsModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {shortcutsModalOpen && (
+          <motion.div
+            key="studio-shortcuts-backdrop"
+            role="dialog"
+            aria-modal="true"
+            data-motion-dialog="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: 0.18, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ opacity: 0, pointerEvents: "none", transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] } }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/48 p-4 backdrop-blur-[2px]"
+            onClick={() => setShortcutsModalOpen(false)}
           >
+            <motion.div
+              key="studio-shortcuts-card"
+              initial={{ opacity: 0, y: 8, scale: 0.972 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.21, ease: [0.22, 1, 0.36, 1] } }}
+              exit={{ opacity: 0, y: 4, scale: 0.976, transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] } }}
+              className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl will-change-transform"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="mb-4 flex items-center justify-between">
               <span className="text-sm font-semibold text-ink">Pintasan Keyboard aslistudio</span>
               <button
@@ -6817,9 +7222,10 @@ export default function GraphicDesignEditor({
                 </div>
               ))}
             </div>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

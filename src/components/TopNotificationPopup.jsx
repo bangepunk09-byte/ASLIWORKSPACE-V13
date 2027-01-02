@@ -258,7 +258,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
               <button
                 disabled={busy}
                 onClick={handleReject}
-                className="h-8 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-3 text-xs font-bold text-rose-600 hover:bg-rose-100 transition-colors disabled:opacity-50 cursor-pointer"
+                className="h-8 rounded-full border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-3.5 text-xs font-bold text-rose-600 hover:bg-rose-100 transition-colors disabled:opacity-50 cursor-pointer"
                 data-testid="notif-quick-reject-btn"
               >
                 {tr("notif_popup_reject", "Tolak")}
@@ -266,7 +266,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
               <button
                 disabled={busy}
                 onClick={handleApprove}
-                className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                className="h-8 rounded-full bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                 data-testid="notif-quick-approve-btn"
               >
                 {isPasswordReset ? tr("notif_popup_approve_reset", "Approve Reset") : isDeleteUser ? tr("notif_popup_approve_delete", "Approve Hapus") : tr("notif_popup_approve_access", "Approve Akses")}
@@ -285,7 +285,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
               <button
                 disabled={busy}
                 onClick={() => handleGroupJoinDecision(false)}
-                className="h-8 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-3 text-xs font-bold text-rose-600 hover:bg-rose-100 transition-colors disabled:opacity-50 cursor-pointer"
+                className="h-8 rounded-full border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-3.5 text-xs font-bold text-rose-600 hover:bg-rose-100 transition-colors disabled:opacity-50 cursor-pointer"
                 data-testid="notif-group-reject-btn"
               >
                 {tr("notif_popup_reject", "Tolak")}
@@ -293,7 +293,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
               <button
                 disabled={busy}
                 onClick={() => handleGroupJoinDecision(true)}
-                className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                className="h-8 rounded-full bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                 data-testid="notif-group-approve-btn"
               >
                 {tr("notif_popup_approve", "Approve")}
@@ -312,7 +312,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
               <button
                 disabled={busy}
                 onClick={() => handleGroupInviteDecision(false)}
-                className="h-8 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-3 text-xs font-bold text-rose-600 hover:bg-rose-100 transition-colors disabled:opacity-50 cursor-pointer"
+                className="h-8 rounded-full border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-3.5 text-xs font-bold text-rose-600 hover:bg-rose-100 transition-colors disabled:opacity-50 cursor-pointer"
                 data-testid="notif-group-invite-decline-btn"
               >
                 {tr("notif_popup_reject", "Tolak")}
@@ -320,7 +320,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
               <button
                 disabled={busy}
                 onClick={() => handleGroupInviteDecision(true)}
-                className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                className="h-8 rounded-full bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                 data-testid="notif-group-invite-accept-btn"
               >
                 {tr("notif_popup_accept_invite", "Terima Undangan")}
@@ -339,7 +339,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
               <button
                 disabled={busy}
                 onClick={() => handleArchiveDeleteDecision("reject")}
-                className="h-8 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-3 text-xs font-bold text-rose-600 hover:bg-rose-100 transition-colors disabled:opacity-50 cursor-pointer"
+                className="h-8 rounded-full border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-3.5 text-xs font-bold text-rose-600 hover:bg-rose-100 transition-colors disabled:opacity-50 cursor-pointer"
                 data-testid="notif-archive-reject-btn"
               >
                 {tr("notif_popup_reject", "Tolak")}
@@ -347,7 +347,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
               <button
                 disabled={busy}
                 onClick={() => handleArchiveDeleteDecision("approve")}
-                className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                className="h-8 rounded-full bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                 data-testid="notif-archive-approve-btn"
               >
                 {tr("notif_popup_approve_delete", "Approve Hapus")}
@@ -366,7 +366,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
                     setReplyOpen(true);
                     setPaused(true);
                   }}
-                  className="flex h-8 items-center gap-1.5 rounded-xl bg-surface2 px-3 text-xs font-semibold text-brand hover:bg-brand/10 transition-colors cursor-pointer"
+                  className="flex h-8 items-center gap-1.5 rounded-full bg-surface2 px-3.5 text-xs font-semibold text-brand hover:bg-brand/10 transition-colors cursor-pointer"
                   data-testid="notif-quick-reply-toggle"
                 >
                   <MessageCircle size={13} /> {tr("notif_popup_quick_reply", "Balas Chat Cepat")}
@@ -396,7 +396,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
                 <button
                   type="submit"
                   disabled={busy || !replyText.trim()}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white font-bold disabled:opacity-50 hover:bg-brand/90 transition-colors cursor-pointer"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-white font-bold disabled:opacity-50 hover:bg-brand/90 transition-colors cursor-pointer"
                   data-testid="notif-send-reply-btn"
                 >
                   <Send size={14} />
@@ -414,7 +414,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
                 navigate(`/tasks?task=${task_id}`);
                 onClose();
               }}
-              className="h-8 rounded-xl bg-brand text-white px-3 text-xs font-bold shadow-xs hover:bg-brand/90 transition-colors cursor-pointer"
+              className="h-8 rounded-full bg-brand text-white px-3.5 text-xs font-bold shadow-xs hover:bg-brand/90 transition-colors cursor-pointer"
               data-testid="notif-open-task-btn"
             >
               {tr("notif_popup_view_task", "Lihat Tugas")}
@@ -434,7 +434,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
                 navigate(link || `/people/${me?.user_id}?edit=1`);
                 onClose();
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 px-3 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-sky-600 hover:bg-sky-700 px-3.5 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
               data-testid="notif-complete-profile-btn"
             >
               {type === "profile_verified" ? tr("notif_popup_view_profile", "Lihat Profil") : tr("notif_popup_complete_profile", "Lengkapi Profil")}
@@ -461,7 +461,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
                 navigate(link || (post_id ? `/beranda/${post_id}` : "/beranda"));
                 onClose();
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand hover:bg-brand/90 px-3 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand hover:bg-brand/90 px-3.5 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
               data-testid="notif-open-beranda-btn"
             >
               {tr("notif_popup_view_beranda", "Lihat di Beranda")}

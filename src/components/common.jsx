@@ -17,19 +17,30 @@ import { ProgressLoader } from "./ProgressLoader";
 const GRADS = ["from-[#FF8A9A] to-[#FF5364]", "from-[#8FB8FF] to-[#5B7CFA]", "from-[#C3A6FF] to-[#8B5CF6]", "from-[#7FE0B0] to-[#22A06B]", "from-[#FFD27A] to-[#F59E0B]", "from-[#7FD8E0] to-[#0EA5A4]"];
 const hash = (s = "") => [...s].reduce((a, c) => a + c.charCodeAt(0), 0);
 
+const DEFAULT_WORKSPACE_LOGO_SRC = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
+
 export const Logo = memo(function Logo({ size = 36, ws }) {
-  const logoUrl = ws?.logo_file_id 
-    ? (ws.logo_file_id === "default_workspace_logo" ? "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png" : fileUrl(ws.logo_file_id))
-    : "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
+  const logoUrl = ws?.logo_file_id
+    ? (ws.logo_file_id === "default_workspace_logo" ? DEFAULT_WORKSPACE_LOGO_SRC : fileUrl(ws.logo_file_id))
+    : DEFAULT_WORKSPACE_LOGO_SRC;
+  const [fallback, setFallback] = useState(false);
+
+  useEffect(() => {
+    setFallback(false);
+  }, [logoUrl]);
+
   return (
     <img
-      src={logoUrl}
+      src={fallback ? DEFAULT_WORKSPACE_LOGO_SRC : logoUrl}
       alt="logo"
       width={size}
       height={size}
       loading="eager"
       decoding="async"
       fetchPriority="high"
+      onError={() => {
+        if (!fallback && logoUrl !== DEFAULT_WORKSPACE_LOGO_SRC) setFallback(true);
+      }}
       style={{ width: size, height: size }}
       className="rounded-xl object-cover shrink-0"
     />
@@ -310,7 +321,7 @@ export function ImageLightbox({ image, onClose }) {
           <button
             type="button"
             onClick={() => setZoomed((z) => !z)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white/15 hover:bg-white/25 px-2.5 sm:px-3 text-xs font-semibold text-white transition-colors cursor-pointer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 px-3 sm:px-3.5 text-xs font-semibold text-white transition-colors cursor-pointer"
             title={zoomed ? tr("common_lightbox_zoom_out", "Sesuaikan Layar") : tr("common_lightbox_zoom_in", "Perbesar")}
             data-testid="lightbox-zoom-btn"
           >
@@ -320,7 +331,7 @@ export function ImageLightbox({ image, onClose }) {
           <button
             type="button"
             onClick={handleDownload}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand hover:opacity-95 px-3 sm:px-3.5 text-xs font-bold text-white shadow-md transition-all cursor-pointer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand hover:opacity-95 px-3.5 sm:px-4 text-xs font-bold text-white shadow-md transition-all cursor-pointer"
             data-testid="lightbox-download-btn"
           >
             <Download size={15} />
@@ -330,7 +341,7 @@ export function ImageLightbox({ image, onClose }) {
           <button
             type="button"
             onClick={() => onClose?.()}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 hover:bg-rose-500 text-white transition-colors cursor-pointer"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/15 hover:bg-rose-500 text-white transition-colors cursor-pointer"
             aria-label={tr("common_lightbox_close", "Tutup")}
             title={tr("common_lightbox_close", "Tutup")}
             data-testid="lightbox-close-btn"

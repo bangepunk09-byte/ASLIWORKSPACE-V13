@@ -9,6 +9,7 @@ import { PageHeader, ExpandWidthButton } from "../components/common";
 import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
 import { Slider } from "../components/ui/slider";
+import HoldToConfirmButton from "../components/ui/HoldToConfirmButton";
 import ThemeEditor from "./settings/ThemeEditor";
 import BackgroundEditor from "./settings/BackgroundEditor";
 import { UserProfileSettings } from "./settings/UserProfileSettings";
@@ -239,7 +240,7 @@ function SuperAdminNotificationSoundCard() {
                   volume: cfg.volume,
                 })
               }
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 px-3 text-xs font-bold text-rose-600 dark:text-rose-300 transition-colors cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 px-3 text-xs font-bold text-rose-600 dark:text-rose-300 transition-colors cursor-pointer"
               data-testid="preview-msg-sound-btn"
             >
               <Play size={12} className="fill-current" /> {t("notif_sound_msg_test_btn", "Uji Suara Pesan")}
@@ -274,7 +275,7 @@ function SuperAdminNotificationSoundCard() {
               </AppSelect>
             </div>
 
-            <label className="inline-flex h-10 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl border bg-surface hover:bg-surface2 px-3.5 text-xs font-bold text-ink cursor-pointer transition-colors shadow-2xs">
+            <label className="inline-flex h-10 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-full border bg-surface hover:bg-surface2 px-3.5 text-xs font-bold text-ink cursor-pointer transition-colors shadow-2xs">
               <Upload size={14} className="text-brand shrink-0" />
               <span>{uploadingChannel === "message" ? t("common_uploading", "Mengunggah...") : t("notif_sound_upload_btn", "Unggah Audio")}</span>
               <input
@@ -331,7 +332,7 @@ function SuperAdminNotificationSoundCard() {
                   volume: cfg.volume,
                 })
               }
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer"
               data-testid="preview-sys-sound-btn"
             >
               <Play size={12} className="fill-current" /> {t("notif_sound_sys_test_btn", "Uji Suara Notifikasi")}
@@ -366,7 +367,7 @@ function SuperAdminNotificationSoundCard() {
               </AppSelect>
             </div>
 
-            <label className="inline-flex h-10 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl border bg-surface hover:bg-surface2 px-3.5 text-xs font-bold text-ink cursor-pointer transition-colors shadow-2xs">
+            <label className="inline-flex h-10 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-full border bg-surface hover:bg-surface2 px-3.5 text-xs font-bold text-ink cursor-pointer transition-colors shadow-2xs">
               <Upload size={14} className="text-emerald-600 shrink-0" />
               <span>{uploadingChannel === "notif" ? t("common_uploading", "Mengunggah...") : t("notif_sound_upload_btn", "Unggah Audio")}</span>
               <input
@@ -420,20 +421,23 @@ function SuperAdminNotificationSoundCard() {
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
+          <HoldToConfirmButton
+            tone="warning"
+            holdDurationMs={800}
             disabled={saving}
-            onClick={handleResetDefault}
-            className="btn-ghost h-9 rounded-xl border px-3.5 text-xs font-semibold cursor-pointer"
+            onConfirm={handleResetDefault}
+            holdLabel="Tahan..."
+            title="Reset suara notifikasi ke default"
+            className="btn-ghost h-9 rounded-full border px-3.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
             data-testid="reset-notif-sound-btn"
           >
             {t("common_reset_default", "Reset Default")}
-          </button>
+          </HoldToConfirmButton>
           <button
             type="button"
             disabled={saving}
             onClick={handleSave}
-            className="btn-accent h-9 rounded-xl px-4 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+            className="btn-accent h-9 rounded-full px-4 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
             data-testid="save-notif-sound-btn"
           >
             {saving ? t("common_saving", "Menyimpan...") : t("notif_sound_save_btn", "Simpan Suara Notifikasi")}
@@ -601,7 +605,7 @@ function NotificationPrefs() {
                 type="button"
                 disabled={enablingSys}
                 onClick={handleEnableSystemNotif}
-                className="btn-accent h-9 rounded-xl px-4 text-xs font-bold shadow-xs shrink-0 cursor-pointer disabled:opacity-50"
+                className="btn-accent h-9 rounded-full px-4 text-xs font-bold shadow-xs shrink-0 cursor-pointer disabled:opacity-50"
                 data-testid="enable-system-notif-btn"
               >
                 {enablingSys ? t("notif_enabling_btn", "Meminta Izin...") : t("notif_enable_btn", "Aktifkan Notifikasi Sistem")}
@@ -661,7 +665,7 @@ function NotificationPrefs() {
             type="button"
             disabled={testing}
             onClick={() => triggerTest("access_request")}
-            className="flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition-colors disabled:opacity-50"
+            className="flex h-10 items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition-colors disabled:opacity-50"
             data-testid="test-notif-access-btn"
           >
             🔔 {t("notif_test_access_btn", "Uji Akses Masuk")}
@@ -670,7 +674,7 @@ function NotificationPrefs() {
             type="button"
             disabled={testing}
             onClick={() => triggerTest("message")}
-            className="flex h-10 items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:bg-brand/90 transition-colors disabled:opacity-50"
+            className="flex h-10 items-center gap-1.5 rounded-full bg-brand px-4 text-xs font-bold text-white shadow-xs hover:bg-brand/90 transition-colors disabled:opacity-50"
             data-testid="test-notif-msg-btn"
           >
             💬 {t("notif_test_msg_btn", "Uji Pesan Baru")}
@@ -679,7 +683,7 @@ function NotificationPrefs() {
             type="button"
             disabled={testing}
             onClick={() => triggerTest("task")}
-            className="flex h-10 items-center gap-1.5 rounded-xl border bg-surface2 px-4 text-xs font-bold text-ink hover:bg-surface transition-colors shadow-2xs disabled:opacity-50"
+            className="flex h-10 items-center gap-1.5 rounded-full border bg-surface2 px-4 text-xs font-bold text-ink hover:bg-surface transition-colors shadow-2xs disabled:opacity-50"
             data-testid="test-notif-task-btn"
           >
             📋 {t("notif_test_task_btn", "Uji Penugasan Tugas")}
@@ -839,7 +843,7 @@ export default function Settings() {
                 onMouseEnter={() => warmSettingsTab(k)}
                 onPointerDown={() => warmSettingsTab(k)}
                 onFocus={() => warmSettingsTab(k)}
-                className={`flex h-10 shrink-0 items-center whitespace-nowrap rounded-xl border px-3.5 text-left text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                className={`flex h-10 shrink-0 items-center whitespace-nowrap rounded-full border px-4 text-left text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
                   active
                     ? "border-brand bg-brand text-white shadow-xs lg:border-border lg:bg-surface lg:text-ink"
                     : "border-border/70 bg-surface text-sub hover:bg-surface2 hover:text-ink lg:border-transparent lg:bg-transparent"
